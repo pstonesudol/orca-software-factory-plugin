@@ -1,0 +1,28 @@
+{
+  "manifestVersion": 2,
+  "id": "software-factory",
+  "name": "Software Factory",
+  "version": "0.1.0",
+  "description": "Read-only view of Software Factory tickets and the people working on them. Early placeholder panel.",
+  "author": {
+    "name": "Patrick Stone-Sudol"
+  },
+  "repository": "https://github.com/pstonesudol/orca-software-factory-plugin",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "sandboxed-ui",
+  "pluginApi": 1,
+  "contributes": {
+    "panels": [
+      {
+        "id": "software-factory",
+        "title": "Software Factory",
+        "icon": "puzzle",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ]
+  }
+}

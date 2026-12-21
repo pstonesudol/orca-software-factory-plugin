@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+// Dependency-free check of orca-plugin.json for CI runners that do not have the Orca app.
+// The official check is `orca plugin validate .`, which should be run locally before pushing.
+
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const EXECUTION_PROFILES = ['data', 'declarative', 'sandboxed-ui', 'trusted-worker']
+const PROFILE_RANK = { data: 0, declarative: 1, 'sandboxed-ui': 2, 'trusted-worker': 3 }
+const TOP_LEVEL_KEYS = new Set([
+  '$schema',
+  'manifestVersion',
+  'id',
+  'publisher',
+  'name',
+  'version',
+  'description',
+  'author',
+  'repository',
+  'license',
+  'homepage',
+  'icon',
+  'engines',
+  'execution',
+  'main',
+  'capabilities',
+  'cover',
+  'screenshots',
+  'pluginApi',
+  'contributes',
+])
+const CONTRIBUTION_PROFILES = {
+  panels: 'sandboxed-ui',
+  commands: 'declarative',
+  events: 'trusted-worker',
+  hooks: 'trusted-worker',
+  languagePacks: 'data',
+  keybindings: 'declarative',
+  vmRecipes: 'declarative',
+  themes: 'data',
+  terminalThemes: 'data',
+  iconThemes: 'data',
+  fonts: 'data',
+  syntaxes: 'data',
+  customEditors: 'sandboxed-ui',
+  newFiles: 'sandboxed-ui',
+  settings: 'trusted-worker',
+  statusBarItems: 'declarative',
+  mcpServers: 'trusted-worker',
+  agentHarnesses: 'trusted-worker',
+  skills: 'trusted-worker',
+  taskSources: 'trusted-worker',
+  connections: 'trusted-worker',
+  sidebarCards: 'sandboxed-ui',
+}
+const RESERVED_CONTRIBUTIONS = new Set(['agentHarnesses', 'skills', 'taskSources', 'connections', 'sidebarCards'])
+const PANEL_KEYS = new Set(['id', 'title', 'icon', 'entry', 'ui', 'whenHidden'])
+const CAPABILITY_KINDS = new Set([
+  'workspace:read',
+  'workspace:write',
+  'agent:read',
+  'agent:launch',
+  'terminal:send',
+  'terminal:read',
+  'notifications:show',
+  'storage:own',
+  'secrets:own',
+  'settings:own',
+  'appearance:write',
+  'workspace:create',
+  'automation:read',
+  'automation:write',
+  'history:read',
+])
+
+const KEBAB_CASE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const ENGINE = /^>=(\d+\.\d+\.\d+)$/
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function checkRelativeEntry(root, entry, label, errors) {
+  if (typeof entry !== 'string' || entry.length === 0) {
+    errors.push(`${label} must be a non-empty relative path`)
+    return null
+  }
+  if (isAbsolute(entry) || entry.split(/[\\/]/).includes('..')) {
+    errors.push(`${label} must stay inside the plugin folder: ${entry}`)
+    return null
+  }
+  const full = resolve(root, entry)
+  const rel = relative(root, full)
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    errors.push(`${label} must stay inside the plugin folder: ${entry}`)
+    return null
+  }
+  if (!existsSync(full) || !statSync(full).isFile()) {
+    errors.push(`${label} does not exist: ${entry}`)
+    return null
+  }
+  return full
+}
+
+export function validatePlugin(root) {
+  const errors = []
+  const manifestPath = join(root, 'orca-plugin.json')
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  } catch (error) {
+    return { errors: [`cannot read orca-plugin.json: ${error.message}`] }
+  }
+  if (!isPlainObject(manifest)) {
+    return { errors: ['orca-plugin.json must contain a JSON object'] }
+  }
+
+  for (const key of Object.keys(manifest)) {
+    if (!TOP_LEVEL_KEYS.has(key)) errors.push(`unknown top-level key: ${key}`)
+  }
+  if (manifest.manifestVersion !== 2) errors.push('manifestVersion must be 2')
+  if (typeof manifest.id !== 'string' || !KEBAB_CASE.test(manifest.id)) {
+    errors.push('id must be kebab-case')
+  } else if (manifest.id.startsWith('orca-') || manifest.id === 'constructor' || manifest.id === 'prototype') {
+    errors.push(`id is reserved: ${manifest.id}`)
+  }
+  if (typeof manifest.name !== 'string' || manifest.name.trim().length === 0) errors.push('name is required')
+  if (typeof manifest.version !== 'string' || !SEMVER.test(manifest.version)) errors.push('version must be semver')
+
+  if (!isPlainObject(manifest.engines) || typeof manifest.engines.orca !== 'string') {
+    errors.push('engines.orca is required')
+  } else {
+    const match = ENGINE.exec(manifest.engines.orca)
+    if (!match) {
+      errors.push('engines.orca must look like >=x.y.z')
+    } else if (manifest.manifestVersion === 2 && compareSemver(match[1], '1.4.245') < 0) {
+      errors.push('a manifestVersion 2 plugin needs engines.orca >=1.4.245')
+    } else if (manifest.publisher === undefined && compareSemver(match[1], '1.4.246') < 0) {
+      errors.push('leaving out publisher needs engines.orca >=1.4.246')
+    }
+  }
+
+  const execution = manifest.execution
+  if (!EXECUTION_PROFILES.includes(execution)) {
+    errors.push(`execution must be one of: ${EXECUTION_PROFILES.join(', ')}`)
+  }
+  if (manifest.main !== undefined && execution !== 'trusted-worker') {
+    errors.push('main requires the trusted-worker execution profile')
+  }
+  if (manifest.pluginApi !== undefined) {
+    if (execution === 'data' || execution === 'declarative') errors.push('pluginApi is not allowed for data or declarative plugins')
+    else if (manifest.pluginApi !== 1) errors.push('pluginApi must be 1')
+  }
+  if (manifest.capabilities !== undefined) {
+    if (!Array.isArray(manifest.capabilities)) {
+      errors.push('capabilities must be an array')
+    } else {
+      for (const capability of manifest.capabilities) {
+        if (!isPlainObject(capability) || !CAPABILITY_KINDS.has(capability.kind)) {
+          errors.push(`unknown capability: ${JSON.stringify(capability)}`)
+        }
+      }
+    }
+  }
+
+  const contributes = manifest.contributes
+  if (!isPlainObject(contributes)) {
+    errors.push('contributes must be an object')
+  } else {
+    for (const [key, value] of Object.entries(contributes)) {
+      if (!(key in CONTRIBUTION_PROFILES)) {
+        errors.push(`unknown contribution: ${key}`)
+        continue
+      }
+      if (RESERVED_CONTRIBUTIONS.has(key) && Array.isArray(value) && value.length > 0) {
+        errors.push(`contribution is reserved and must stay empty: ${key}`)
+      }
+      if (PROFILE_RANK[execution] < PROFILE_RANK[CONTRIBUTION_PROFILES[key]]) {
+        errors.push(`${key} needs the ${CONTRIBUTION_PROFILES[key]} execution profile or higher`)
+      }
+    }
+
+    const panels = contributes.panels
+    if (panels !== undefined) {
+      if (!Array.isArray(panels)) {
+        errors.push('contributes.panels must be an array')
+      } else {
+        const seen = new Set()
+        panels.forEach((panel, index) => {
+          const label = `contributes.panels[${index}]`
+          if (!isPlainObject(panel)) {
+            errors.push(`${label} must be an object`)
+            return
+          }
+          for (const key of Object.keys(panel)) {
+            if (!PANEL_KEYS.has(key)) errors.push(`${label} has an unknown key: ${key}`)
+          }
+          if (typeof panel.id !== 'string' || !KEBAB_CASE.test(panel.id) || panel.id === 'constructor' || panel.id === 'prototype') {
+            errors.push(`${label}.id must be a valid kebab-case id`)
+          } else if (seen.has(panel.id)) {
+            errors.push(`${label}.id is duplicated: ${panel.id}`)
+          } else {
+            seen.add(panel.id)
+          }
+          if (typeof panel.title !== 'string' || panel.title.trim().length === 0) errors.push(`${label}.title is required`)
+          const ui = panel.ui ?? 'html'
+          if (ui !== 'html' && ui !== 'components') errors.push(`${label}.ui must be html or components`)
+          const entry = checkRelativeEntry(root, panel.entry, `${label}.entry`, errors)
+          if (entry && ui === 'html' && !/\.html?$/i.test(panel.entry)) {
+            errors.push(`${label}.entry must be an HTML file for ui html: ${panel.entry}`)
+          }
+        })
+      }
+    }
+  }
+
+  return { errors, manifest }
+}
+
+function compareSemver(a, b) {
+  const left = a.split('.').map(Number)
+  const right = b.split('.').map(Number)
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] !== right[index]) return left[index] - right[index]
+  }
+  return 0
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const root = resolve(process.argv[2] ?? process.cwd())
+  const { errors } = validatePlugin(root)
+  if (errors.length > 0) {
+    console.error('Manifest validation failed:')
+    for (const error of errors) console.error(`- ${error}`)
+    process.exit(1)
+  }
+  console.log('Manifest validation passed.')
+}
