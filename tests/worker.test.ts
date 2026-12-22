@@ -155,6 +155,46 @@ test('refresh command bumps the count, stores it and updates the status bar', as
   }
 })
 
+test('posts a fresh snapshot to open panels after every completed round', async () => {
+  main.setProbeRunner(fakeRunner().impl)
+  const host = mockHost({
+    results: {
+      'workspace.readContext': workspaceContext,
+      'editor.open': { opened: true },
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    assert.equal(worker.posts.length, 1)
+    const first = worker.posts[0] as {
+      event: string
+      payload: {
+        count: number
+        probes: { id: string; result: { status: string; version?: string } }[]
+      }
+    }
+    assert.equal(first.event, 'probe-status')
+    assert.equal(first.payload.count, 1)
+    assert.deepEqual(
+      first.payload.probes.map((probe) => [probe.id, probe.result.status]),
+      [
+        ['orca', 'found'],
+        ['gh', 'found'],
+      ],
+    )
+
+    const commandResult = await worker.command('software-factory.refresh')
+    assert.equal(commandResult, 'Software Factory probe count: 2')
+    assert.equal(worker.posts.length, 2)
+    const second = worker.posts[1] as { event: string; payload: { count: number } }
+    assert.equal(second.event, 'probe-status')
+    assert.equal(second.payload.count, 2)
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('missing command and timeout reach probe-status as worded results', async () => {
   main.setProbeRunner(fakeRunner({ missingGh: true }).impl)
   const host = mockHost({

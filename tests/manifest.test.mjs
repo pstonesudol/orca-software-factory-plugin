@@ -66,6 +66,12 @@ test('shared page is self-contained and uses Orca theme variables only', () => {
   assert.match(html, /--orca-font-sans/)
 })
 
+test('shared page subscribes to worker probe snapshots before its first request', () => {
+  const html = readFileSync(new URL('../ui/page.html', import.meta.url), 'utf8')
+  assert.match(html, /api\.plugin\.on\(\s*'probe-status'/)
+  assert.match(html, /subscribeProbes\(\)\s*\n\s*api\.plugin\s*\n\s*\.request\('probe-status'\)/)
+})
+
 test('demo document is invented JSON and does not read factory data', () => {
   const demo = JSON.parse(readFileSync(new URL('../demo/dashboard.sfdemo.json', import.meta.url), 'utf8'))
   assert.equal(demo.demo, true)

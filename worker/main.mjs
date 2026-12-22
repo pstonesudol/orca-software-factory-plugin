@@ -128,6 +128,12 @@ export default async function activate(orca) {
       await persistCount()
       if (stopped) return snapshot()
       await updateStatusBar()
+      if (stopped) return snapshot()
+      try {
+        orca.panels.post('probe-status', snapshot())
+      } catch (error) {
+        orca.log(`could not post the probe snapshot: ${messageOf(error)}`)
+      }
       return snapshot()
     })().finally(() => {
       inFlight = null

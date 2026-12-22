@@ -286,12 +286,22 @@
           if (countEl && typeof payload.count === 'number') countEl.textContent = String(payload.count)
         }
 
+        function subscribeProbes() {
+          if (!api || !api.plugin || typeof api.plugin.on !== 'function') return
+          api.plugin.on('probe-status', function (payload) {
+            var errorEl = document.getElementById('probe-error')
+            if (errorEl) errorEl.textContent = ''
+            renderProbes(payload)
+          })
+        }
+
         function loadProbes() {
           var errorEl = document.getElementById('probe-error')
           if (!api || !api.plugin) {
             if (errorEl) errorEl.textContent = 'Orca plugin bridge is not available on this page.'
             return
           }
+          subscribeProbes()
           api.plugin
             .request('probe-status')
             .then(function (payload) {
