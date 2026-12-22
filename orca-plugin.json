@@ -3,25 +3,65 @@
   "id": "software-factory",
   "name": "Software Factory",
   "version": "0.1.0",
-  "description": "Read-only view of Software Factory tickets and the people working on them. Early placeholder panel.",
+  "description": "Throwaway probe plugin for the Software Factory dashboard. Shows invented data, runs two harmless version checks and updates a status bar count.",
   "author": {
     "name": "Patrick Stone-Sudol"
   },
   "repository": "https://github.com/pstonesudol/orca-software-factory-plugin",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.248"
   },
-  "execution": "sandboxed-ui",
+  "execution": "trusted-worker",
   "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ],
   "contributes": {
     "panels": [
       {
         "id": "software-factory",
         "title": "Software Factory",
         "icon": "puzzle",
-        "entry": "panel/index.html",
+        "entry": "ui/page.html",
         "ui": "html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "dashboard",
+        "title": "Software Factory Dashboard",
+        "entry": "ui/page.html",
+        "filenames": [
+          "dashboard.sfdemo.json"
+        ],
+        "contentKind": "text",
+        "priority": "default",
+        "frame": "isolated"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "probe-count",
+        "text": "SF 0",
+        "icon": "gauge",
+        "tooltip": "Software Factory probe count. Press to run the probes again.",
+        "command": "software-factory.refresh"
+      }
+    ],
+    "commands": [
+      {
+        "id": "software-factory.refresh",
+        "title": "Software Factory: Refresh probe count"
       }
     ]
   }
