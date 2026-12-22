@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Software Factory Dashboard</title>
+    <style>
+      html.light {
+        color-scheme: light;
+      }
+      html.dark {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--orca-background);
+        color: var(--orca-foreground);
+        font-family: var(--orca-font-sans);
+      }
+      body {
+        padding: 16px;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      main {
+        display: grid;
+        gap: 14px;
+        max-width: 760px;
+      }
+      header {
+        display: grid;
+        gap: 4px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+      }
+      .muted {
+        color: var(--orca-muted-foreground);
+        font-size: 12px;
+      }
+      .surface-line {
+        padding: 8px 10px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+        color: var(--orca-card-foreground);
+      }
+      .surface-label {
+        color: var(--orca-muted-foreground);
+        font-size: 12px;
+        margin-right: 6px;
+      }
+      #surface {
+        font-weight: 600;
+      }
+      .card {
+        padding: 12px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+        color: var(--orca-card-foreground);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--orca-border);
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        color: var(--orca-muted-foreground);
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+      .probe-list {
+        display: grid;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .probe-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .probe-command {
+        font-family: var(--orca-font-mono);
+        font-size: 12px;
+        color: var(--orca-foreground);
+      }
+      .probe-result {
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: var(--orca-muted);
+        color: var(--orca-muted-foreground);
+        font-size: 12px;
+      }
+      .probe-result[data-status="found"] {
+        background: var(--orca-accent);
+        color: var(--orca-accent-foreground);
+      }
+      .probe-result[data-status="not-found"],
+      .probe-result[data-status="timed-out"],
+      .probe-result[data-status="failed"] {
+        background: var(--orca-secondary);
+        color: var(--orca-secondary-foreground);
+      }
+      .row-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+      button {
+        padding: 7px 12px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-primary);
+        color: var(--orca-primary-foreground);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--orca-accent);
+        color: var(--orca-accent-foreground);
+      }
+      button[hidden] {
+        display: none;
+      }
+      #open-result {
+        color: var(--orca-muted-foreground);
+        font-size: 12px;
+      }
+      #probe-error {
+        color: var(--orca-muted-foreground);
+        font-size: 12px;
+        min-height: 1.45em;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Software Factory Dashboard</h1>
+        <p class="muted">Throwaway probe page. Every ticket, stage, owner and count on this page is invented.</p>
+      </header>
+
+      <p class="surface-line">
+        <span class="surface-label">This page is open in:</span>
+        <span id="surface">Right side panel</span>
+      </p>
+
+      <section class="card" aria-labelledby="tickets-heading">
+        <h2 id="tickets-heading">Invented tickets</h2>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Ticket</th>
+              <th scope="col">Title</th>
+              <th scope="col">Stage</th>
+              <th scope="col">Owner</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>DEMO-101</td>
+              <td>Polish dashboard spacing</td>
+              <td>Build</td>
+              <td>Avery Chen</td>
+            </tr>
+            <tr>
+              <td>DEMO-102</td>
+              <td>Probe worker status bar</td>
+              <td>Review</td>
+              <td>Jordan Patel</td>
+            </tr>
+            <tr>
+              <td>DEMO-103</td>
+              <td>Check light and dark themes</td>
+              <td>Verify</td>
+              <td>Riley Kim</td>
+            </tr>
+            <tr>
+              <td>DEMO-104</td>
+              <td>Remove throwaway plugin</td>
+              <td>Done</td>
+              <td>Sam Rivera</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card" aria-labelledby="probes-heading">
+        <h2 id="probes-heading">Worker probes</h2>
+        <ul class="probe-list">
+          <li class="probe-row">
+            <span class="probe-command">orca --version</span>
+            <span class="probe-result" id="probe-orca" data-probe="orca">waiting for the worker</span>
+          </li>
+          <li class="probe-row">
+            <span class="probe-command">gh --version</span>
+            <span class="probe-result" id="probe-gh" data-probe="gh">waiting for the worker</span>
+          </li>
+        </ul>
+        <p class="muted" style="margin-top: 8px">
+          Worker probe count: <span id="worker-count">0</span>. The status bar item shows the same count.
+        </p>
+        <p id="probe-error" class="muted" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="wide-tab-heading">
+        <h2 id="wide-tab-heading">Wide editor tab</h2>
+        <p class="muted" style="margin-bottom: 10px">
+          The same page opens as a wide editor tab for demo/dashboard.sfdemo.json. Orca decides whether
+          the worker may open it.
+        </p>
+        <div class="row-actions">
+          <button id="open-wide-tab" type="button">Open the wide tab</button>
+          <span id="open-result" role="status"></span>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        var api = typeof window !== 'undefined' ? window.orca : undefined
+        var isEditor = Boolean(api && api.document)
+        var surfaceEl = document.getElementById('surface')
+        if (surfaceEl) surfaceEl.textContent = isEditor ? 'Wide editor tab' : 'Right side panel'
+        var openButton = document.getElementById('open-wide-tab')
+        var openResult = document.getElementById('open-result')
+        if (isEditor && openButton) openButton.hidden = true
+
+        function describeResult(result) {
+          if (!result || typeof result !== 'object') return 'no result from the worker'
+          if (result.status === 'found') {
+            return result.version ? 'found: ' + result.version : 'found'
+          }
+          if (result.status === 'not-found') return 'not found'
+          if (result.status === 'timed-out') return 'timed out'
+          if (result.status === 'failed') {
+            return result.detail ? 'failed: ' + result.detail : 'failed'
+          }
+          if (result.status === 'pending') return 'waiting for the worker'
+          return String(result.status || 'unknown')
+        }
+
+        function renderProbes(payload) {
+          if (!payload || !Array.isArray(payload.probes)) return
+          for (var index = 0; index < payload.probes.length; index += 1) {
+            var probe = payload.probes[index]
+            var cell = document.querySelector('[data-probe="' + probe.id + '"]')
+            if (!cell) continue
+            var result = probe.result || { status: 'pending' }
+            cell.textContent = describeResult(result)
+            cell.setAttribute('data-status', result.status || 'pending')
+          }
+          var countEl = document.getElementById('worker-count')
+          if (countEl && typeof payload.count === 'number') countEl.textContent = String(payload.count)
+        }
+
+        function loadProbes() {
+          var errorEl = document.getElementById('probe-error')
+          if (!api || !api.plugin) {
+            if (errorEl) errorEl.textContent = 'Orca plugin bridge is not available on this page.'
+            return
+          }
+          api.plugin
+            .request('probe-status')
+            .then(function (payload) {
+              if (errorEl) errorEl.textContent = ''
+              renderProbes(payload)
+            })
+            .catch(function (error) {
+              if (errorEl) {
+                errorEl.textContent = 'Could not reach the worker: ' + (error && error.message ? error.message : String(error))
+              }
+            })
+        }
+
+        if (openButton) {
+          openButton.addEventListener('click', function () {
+            if (!api || !api.plugin) {
+              if (openResult) openResult.textContent = 'Orca plugin bridge is not available on this page.'
+              return
+            }
+            if (openResult) openResult.textContent = 'Opening...'
+            api.plugin
+              .request('open-wide-tab')
+              .then(function (answer) {
+                if (openResult) {
+                  openResult.textContent = answer && answer.message ? answer.message : 'The worker returned no message.'
+                }
+              })
+              .catch(function (error) {
+                if (openResult) {
+                  openResult.textContent = 'Could not reach the worker: ' + (error && error.message ? error.message : String(error))
+                }
+              })
+          })
+        }
+
+        loadProbes()
+      })()
+    </script>
+  </body>
+</html>

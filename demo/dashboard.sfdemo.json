@@ -1,0 +1,33 @@
+{
+  "demo": true,
+  "note": "All values in this file are invented for the throwaway dashboard probe.",
+  "dashboard": {
+    "title": "Software Factory Dashboard",
+    "tickets": [
+      {
+        "id": "DEMO-101",
+        "title": "Polish dashboard spacing",
+        "stage": "Build",
+        "owner": "Avery Chen"
+      },
+      {
+        "id": "DEMO-102",
+        "title": "Probe worker status bar",
+        "stage": "Review",
+        "owner": "Jordan Patel"
+      },
+      {
+        "id": "DEMO-103",
+        "title": "Check light and dark themes",
+        "stage": "Verify",
+        "owner": "Riley Kim"
+      },
+      {
+        "id": "DEMO-104",
+        "title": "Remove throwaway plugin",
+        "stage": "Done",
+        "owner": "Sam Rivera"
+      }
+    ]
+  }
+}
