@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory",
-  "version": "0.1.0",
-  "description": "Read-only view of Software Factory tickets and the people working on them. Early placeholder panel.",
+  "version": "0.2.0",
+  "description": "Read-only view of Software Factory status, read through the factory's own read-only status command.",
   "author": {
     "name": "Patrick Stone-Sudol"
   },
@@ -12,7 +12,8 @@
   "engines": {
     "orca": ">=1.4.246"
   },
-  "execution": "sandboxed-ui",
+  "execution": "trusted-worker",
+  "main": "worker/index.mjs",
   "pluginApi": 1,
   "contributes": {
     "panels": [

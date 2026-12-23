@@ -146,8 +146,17 @@ export function validatePlugin(root) {
   if (!EXECUTION_PROFILES.includes(execution)) {
     errors.push(`execution must be one of: ${EXECUTION_PROFILES.join(', ')}`)
   }
-  if (manifest.main !== undefined && execution !== 'trusted-worker') {
-    errors.push('main requires the trusted-worker execution profile')
+  if (manifest.main !== undefined) {
+    if (execution !== 'trusted-worker') {
+      errors.push('main requires the trusted-worker execution profile')
+    } else {
+      const mainPath = checkRelativeEntry(root, manifest.main, 'main', errors)
+      if (mainPath && !/\.(?:mjs|js|mts|ts)$/i.test(manifest.main)) {
+        errors.push(`main must end in .mjs, .js, .mts or .ts: ${manifest.main}`)
+      }
+    }
+  } else if (execution === 'trusted-worker') {
+    errors.push('trusted-worker requires main')
   }
   if (manifest.pluginApi !== undefined) {
     if (execution === 'data' || execution === 'declarative') errors.push('pluginApi is not allowed for data or declarative plugins')
