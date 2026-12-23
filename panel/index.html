@@ -3,27 +3,692 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <title>Software Factory</title>
     <style>
+      :root {
+        --text: var(--orca-foreground, #1f2328);
+        --bg: var(--orca-background, #ffffff);
+        --muted: var(--orca-muted-foreground, #59636e);
+        --border: var(--orca-border, #d0d7de);
+        --surface: var(--orca-card-background, #f6f8fa);
+        --accent: var(--orca-accent, #0969da);
+        --ok: var(--orca-success, #1a7f37);
+        --warn: var(--orca-warning, #9a6700);
+      }
+      html.dark {
+        --text: var(--orca-foreground, #e6edf3);
+        --bg: var(--orca-background, #0d1117);
+        --muted: var(--orca-muted-foreground, #8b949e);
+        --border: var(--orca-border, #30363d);
+        --surface: var(--orca-card-background, #161b22);
+        --accent: var(--orca-accent, #58a6ff);
+        --ok: var(--orca-success, #3fb950);
+        --warn: var(--orca-warning, #d29922);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
       body {
         margin: 0;
+        padding: 0;
+        max-width: 100%;
+        overflow-x: hidden;
+      }
+      body {
         padding: 12px;
         font: 13px/1.45 system-ui, sans-serif;
-        color: var(--orca-foreground, #1f2328);
-        background: var(--orca-background, #ffffff);
+        color: var(--text);
+        background: var(--bg);
+        word-break: break-word;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
       }
       h1 {
-        margin: 0 0 8px;
+        margin: 0;
         font-size: 15px;
+        font-weight: 600;
+      }
+      h2 {
+        margin: 16px 0 6px;
+        font-size: 13px;
         font-weight: 600;
       }
       p {
         margin: 0;
       }
+      .status {
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .status[data-state='ok'] {
+        color: var(--ok);
+      }
+      .banner,
+      .stale {
+        margin: 8px 0;
+        padding: 6px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--warn);
+        font-size: 12px;
+      }
+      .summary {
+        margin: 8px 0;
+        padding: 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .small {
+        font-size: 11px;
+      }
+      button {
+        font: inherit;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 4px 8px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button.link {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--accent);
+        text-decoration: underline;
+        text-align: left;
+      }
+      ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        padding: 6px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      li:last-child {
+        border-bottom: 0;
+      }
+      .badge {
+        display: inline-block;
+        margin-right: 4px;
+        padding: 0 5px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      th,
+      td {
+        padding: 5px 6px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        vertical-align: top;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      th {
+        color: var(--muted);
+        font-weight: 600;
+        background: var(--surface);
+      }
+      .state-message {
+        margin: 12px 0;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      @media (max-width: 420px) {
+        body {
+          padding: 8px;
+        }
+        th,
+        td {
+          padding: 4px;
+        }
+      }
     </style>
   </head>
   <body>
-    <h1>Software Factory</h1>
-    <p>This is an early placeholder. The read-only dashboard for Software Factory tickets will appear here.</p>
+    <header>
+      <div>
+        <h1>Software Factory</h1>
+        <p id="status-line" class="status" role="status">Reading factory status...</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </header>
+    <div id="demo-banner" class="banner" hidden>Sample data (demo mode)</div>
+    <main id="content"></main>
+    <script>
+      ;(function () {
+        'use strict'
+
+        function el(tag, className, value) {
+          var node = document.createElement(tag)
+          if (className) node.className = className
+          if (value !== undefined && value !== null) node.textContent = String(value)
+          return node
+        }
+
+        function clear(node) {
+          while (node.firstChild) node.removeChild(node.firstChild)
+        }
+
+        function isText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        var ALLOWED_HOSTS = {
+          issue: ['linear.app'],
+          pr: ['github.com', 'gitlab.com'],
+        }
+
+        function safeExternalUrl(value, allowedHosts) {
+          if (typeof value !== 'string') return null
+          var parsed
+          try {
+            parsed = new URL(value)
+          } catch (error) {
+            return null
+          }
+          if (parsed.protocol !== 'https:') return null
+          if (parsed.username !== '' || parsed.password !== '') return null
+          if (parsed.port !== '') return null
+          var host = parsed.hostname.toLowerCase()
+          if (allowedHosts.indexOf(host) === -1) return null
+          return parsed.href
+        }
+
+        function openExternal(url) {
+          var shell = window.orca && window.orca.shell
+          if (!shell || typeof shell.openExternal !== 'function') return
+          try {
+            var result = shell.openExternal(url)
+            if (result && typeof result.catch === 'function') result.catch(function () {})
+          } catch (error) {
+            // Opening a link is user initiated and must not break the panel.
+          }
+        }
+
+        function linkButton(label, value, allowedHosts) {
+          var url = safeExternalUrl(value, allowedHosts)
+          if (!url) return el('span', 'muted', label)
+          var button = el('button', 'link', label)
+          button.type = 'button'
+          button.addEventListener('click', function () {
+            openExternal(url)
+          })
+          return button
+        }
+
+        function textOr(value, fallback) {
+          return isText(value) ? value : fallback
+        }
+
+        var statusLine = document.getElementById('status-line')
+        var refreshButton = document.getElementById('refresh')
+        var demoBanner = document.getElementById('demo-banner')
+        var content = document.getElementById('content')
+
+        var busy = false
+
+        function setStatus(message, state) {
+          statusLine.textContent = message
+          if (state) statusLine.setAttribute('data-state', state)
+          else statusLine.removeAttribute('data-state')
+        }
+
+        function setBusy(value) {
+          busy = value
+          refreshButton.disabled = value
+        }
+
+        function showStateMessage(message, reason) {
+          clear(content)
+          var box = el('div', 'state-message')
+          box.appendChild(el('p', null, message))
+          if (isText(reason)) box.appendChild(el('p', 'muted small', reason))
+          content.appendChild(box)
+        }
+
+        function section(title) {
+          var node = el('section')
+          node.appendChild(el('h2', null, title))
+          content.appendChild(node)
+          return node
+        }
+
+        function formatTime(value) {
+          return isText(value) ? value : 'unknown time'
+        }
+
+        function renderSnapshot(snapshot, staleReadAt) {
+          clear(content)
+
+          if (isText(staleReadAt)) {
+            content.appendChild(el('p', 'stale', 'Last good read at ' + staleReadAt + '.'))
+          }
+
+          var limits = snapshot && snapshot.limits ? snapshot.limits : {}
+          var queue = snapshot && Array.isArray(snapshot.ownerQueue) ? snapshot.ownerQueue : []
+          var slotsUsed = limits.slotsUsed === null || limits.slotsUsed === undefined ? '?' : limits.slotsUsed
+          var slots = limits.slots === null || limits.slots === undefined ? '?' : limits.slots
+          var held = limits.held === null || limits.held === undefined ? '?' : limits.held
+          var summary = el('p', 'summary')
+          summary.textContent =
+            'Slots: ' + slotsUsed + ' of ' + slots + ' used. Held: ' + held + '. Owner queue: ' + queue.length + '.'
+          content.appendChild(summary)
+
+          var queueSection = section('Owner queue')
+          if (queue.length === 0) {
+            queueSection.appendChild(el('p', 'muted', 'Nothing is waiting on you.'))
+          } else {
+            var queueList = el('ul')
+            queue.forEach(function (item) {
+              var entry = el('li')
+              entry.appendChild(el('span', 'badge', textOr(item.type, 'item')))
+              entry.appendChild(el('strong', null, textOr(item.issue, 'Unknown')))
+              if (isText(item.title)) entry.appendChild(el('span', null, ' ' + item.title))
+              entry.appendChild(el('div', 'muted small', 'Since ' + formatTime(item.since)))
+              queueList.appendChild(entry)
+            })
+            queueSection.appendChild(queueList)
+          }
+
+          var claimsSection = section('Claims')
+          var claims = snapshot && Array.isArray(snapshot.claims) ? snapshot.claims : []
+          if (claims.length === 0) {
+            claimsSection.appendChild(el('p', 'muted', 'No active claims.'))
+          } else {
+            var wrap = el('div', 'table-wrap')
+            var table = el('table')
+            var head = el('thead')
+            var headRow = el('tr')
+            ;['Ticket', 'Title', 'Repo', 'Stage', 'Status', 'Worker', 'Pull request'].forEach(function (label) {
+              headRow.appendChild(el('th', null, label))
+            })
+            head.appendChild(headRow)
+            table.appendChild(head)
+            var body = el('tbody')
+            claims.forEach(function (claim) {
+              var row = el('tr')
+
+              var ticketCell = el('td')
+              ticketCell.appendChild(
+                linkButton(textOr(claim.issue, 'Unknown'), claim.issueUrl, ALLOWED_HOSTS.issue),
+              )
+              row.appendChild(ticketCell)
+
+              var titleCell = el('td')
+              titleCell.textContent = textOr(claim.title, 'No title')
+              if (!isText(claim.title)) titleCell.className = 'muted'
+              row.appendChild(titleCell)
+
+              row.appendChild(el('td', null, textOr(claim.repository, '')))
+
+              var stageCell = el('td')
+              stageCell.appendChild(el('div', null, textOr(claim.stage, '')))
+              if (isText(claim.workspace && claim.workspace.name)) {
+                stageCell.appendChild(el('div', 'muted small', claim.workspace.name))
+              }
+              row.appendChild(stageCell)
+
+              var statusCell = el('td')
+              statusCell.appendChild(el('div', null, textOr(claim.status, 'unknown')))
+              if (isText(claim.statusReason)) {
+                statusCell.appendChild(el('div', 'muted small', claim.statusReason))
+              }
+              if (claim.needsOwner === true) {
+                statusCell.appendChild(el('div', 'small', 'Needs you'))
+              }
+              row.appendChild(statusCell)
+
+              var workerCell = el('td')
+              if (claim.worker) {
+                workerCell.appendChild(el('div', null, textOr(claim.worker.role, '')))
+                if (isText(claim.worker.model)) {
+                  workerCell.appendChild(el('div', 'muted small', claim.worker.model))
+                }
+                if (claim.worker.live === true) {
+                  workerCell.appendChild(el('div', 'small', 'live'))
+                }
+              }
+              row.appendChild(workerCell)
+
+              var prCell = el('td')
+              var pr = claim.pr || {}
+              if (pr.number !== null && pr.number !== undefined) {
+                prCell.appendChild(
+                  linkButton('PR #' + pr.number, pr.url, ALLOWED_HOSTS.pr),
+                )
+              } else if (isText(pr.url)) {
+                prCell.appendChild(linkButton('Pull request', pr.url, ALLOWED_HOSTS.pr))
+              } else {
+                prCell.appendChild(el('span', 'muted', '-'))
+              }
+              row.appendChild(prCell)
+
+              body.appendChild(row)
+            })
+            table.appendChild(body)
+            wrap.appendChild(table)
+            claimsSection.appendChild(wrap)
+          }
+
+          var sweepsSection = section('Sweeps')
+          var sweeps = snapshot && Array.isArray(snapshot.sweeps) ? snapshot.sweeps : []
+          if (sweeps.length === 0) {
+            sweepsSection.appendChild(el('p', 'muted', 'No sweep data.'))
+          } else {
+            var sweepList = el('ul')
+            sweeps.forEach(function (sweep) {
+              var entry = el('li')
+              entry.appendChild(el('strong', null, textOr(sweep.name, 'Sweep')))
+              entry.appendChild(
+                el(
+                  'span',
+                  'muted small',
+                  ' ' +
+                    (sweep.enabled === true ? 'enabled' : sweep.enabled === false ? 'disabled' : 'unknown') +
+                    ', ' +
+                    textOr(sweep.lastStatus, 'no status') +
+                    ', last run ' +
+                    formatTime(sweep.lastRunAt),
+                ),
+              )
+              sweepList.appendChild(entry)
+            })
+            sweepsSection.appendChild(sweepList)
+          }
+
+          var sourcesSection = section('Sources')
+          var sources = snapshot && Array.isArray(snapshot.sources) ? snapshot.sources : []
+          if (sources.length === 0) {
+            sourcesSection.appendChild(el('p', 'muted', 'No source data.'))
+          } else {
+            var sourceList = el('ul')
+            sources.forEach(function (source) {
+              var entry = el('li')
+              entry.appendChild(el('strong', null, textOr(source.name, 'Source')))
+              entry.appendChild(
+                el(
+                  'span',
+                  'muted small',
+                  ' ' +
+                    textOr(source.state, 'unknown') +
+                    ', read ' +
+                    formatTime(source.readAt) +
+                    (isText(source.message) ? ', ' + source.message : ''),
+                ),
+              )
+              sourceList.appendChild(entry)
+            })
+            sourcesSection.appendChild(sourceList)
+          }
+
+          if (snapshot && isText(snapshot.generatedAt)) {
+            content.appendChild(el('p', 'muted small', 'Generated at ' + snapshot.generatedAt + '.'))
+          }
+        }
+
+        function failureMessage(state) {
+          if (state === 'missing-command') {
+            return "The factory's status command was not found."
+          }
+          if (state === 'timed-out') {
+            return 'The factory status read timed out.'
+          }
+          if (state === 'bad-output') {
+            return 'The factory status command returned output this plugin cannot show.'
+          }
+          if (state === 'unsupported-version') {
+            return 'This plugin reads version 1 of the status format.'
+          }
+          return 'The plugin worker returned an unknown state.'
+        }
+
+        function renderPayload(payload) {
+          if (!payload || typeof payload !== 'object') {
+            setStatus('Cannot reach the plugin worker.', 'error')
+            showStateMessage('Cannot reach the plugin worker.')
+            return
+          }
+          var state = payload.state
+          if (state === 'ok' && payload.snapshot) {
+            setStatus('Factory status is current.', 'ok')
+            renderSnapshot(payload.snapshot, null)
+            return
+          }
+          var message = failureMessage(state)
+          var detail = isText(payload.reason) ? payload.reason : null
+          setStatus(message, state)
+          var lastGood = payload.lastGood
+          if (lastGood && lastGood.snapshot) {
+            renderSnapshot(lastGood.snapshot, lastGood.readAt)
+            return
+          }
+          showStateMessage(message, detail)
+        }
+
+        function requestStatus() {
+          if (busy) return
+          setBusy(true)
+          setStatus('Reading factory status...', 'reading')
+          var request
+          try {
+            request = window.orca.plugin.request('status.read', null, { timeoutMs: 30000 })
+          } catch (error) {
+            setBusy(false)
+            setStatus('Cannot reach the plugin worker.', 'error')
+            showStateMessage('Cannot reach the plugin worker.')
+            return
+          }
+          Promise.resolve(request)
+            .then(function (payload) {
+              setBusy(false)
+              renderPayload(payload)
+            })
+            .catch(function () {
+              setBusy(false)
+              setStatus('Cannot reach the plugin worker.', 'error')
+              showStateMessage('Cannot reach the plugin worker.')
+            })
+        }
+
+        refreshButton.addEventListener('click', function () {
+          requestStatus()
+        })
+
+        function isDemoRequested() {
+          try {
+            return new URLSearchParams(window.location.search).get('demo') === '1'
+          } catch (error) {
+            return false
+          }
+        }
+
+        // BEGIN DEMO DATA
+        var DEMO_SNAPSHOT = {
+          schemaVersion: 1,
+          generatedAt: '2026-01-15T10:00:00Z',
+          factory: { enabled: true, templateCommit: 'abc123def456' },
+          limits: {
+            slots: 4,
+            slotsUsed: 2,
+            held: 0,
+            maxHeld: 2,
+            stageTimeoutMinutes: 240,
+            ciWaitMaxMinutes: 60,
+            maxAttempts: 3,
+          },
+          repositories: [
+            {
+              name: 'Example App',
+              slug: 'example-app',
+              forge: 'github',
+              url: 'https://github.com/example-org/example-app',
+              mergeMode: 'onApproval',
+            },
+            {
+              name: 'Example Site',
+              slug: 'example-site',
+              forge: 'gitlab',
+              url: 'https://gitlab.com/example-org/example-site',
+              mergeMode: 'auto',
+            },
+          ],
+          claims: [
+            {
+              issue: 'ZZ-101',
+              title: 'Add a friendly welcome banner',
+              issueUrl: 'https://linear.app/example/issue/ZZ-101',
+              kind: 'impl',
+              repository: 'example-app',
+              stage: 'dev',
+              status: 'working',
+              statusReason: 'developer is running',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-15T09:00:00Z',
+              stageStartedAt: '2026-01-15T09:30:00Z',
+              lastProgressAt: '2026-01-15T09:55:00Z',
+              waitingSince: null,
+              timeoutAt: '2026-01-15T13:30:00Z',
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+              pr: {
+                number: 42,
+                url: 'https://github.com/example-org/example-app/pull/42',
+                state: 'open',
+                checks: 'passing',
+              },
+              worker: { role: 'developer', live: true, model: 'example-provider/example-model' },
+              workspace: { name: 'zz-101-welcome-banner', branch: 'factory/ZZ-101' },
+            },
+            {
+              issue: 'ZZ-102',
+              title: 'Fix the footer link',
+              issueUrl: 'https://linear.app/example/issue/ZZ-102',
+              kind: 'impl',
+              repository: 'example-site',
+              stage: 'awaiting-approval',
+              status: 'needs-you-approve-merge',
+              statusReason: 'stage is awaiting-approval',
+              needsOwner: true,
+              ownerAction: 'review and approve the pull request',
+              attempts: 2,
+              skipped: ['triage'],
+              startedAt: '2026-01-14T09:00:00Z',
+              stageStartedAt: '2026-01-15T08:00:00Z',
+              lastProgressAt: '2026-01-15T08:30:00Z',
+              waitingSince: '2026-01-15T08:00:00Z',
+              timeoutAt: null,
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'worker-fallback', verdict: 'approved', approved: true, waitUntil: null },
+              pr: {
+                number: 43,
+                url: 'https://github.com/example-org/example-site/pull/43',
+                state: 'open',
+                checks: 'passing',
+              },
+              worker: { role: null, live: false, model: null },
+              workspace: { name: 'zz-102-footer-link', branch: 'factory/ZZ-102' },
+            },
+          ],
+          ownerQueue: [
+            {
+              type: 'approve-merge',
+              issue: 'ZZ-102',
+              title: 'Fix the footer link',
+              since: '2026-01-15T08:00:00Z',
+              url: 'https://linear.app/example/issue/ZZ-102',
+            },
+          ],
+          sweeps: [
+            { name: 'intake-sweep', enabled: true, lastRunAt: '2026-01-15T09:59:00Z', lastStatus: 'ok' },
+            { name: 'health-sweep', enabled: true, lastRunAt: '2026-01-15T09:58:00Z', lastStatus: 'ok' },
+            { name: 'idea-sweep', enabled: false, lastRunAt: null, lastStatus: null },
+            { name: 'approval-sweep', enabled: true, lastRunAt: '2026-01-15T09:57:00Z', lastStatus: 'running' },
+            { name: 'score-summary-sweep', enabled: true, lastRunAt: '2026-01-15T09:50:00Z', lastStatus: 'skipped' },
+          ],
+          recent: [
+            { time: '2026-01-15T09:30:00Z', issue: 'ZZ-101', type: 'worker_start', stage: 'dev' },
+          ],
+          sources: [
+            { name: 'factory-files', state: 'ok', readAt: '2026-01-15T10:00:00Z', message: null },
+            { name: 'orca', state: 'ok', readAt: '2026-01-15T10:00:00Z', message: null },
+            { name: 'linear', state: 'not-requested', readAt: null, message: 'remote not requested' },
+            { name: 'forge', state: 'not-requested', readAt: null, message: 'remote not requested' },
+          ],
+        }
+        // END DEMO DATA
+
+        function renderDemo() {
+          demoBanner.hidden = false
+          refreshButton.disabled = true
+          setStatus('Sample data', 'ok')
+          renderSnapshot(DEMO_SNAPSHOT, null)
+        }
+
+        if (!window.orca) {
+          if (isDemoRequested()) {
+            renderDemo()
+          } else {
+            refreshButton.disabled = true
+            setStatus('Cannot reach the plugin worker.', 'error')
+            showStateMessage('Cannot reach the plugin worker.')
+          }
+          return
+        }
+
+        window.orca.plugin.on('status.changed', function (payload) {
+          if (busy) return
+          renderPayload(payload)
+        })
+
+        setStatus('Reading factory status...', 'reading')
+        showStateMessage('Reading factory status...')
+        requestStatus()
+      })()
+    </script>
   </body>
 </html>
