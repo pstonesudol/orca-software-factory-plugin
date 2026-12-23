@@ -44,6 +44,10 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /Owner queue unavailable/)
   assert.match(html, /Claims unavailable/)
   assert.match(html, /Factory status is incomplete/)
+  assert.match(html, /var\(--foreground,/)
+  assert.doesNotMatch(html, /--orca-/)
+  assert.match(html, /setAttribute\(\s*['"]scope['"]\s*,\s*['"]col['"]/)
+  assert.match(html, /setAttribute\(\s*['"]tabindex['"]\s*,\s*['"]0['"]/)
 
   const withoutDemo = html.replace(/\/\/ BEGIN DEMO DATA[\s\S]*?\/\/ END DEMO DATA/, '')
   assert.notEqual(withoutDemo, html)

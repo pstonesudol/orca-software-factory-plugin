@@ -10,24 +10,24 @@
     <title>Software Factory</title>
     <style>
       :root {
-        --text: var(--orca-foreground, #1f2328);
-        --bg: var(--orca-background, #ffffff);
-        --muted: var(--orca-muted-foreground, #59636e);
-        --border: var(--orca-border, #d0d7de);
-        --surface: var(--orca-card-background, #f6f8fa);
-        --accent: var(--orca-accent, #0969da);
-        --ok: var(--orca-success, #1a7f37);
-        --warn: var(--orca-warning, #9a6700);
+        --sf-text: var(--foreground, #1f2328);
+        --sf-bg: var(--background, #ffffff);
+        --sf-muted: var(--muted-foreground, #59636e);
+        --sf-border: var(--border, #d0d7de);
+        --sf-surface: var(--card, #f6f8fa);
+        --sf-accent: var(--primary, #0969da);
+        --sf-ok: #1a7f37;
+        --sf-warn: #9a6700;
       }
       html.dark {
-        --text: var(--orca-foreground, #e6edf3);
-        --bg: var(--orca-background, #0d1117);
-        --muted: var(--orca-muted-foreground, #8b949e);
-        --border: var(--orca-border, #30363d);
-        --surface: var(--orca-card-background, #161b22);
-        --accent: var(--orca-accent, #58a6ff);
-        --ok: var(--orca-success, #3fb950);
-        --warn: var(--orca-warning, #d29922);
+        --sf-text: var(--foreground, #e6edf3);
+        --sf-bg: var(--background, #0d1117);
+        --sf-muted: var(--muted-foreground, #8b949e);
+        --sf-border: var(--border, #30363d);
+        --sf-surface: var(--card, #161b22);
+        --sf-accent: var(--primary, #58a6ff);
+        --sf-ok: #3fb950;
+        --sf-warn: #d29922;
       }
       * {
         box-sizing: border-box;
@@ -42,8 +42,8 @@
       body {
         padding: 12px;
         font: 13px/1.45 system-ui, sans-serif;
-        color: var(--text);
-        background: var(--bg);
+        color: var(--sf-text);
+        background: var(--sf-bg);
         word-break: break-word;
       }
       [hidden] {
@@ -71,40 +71,40 @@
       }
       .status {
         margin-top: 2px;
-        color: var(--muted);
+        color: var(--sf-muted);
         font-size: 12px;
       }
       .status[data-state='ok'] {
-        color: var(--ok);
+        color: var(--sf-ok);
       }
       .banner,
       .stale {
         margin: 8px 0;
         padding: 6px 8px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--sf-border);
         border-radius: 6px;
-        background: var(--surface);
-        color: var(--warn);
+        background: var(--sf-surface);
+        color: var(--sf-warn);
         font-size: 12px;
       }
       .summary {
         margin: 8px 0;
         padding: 8px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--sf-border);
         border-radius: 6px;
-        background: var(--surface);
+        background: var(--sf-surface);
       }
       .muted {
-        color: var(--muted);
+        color: var(--sf-muted);
       }
       .small {
         font-size: 11px;
       }
       button {
         font: inherit;
-        color: var(--text);
-        background: var(--surface);
-        border: 1px solid var(--border);
+        color: var(--sf-text);
+        background: var(--sf-surface);
+        border: 1px solid var(--sf-border);
         border-radius: 6px;
         padding: 4px 8px;
         cursor: pointer;
@@ -117,7 +117,7 @@
         padding: 0;
         border: 0;
         background: none;
-        color: var(--accent);
+        color: var(--sf-accent);
         text-decoration: underline;
         text-align: left;
       }
@@ -128,7 +128,7 @@
       }
       li {
         padding: 6px 0;
-        border-bottom: 1px solid var(--border);
+        border-bottom: 1px solid var(--sf-border);
       }
       li:last-child {
         border-bottom: 0;
@@ -137,16 +137,20 @@
         display: inline-block;
         margin-right: 4px;
         padding: 0 5px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--sf-border);
         border-radius: 999px;
         font-size: 11px;
-        color: var(--muted);
+        color: var(--sf-muted);
       }
       .table-wrap {
         width: 100%;
         overflow-x: auto;
-        border: 1px solid var(--border);
+        border: 1px solid var(--sf-border);
         border-radius: 6px;
+      }
+      .table-wrap:focus-visible {
+        outline: 2px solid var(--sf-accent);
+        outline-offset: 2px;
       }
       table {
         width: 100%;
@@ -156,7 +160,7 @@
       th,
       td {
         padding: 5px 6px;
-        border-bottom: 1px solid var(--border);
+        border-bottom: 1px solid var(--sf-border);
         text-align: left;
         vertical-align: top;
       }
@@ -164,16 +168,16 @@
         border-bottom: 0;
       }
       th {
-        color: var(--muted);
+        color: var(--sf-muted);
         font-weight: 600;
-        background: var(--surface);
+        background: var(--sf-surface);
       }
       .state-message {
         margin: 12px 0;
         padding: 10px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--sf-border);
         border-radius: 6px;
-        background: var(--surface);
+        background: var(--sf-surface);
       }
       @media (max-width: 420px) {
         body {
@@ -367,11 +371,16 @@
             claimsSection.appendChild(el('p', 'muted', 'No active claims.'))
           } else {
             var wrap = el('div', 'table-wrap')
+            wrap.setAttribute('tabindex', '0')
+            wrap.setAttribute('role', 'region')
+            wrap.setAttribute('aria-label', 'Claims table, scroll horizontally')
             var table = el('table')
             var head = el('thead')
             var headRow = el('tr')
             ;['Ticket', 'Title', 'Repo', 'Stage', 'Status', 'Worker', 'Pull request'].forEach(function (label) {
-              headRow.appendChild(el('th', null, label))
+              var header = el('th', null, label)
+              header.setAttribute('scope', 'col')
+              headRow.appendChild(header)
             })
             head.appendChild(headRow)
             table.appendChild(head)
