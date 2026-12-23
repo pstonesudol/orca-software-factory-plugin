@@ -273,6 +273,7 @@ test('title control characters are removed and text is capped at 200 characters'
 test('full paths are rejected anywhere after cleaning', () => {
   const hostile = [
     '/Us\u0001ers/alice/secret',
+    'at /Us\u0001ers/alice/secret',
     ' /var/folders/x/secret',
     'failed at /home/alice/.ssh/id',
     'see /Volumes/work/x',
