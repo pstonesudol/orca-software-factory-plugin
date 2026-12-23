@@ -14,7 +14,7 @@ This plugin reads Software Factory status through the factory's own read-only co
 
 ## Output allow-list and the panel
 
-The worker rebuilds the status snapshot from an explicit allow-list. Unknown fields are dropped. Strings are checked so a `/Users/` path, a backslash path, a `file:` scheme or a leading `/` cannot pass; timestamps, issue keys, slugs, small integers, enumerated values, plain text and `https` URLs are validated field by field. URLs are limited to `https` hosts `linear.app`, `github.com`, `gitlab.com` and the configured self-hosted GitLab hosts listed in the payload's `repositories`, with no credentials.
+The worker rebuilds the status snapshot from an explicit allow-list. Unknown fields are dropped. Plain text is cleaned first (whitespace collapsed, control characters removed and trimmed), then checked so an absolute path, a home path (`~/`), a `/Users/` path, a backslash path or a `file:` scheme anywhere in the string cannot pass; timestamps, issue keys, slugs, small integers, enumerated values and `https` URLs are validated field by field. URLs are limited to `https` hosts `linear.app`, `github.com`, `gitlab.com` and the configured self-hosted GitLab hosts listed in the payload's `repositories`, with no credentials.
 
 Ticket titles and every other string from the worker are untrusted. The panel renders them as text nodes, never as markup, and uses a strict Content-Security-Policy meta that blocks images, frames, network connections, forms and external resources. Links are re-checked for an `https` scheme and an allowed host, have no `href` navigation, and open through Orca's external link handler.
 

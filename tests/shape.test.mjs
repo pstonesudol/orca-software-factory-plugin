@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { shapeStatus } from '../worker/shape.mjs'
+import { shapeStatus, text } from '../worker/shape.mjs'
 
 const sample = JSON.parse(
   readFileSync(new URL('./fixtures/status-sample.json', import.meta.url), 'utf8'),
@@ -268,6 +268,45 @@ test('title control characters are removed and text is capped at 200 characters'
     claims: [{ issue: 'ZZ-1', title: 'a'.repeat(199) + '\u{1f600}' }],
   })
   assert.equal(splitSurrogate.claims[0].title, 'a'.repeat(199))
+})
+
+test('full paths are rejected anywhere after cleaning', () => {
+  const hostile = [
+    '/Us\u0001ers/alice/secret',
+    ' /var/folders/x/secret',
+    'failed at /home/alice/.ssh/id',
+    'see /Volumes/work/x',
+    'open ~/orca/x',
+    'path=/etc/passwd',
+    '"C:\\Users\\alice"',
+    'read file:/tmp/x',
+  ]
+  for (const value of hostile) {
+    assert.equal(text(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    claims: [
+      {
+        issue: 'ZZ-1',
+        title: 'failed at /home/alice/.ssh/id',
+        statusReason: ' /var/folders/x/secret',
+        ownerAction: 'open ~/orca/x',
+      },
+    ],
+    sources: [{ name: 'linear', message: 'see /Volumes/work/x' }],
+  })
+  assert.equal(shaped.claims[0].title, null)
+  assert.equal(shaped.claims[0].statusReason, null)
+  assert.equal(shaped.claims[0].ownerAction, null)
+  assert.equal(shaped.sources[0].message, null)
+  assert.equal(text('ratio 1/2 and/or w/o', 200), 'ratio 1/2 and/or w/o')
+})
+
+test('text turns newlines and tabs into spaces instead of joining words', () => {
+  assert.equal(text('line one\nline two', 200), 'line one line two')
+  assert.equal(text('line one\tline two', 200), 'line one line two')
+  assert.equal(text('  spaced\r\n  words  ', 200), 'spaced words')
 })
 
 test('arrays are capped', () => {

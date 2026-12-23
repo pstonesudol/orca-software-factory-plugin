@@ -57,6 +57,18 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function cleanString(value) {
+  return value.replace(/\s+/g, ' ').replace(CONTROL, '').trim()
+}
+
+function hasUnsafePath(value) {
+  if (value.includes('/Users/')) return true
+  if (value.includes('\\')) return true
+  if (value.toLowerCase().includes('file:')) return true
+  if (/(^|[\s"'`=:,;([{<])(?:\/|~\/)/.test(value)) return true
+  return false
+}
+
 function unsafeString(value) {
   if (typeof value !== 'string') return true
   if (value.includes('/Users/')) return true
@@ -100,8 +112,9 @@ export function enumOf(list) {
 }
 
 export function text(value, max) {
-  if (unsafeString(value)) return null
-  const cleaned = value.replace(CONTROL, '').replace(/\s+/g, ' ').trim()
+  if (typeof value !== 'string') return null
+  const cleaned = cleanString(value)
+  if (hasUnsafePath(cleaned)) return null
   if (cleaned.length === 0) return null
   if (cleaned.length <= max) return cleaned
   let cut = cleaned.slice(0, max)
