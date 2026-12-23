@@ -5,9 +5,10 @@ This plugin reads Software Factory status through the factory's own read-only co
 ## What the plugin does
 
 - It runs only one command: `<home>/.orca/software-factory/bin/status.sh`, resolved from `os.homedir()` as an absolute path, with the fixed argument list `["--json"]` and no shell. No panel input, setting or environment variable can change the path or the arguments.
-- The child process has a 20 second time limit (then `SIGTERM`, then `SIGKILL` after 2 seconds) and a 1 MB output limit on stdout and on stderr. Passing the output limit kills the child and reports `bad-output`.
+- The child process has a 20 second time limit (then `SIGTERM`, then `SIGKILL` after 2 seconds) and a 1 MB output limit on stdout and on stderr. Passing the output limit stops reading, kills the child's process group and reports `bad-output` with reason `output-too-large`.
+- The child runs in its own process group, so `SIGTERM` and `SIGKILL` reach `status.sh` and any command it started. A timed-out or oversized read keeps the single flight open until the child has closed, with a 2 second fallback after `SIGKILL` if no close event arrives.
 - The child environment is built from scratch with only `PATH`, `HOME` and `TMPDIR`. The search path is a fixed list filtered to folders that exist, and includes `/opt/homebrew/bin` and Orca's own command folder so `jq`, `gh` and `orca` are found reliably.
-- Only one read runs at a time. A second request joins the open read. The last good snapshot is kept in memory only, never written to disk.
+- Only one read runs at a time. A second request joins the open read, including while a terminated child is still closing. The last good snapshot is kept in memory only, never written to disk, and a read with unreadable `null` lists does not replace it.
 - It makes no network call, uses no third-party package, stores no secret, requests no capability and writes no files, labels or comments. Linear and GitHub reads happen inside `status.sh` through the signed-in tools.
 - The worker result never carries stdout, stderr, the command line or the resolved path. Worker logs contain only the state, the reason and the duration in milliseconds.
 
@@ -25,7 +26,7 @@ Ticket titles and every other string from the worker are untrusted. The panel re
 
 ## Review rule
 
-Any change to `worker/`, the manifest's `execution`, `main` or `capabilities`, or to the command, its arguments, its environment, its search path or its limits, is a security decision that needs the owner's review before it is merged or released. Release tags stay protected, and worker or permission changes require the owner's review.
+This repository is public. Today it has no release-tag ruleset and no `CODEOWNERS` file, and the `main` branch ruleset requires zero approvals, so GitHub does not currently enforce the review or tag protection this rule describes. Any change to `worker/`, the manifest's `execution`, `main` or `capabilities`, or to the command, its arguments, its environment, its search path or its limits, is a security decision that needs the owner's review before it is merged or released. Release tags must be protected before tags are published. For GitHub to enforce this rule, the owner needs to add a tag protection ruleset and a review gate such as `CODEOWNERS` or required review on `main`.
 
 ## Reporting a problem
 

@@ -8,10 +8,10 @@ The plugin contributes one HTML panel and a small background worker. The worker 
 
 - It runs only `status.sh`, resolved from `os.homedir()` as `<home>/.orca/software-factory/bin/status.sh`, with the fixed argument `--json`, no shell, a 20 second time limit and a 1 MB output limit.
 - It builds the child environment from scratch: `HOME`, `TMPDIR` and a `PATH` made from fixed folders that exist, including `/opt/homebrew/bin`, `/usr/local/bin`, `/Applications/Orca.app/Contents/Resources/bin`, `<home>/Applications/Orca.app/Contents/Resources/bin` and the usual system folders. This keeps `jq`, `gh` and `orca` findable even when a plugin worker does not inherit a shell search path.
-- It never runs two reads at once. A second read joins the open run instead of starting another child. The last good snapshot stays in memory, and a failed read keeps it so the panel can mark it stale.
+- It never runs two reads at once. A second read joins the open run instead of starting another child, and a timed-out or oversized read holds that run until the child has closed, with a bounded fallback. The child runs in its own process group so a kill reaches its children too. The last good snapshot stays in memory, and a failed or incomplete read keeps it so the panel can mark it stale or show unreadable sections as unavailable.
 - Each failure has its own state: `missing-command`, `bad-output`, `timed-out` and `unsupported-version`.
 - The result goes through an allow-list. Prompts, agent messages, tool input, terminal text, worker specs, raw log text, merge logs, tokens and full file paths are never copied to the panel.
-- The page renders every string as text, blocks outside content with a Content-Security-Policy meta, and opens only `https` links to Linear and the configured code host through Orca's external link handler.
+- The page renders every string as text, blocks outside content with a Content-Security-Policy meta, and opens only `https` links to Linear and the configured code hosts through Orca's external link host call.
 - It uses no third-party package, makes no network call, requests no Orca capability and writes nothing.
 
 A `trusted-worker` runs as a plain Node process with the owner's own account access on the machine, not inside a restricted sandbox. Keep that in mind when reviewing changes to `worker/`.
