@@ -40,6 +40,9 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /timeoutMs:\s*30000/)
   assert.match(html, /orca\.plugin\.on\(\s*['"]status\.changed['"]/)
   assert.match(html, /openExternal/)
+  assert.match(html, /Owner queue unavailable/)
+  assert.match(html, /Claims unavailable/)
+  assert.match(html, /Factory status is incomplete/)
 
   const withoutDemo = html.replace(/\/\/ BEGIN DEMO DATA[\s\S]*?\/\/ END DEMO DATA/, '')
   assert.notEqual(withoutDemo, html)

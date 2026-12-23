@@ -129,11 +129,16 @@ function boolOrNull(value) {
 }
 
 function arrayOf(value, max) {
-  return Array.isArray(value) ? value.slice(0, max) : []
+  return Array.isArray(value) ? value.slice(0, max) : null
 }
 
 function plainObjects(value, max) {
-  return arrayOf(value, max).filter(isPlainObject)
+  const list = arrayOf(value, max)
+  return list === null ? null : list.filter(isPlainObject)
+}
+
+function mapList(value, mapItem) {
+  return value === null ? null : value.map(mapItem)
 }
 
 export function shapeStatus(raw) {
@@ -171,7 +176,7 @@ export function shapeStatus(raw) {
     maxAttempts: smallInt(limitsRaw.maxAttempts),
   }
 
-  const repositories = plainObjects(raw.repositories, 50).map((repo) => ({
+  const repositories = mapList(plainObjects(raw.repositories, 50), (repo) => ({
     name: text(repo.name, 120),
     slug: slug(repo.slug),
     forge: forge(repo.forge),
@@ -179,7 +184,7 @@ export function shapeStatus(raw) {
     mergeMode: mergeMode(repo.mergeMode),
   }))
 
-  const claims = plainObjects(raw.claims, 200).map((claim) => {
+  const claims = mapList(plainObjects(raw.claims, 200), (claim) => {
     const issue = issueKey(claim.issue)
     const blockedRaw = isPlainObject(claim.blockedBy) ? claim.blockedBy : {}
     const reviewRaw = isPlainObject(claim.review) ? claim.review : {}
@@ -244,7 +249,7 @@ export function shapeStatus(raw) {
     }
   })
 
-  const ownerQueue = plainObjects(raw.ownerQueue, 50).map((item) => ({
+  const ownerQueue = mapList(plainObjects(raw.ownerQueue, 50), (item) => ({
     type: queueType(item.type),
     issue: issueKey(item.issue),
     title: text(item.title, 200),
@@ -252,21 +257,21 @@ export function shapeStatus(raw) {
     url: httpsUrl(item.url, OWNER_QUEUE_HOSTS),
   }))
 
-  const sweeps = plainObjects(raw.sweeps, 10).map((sweep) => ({
+  const sweeps = mapList(plainObjects(raw.sweeps, 10), (sweep) => ({
     name: sweepName(sweep.name),
     enabled: boolOrNull(sweep.enabled),
     lastRunAt: isoTimestamp(sweep.lastRunAt),
     lastStatus: sweepStatus(sweep.lastStatus),
   }))
 
-  const recent = plainObjects(raw.recent, 20).map((item) => ({
+  const recent = mapList(plainObjects(raw.recent, 20), (item) => ({
     time: isoTimestamp(item.time),
     issue: issueKey(item.issue),
     type: recentType(item.type),
     stage: stage(item.stage),
   }))
 
-  const sources = plainObjects(raw.sources, 10).map((source) => ({
+  const sources = mapList(plainObjects(raw.sources, 10), (source) => ({
     name: sourceName(source.name),
     state: sourceState(source.state),
     readAt: isoTimestamp(source.readAt),

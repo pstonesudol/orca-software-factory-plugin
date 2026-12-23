@@ -262,6 +262,22 @@
           return isText(value) ? value : fallback
         }
 
+        function listOrNull(snapshot, key) {
+          if (!snapshot || !Array.isArray(snapshot[key])) return null
+          return snapshot[key]
+        }
+
+        function listsAvailable(snapshot) {
+          return (
+            Array.isArray(snapshot.repositories) &&
+            Array.isArray(snapshot.claims) &&
+            Array.isArray(snapshot.ownerQueue) &&
+            Array.isArray(snapshot.sweeps) &&
+            Array.isArray(snapshot.recent) &&
+            Array.isArray(snapshot.sources)
+          )
+        }
+
         var statusLine = document.getElementById('status-line')
         var refreshButton = document.getElementById('refresh')
         var demoBanner = document.getElementById('demo-banner')
@@ -307,17 +323,27 @@
           }
 
           var limits = snapshot && snapshot.limits ? snapshot.limits : {}
-          var queue = snapshot && Array.isArray(snapshot.ownerQueue) ? snapshot.ownerQueue : []
+          var queue = listOrNull(snapshot, 'ownerQueue')
           var slotsUsed = limits.slotsUsed === null || limits.slotsUsed === undefined ? '?' : limits.slotsUsed
           var slots = limits.slots === null || limits.slots === undefined ? '?' : limits.slots
           var held = limits.held === null || limits.held === undefined ? '?' : limits.held
           var summary = el('p', 'summary')
           summary.textContent =
-            'Slots: ' + slotsUsed + ' of ' + slots + ' used. Held: ' + held + '. Owner queue: ' + queue.length + '.'
+            'Slots: ' +
+            slotsUsed +
+            ' of ' +
+            slots +
+            ' used. Held: ' +
+            held +
+            '. Owner queue: ' +
+            (queue === null ? 'unavailable' : queue.length) +
+            '.'
           content.appendChild(summary)
 
           var queueSection = section('Owner queue')
-          if (queue.length === 0) {
+          if (queue === null) {
+            queueSection.appendChild(el('p', 'muted', 'Owner queue unavailable.'))
+          } else if (queue.length === 0) {
             queueSection.appendChild(el('p', 'muted', 'Nothing is waiting on you.'))
           } else {
             var queueList = el('ul')
@@ -333,8 +359,10 @@
           }
 
           var claimsSection = section('Claims')
-          var claims = snapshot && Array.isArray(snapshot.claims) ? snapshot.claims : []
-          if (claims.length === 0) {
+          var claims = listOrNull(snapshot, 'claims')
+          if (claims === null) {
+            claimsSection.appendChild(el('p', 'muted', 'Claims unavailable.'))
+          } else if (claims.length === 0) {
             claimsSection.appendChild(el('p', 'muted', 'No active claims.'))
           } else {
             var wrap = el('div', 'table-wrap')
@@ -413,8 +441,10 @@
           }
 
           var sweepsSection = section('Sweeps')
-          var sweeps = snapshot && Array.isArray(snapshot.sweeps) ? snapshot.sweeps : []
-          if (sweeps.length === 0) {
+          var sweeps = listOrNull(snapshot, 'sweeps')
+          if (sweeps === null) {
+            sweepsSection.appendChild(el('p', 'muted', 'Sweep data unavailable.'))
+          } else if (sweeps.length === 0) {
             sweepsSection.appendChild(el('p', 'muted', 'No sweep data.'))
           } else {
             var sweepList = el('ul')
@@ -439,8 +469,10 @@
           }
 
           var sourcesSection = section('Sources')
-          var sources = snapshot && Array.isArray(snapshot.sources) ? snapshot.sources : []
-          if (sources.length === 0) {
+          var sources = listOrNull(snapshot, 'sources')
+          if (sources === null) {
+            sourcesSection.appendChild(el('p', 'muted', 'Source data unavailable.'))
+          } else if (sources.length === 0) {
             sourcesSection.appendChild(el('p', 'muted', 'No source data.'))
           } else {
             var sourceList = el('ul')
@@ -492,7 +524,11 @@
           }
           var state = payload.state
           if (state === 'ok' && payload.snapshot) {
-            setStatus('Factory status is current.', 'ok')
+            if (listsAvailable(payload.snapshot)) {
+              setStatus('Factory status is current.', 'ok')
+            } else {
+              setStatus('Factory status is incomplete.')
+            }
             renderSnapshot(payload.snapshot, null)
             return
           }

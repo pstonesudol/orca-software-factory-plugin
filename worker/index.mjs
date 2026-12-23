@@ -3,6 +3,12 @@
 
 import { runStatus } from './run-status.mjs'
 
+const LIST_FIELDS = ['repositories', 'claims', 'ownerQueue', 'sweeps', 'recent', 'sources']
+
+function isCompleteSnapshot(snapshot) {
+  return LIST_FIELDS.every((key) => Array.isArray(snapshot[key]))
+}
+
 export default function activate(orca, deps = {}) {
   const state = {
     state: null,
@@ -31,7 +37,9 @@ export default function activate(orca, deps = {}) {
       state.readAt = readAt
       if (raw.state === 'ok' && raw.shaped) {
         state.shaped = raw.shaped
-        state.lastGood = { shaped: raw.shaped, readAt }
+        if (isCompleteSnapshot(raw.shaped)) {
+          state.lastGood = { shaped: raw.shaped, readAt }
+        }
       } else {
         state.shaped = null
       }

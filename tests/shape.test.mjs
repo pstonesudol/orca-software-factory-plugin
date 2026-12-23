@@ -285,6 +285,33 @@ test('arrays are capped', () => {
   assert.equal(shaped.recent.length, 20)
 })
 
+test('unreadable status lists stay null instead of becoming empty arrays', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    repositories: null,
+    claims: null,
+    ownerQueue: null,
+    sweeps: null,
+    recent: null,
+    sources: null,
+  })
+  for (const key of ['repositories', 'claims', 'ownerQueue', 'sweeps', 'recent', 'sources']) {
+    assert.equal(shaped[key], null, `${key} must stay null`)
+  }
+  const empty = shapeStatus({
+    schemaVersion: 1,
+    repositories: [],
+    claims: [],
+    ownerQueue: [],
+    sweeps: [],
+    recent: [],
+    sources: [],
+  })
+  for (const key of ['repositories', 'claims', 'ownerQueue', 'sweeps', 'recent', 'sources']) {
+    assert.deepEqual(empty[key], [], `${key} stays an empty array when status.sh sent one`)
+  }
+})
+
 test('a payload with schemaVersion 2 and non-object payloads return null', () => {
   assert.equal(shapeStatus({ ...sample, schemaVersion: 2 }), null)
   for (const payload of [null, undefined, [], 'text', 42, true]) {

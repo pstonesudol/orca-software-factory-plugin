@@ -402,3 +402,60 @@ test('worker single-flight: two concurrent reads spawn once, failures keep lastG
   assert.match(orca.logs[1], /status bad-output/)
   assert.match(orca.logs[1], /reason exit-code/)
 })
+
+test('worker keeps lastGood when an ok read has unreadable null lists', async () => {
+  const orca = makeOrca()
+  const fakeClock = makeClock()
+  const records = []
+  const children = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, signals: [] }
+    records.push(record)
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = (signal) => {
+      record.signals.push(signal)
+      return true
+    }
+    children.push(child)
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+  }
+  activate(orca, deps)
+  const read = orca.handlers.get('status.read')
+
+  const goodPromise = read(null, {})
+  await flush()
+  children[0].stdout.emit('data', JSON.stringify(sample))
+  children[0].emit('close', 0)
+  const good = await goodPromise
+  assert.equal(good.state, 'ok')
+
+  const partialPromise = read(null, {})
+  await flush()
+  children[1].stdout.emit(
+    'data',
+    JSON.stringify({
+      ...sample,
+      repositories: null,
+      claims: null,
+      ownerQueue: null,
+      sweeps: null,
+      recent: null,
+    }),
+  )
+  children[1].emit('close', 0)
+  const partial = await partialPromise
+  assert.equal(partial.state, 'ok')
+  assert.equal(partial.snapshot.claims, null)
+  assert.equal(partial.snapshot.ownerQueue, null)
+  assert.deepEqual(partial.lastGood.snapshot, good.snapshot)
+  assert.equal(partial.lastGood.readAt, good.lastGood.readAt)
+})
