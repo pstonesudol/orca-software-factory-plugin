@@ -237,10 +237,11 @@
         }
 
         function openExternal(url) {
-          var shell = window.orca && window.orca.shell
-          if (!shell || typeof shell.openExternal !== 'function') return
+          var orca = window.orca
+          if (!orca || !orca.host || typeof orca.host.call !== 'function') return
           try {
-            var result = shell.openExternal(url)
+            // The frame's host bridge exists in every HTML panel transport, unlike the guest-only shell helper.
+            var result = window.orca.host.call('shell.openExternal', { url: url })
             if (result && typeof result.catch === 'function') result.catch(function () {})
           } catch (error) {
             // Opening a link is user initiated and must not break the panel.
