@@ -262,6 +262,12 @@ test('title control characters are removed and text is capped at 200 characters'
   })
   assert.equal(shaped.claims[0].title.length, 200)
   assert.equal(shaped.claims[0].title, 'a'.repeat(200))
+
+  const splitSurrogate = shapeStatus({
+    schemaVersion: 1,
+    claims: [{ issue: 'ZZ-1', title: 'a'.repeat(199) + '\u{1f600}' }],
+  })
+  assert.equal(splitSurrogate.claims[0].title, 'a'.repeat(199))
 })
 
 test('arrays are capped', () => {

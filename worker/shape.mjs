@@ -103,7 +103,11 @@ export function text(value, max) {
   if (unsafeString(value)) return null
   const cleaned = value.replace(CONTROL, '').replace(/\s+/g, ' ').trim()
   if (cleaned.length === 0) return null
-  return cleaned.length > max ? cleaned.slice(0, max) : cleaned
+  if (cleaned.length <= max) return cleaned
+  let cut = cleaned.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)
+  return cut.length === 0 ? null : cut
 }
 
 function httpsHost(value) {
