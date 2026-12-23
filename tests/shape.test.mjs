@@ -1,0 +1,307 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { shapeStatus } from '../worker/shape.mjs'
+
+const sample = JSON.parse(
+  readFileSync(new URL('./fixtures/status-sample.json', import.meta.url), 'utf8'),
+)
+
+const expected = {
+  schemaVersion: 1,
+  generatedAt: '2026-01-15T10:00:00Z',
+  factory: { enabled: true, templateCommit: 'abcdef012345' },
+  limits: {
+    slots: 4,
+    slotsUsed: 2,
+    held: 0,
+    maxHeld: 2,
+    stageTimeoutMinutes: 240,
+    ciWaitMaxMinutes: 60,
+    maxAttempts: 3,
+  },
+  repositories: [
+    {
+      name: 'Example App',
+      slug: 'example-app',
+      forge: 'github',
+      url: 'https://github.com/example-org/example-app',
+      mergeMode: 'onApproval',
+    },
+    {
+      name: 'Example Site',
+      slug: 'example-site',
+      forge: 'gitlab',
+      url: 'https://gitlab.com/example-org/example-site',
+      mergeMode: 'auto',
+    },
+    {
+      name: 'Example Never',
+      slug: 'example-never',
+      forge: 'github',
+      url: 'https://github.com/example-org/example-never',
+      mergeMode: 'never',
+    },
+    { name: 'Hostile HTTP', slug: 'bad-http', forge: 'github', url: null, mergeMode: 'never' },
+    { name: 'Hostile Script', slug: 'bad-script', forge: 'github', url: null, mergeMode: 'never' },
+    { name: 'Hostile Host', slug: 'bad-host', forge: 'github', url: null, mergeMode: 'never' },
+    { name: 'Hostile Path', slug: 'bad-path', forge: 'github', url: null, mergeMode: 'never' },
+  ],
+  claims: [
+    {
+      issue: 'ZZ-101',
+      title: 'Add a friendly welcome banner',
+      issueUrl: 'https://linear.app/example/issue/ZZ-101',
+      kind: 'impl',
+      repository: 'example-app',
+      stage: 'dev',
+      status: 'working',
+      statusReason: 'developer is running',
+      needsOwner: false,
+      ownerAction: null,
+      attempts: 1,
+      skipped: [
+        'review',
+        's01',
+        's02',
+        's03',
+        's04',
+        's05',
+        's06',
+        's07',
+        's08',
+        's09',
+        's10',
+        's11',
+        's12',
+        's13',
+        's14',
+        's15',
+        's16',
+        's17',
+        's18',
+      ],
+      startedAt: '2026-01-15T09:00:00Z',
+      stageStartedAt: '2026-01-15T09:30:00Z',
+      lastProgressAt: '2026-01-15T09:55:00Z',
+      waitingSince: null,
+      timeoutAt: '2026-01-15T13:30:00Z',
+      blockedBy: { pr: null, issue: 'ZZ-100' },
+      review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      pr: {
+        number: 42,
+        url: 'https://github.com/example-org/example-app/pull/42',
+        state: 'open',
+        checks: 'passing',
+      },
+      worker: { role: 'developer', live: true, model: 'example-provider/example-model' },
+      workspace: { name: 'zz-101-welcome-banner', branch: 'factory/ZZ-101' },
+    },
+    {
+      issue: 'ZZ-102',
+      title: null,
+      issueUrl: null,
+      kind: 'idea',
+      repository: 'example-site',
+      stage: 'awaiting-approval',
+      status: 'needs-you-approve-merge',
+      statusReason: 'stage is awaiting-approval',
+      needsOwner: true,
+      ownerAction: 'review and approve the pull request',
+      attempts: 2,
+      skipped: [],
+      startedAt: '2026-01-14T09:00:00Z',
+      stageStartedAt: '2026-01-15T08:00:00Z',
+      lastProgressAt: '2026-01-15T08:30:00Z',
+      waitingSince: '2026-01-15T08:00:00Z',
+      timeoutAt: null,
+      blockedBy: { pr: 41, issue: null },
+      review: {
+        route: 'worker-fallback',
+        verdict: 'changes-requested',
+        approved: false,
+        waitUntil: '2026-01-15T10:05:00Z',
+      },
+      pr: { number: 43, url: null, state: null, checks: null },
+      worker: { role: null, live: false, model: null },
+      workspace: { name: 'zz-102-footer-link', branch: null },
+    },
+    {
+      issue: 'ZZ-103',
+      title: 'Unknown stage claim',
+      issueUrl: null,
+      kind: 'impl',
+      repository: 'example-app',
+      stage: null,
+      status: null,
+      statusReason: null,
+      needsOwner: null,
+      ownerAction: null,
+      attempts: null,
+      skipped: [],
+      startedAt: null,
+      stageStartedAt: null,
+      lastProgressAt: null,
+      waitingSince: null,
+      timeoutAt: null,
+      blockedBy: { pr: null, issue: null },
+      review: { route: null, verdict: null, approved: null, waitUntil: null },
+      pr: { number: null, url: null, state: null, checks: null },
+      worker: { role: null, live: null, model: null },
+      workspace: { name: 'zz-103-unknown', branch: 'factory/ZZ-103' },
+    },
+  ],
+  ownerQueue: [
+    {
+      type: 'approve-merge',
+      issue: 'ZZ-102',
+      title: 'Fix the footer link',
+      since: '2026-01-15T08:00:00Z',
+      url: 'https://linear.app/example/issue/ZZ-102',
+    },
+    {
+      type: 'decision',
+      issue: 'ZZ-101',
+      title: null,
+      since: '2026-01-15T09:45:00Z',
+      url: null,
+    },
+  ],
+  sweeps: [
+    { name: 'intake-sweep', enabled: true, lastRunAt: '2026-01-15T09:59:00Z', lastStatus: 'ok' },
+    { name: 'health-sweep', enabled: true, lastRunAt: '2026-01-15T09:58:00Z', lastStatus: 'failed' },
+    { name: 'idea-sweep', enabled: false, lastRunAt: null, lastStatus: null },
+    { name: 'approval-sweep', enabled: true, lastRunAt: '2026-01-15T09:57:00Z', lastStatus: 'running' },
+    {
+      name: 'score-summary-sweep',
+      enabled: true,
+      lastRunAt: '2026-01-15T09:50:00Z',
+      lastStatus: 'skipped',
+    },
+  ],
+  recent: [
+    { time: '2026-01-15T09:30:00Z', issue: 'ZZ-101', type: 'worker_start', stage: 'dev' },
+    { time: '2026-01-15T08:10:00Z', issue: 'ZZ-102', type: 'merged', stage: 'merging' },
+    { time: '2026-01-15T08:05:00Z', issue: 'ZZ-103', type: null, stage: 'dev' },
+  ],
+  sources: [
+    { name: 'factory-files', state: 'ok', readAt: '2026-01-15T10:00:00Z', message: null },
+    { name: 'orca', state: 'ok', readAt: '2026-01-15T10:00:00Z', message: null },
+    { name: 'linear', state: 'not-requested', readAt: null, message: 'remote not requested' },
+    { name: 'forge', state: 'failed', readAt: '2026-01-15T09:59:00Z', message: null },
+  ],
+}
+
+test('sample payload shapes into exactly the allow-listed keys', () => {
+  assert.deepEqual(shapeStatus(sample), expected)
+})
+
+test('unknown top-level and nested fields are absent', () => {
+  const shaped = shapeStatus(sample)
+  const keys = new Set()
+  const collect = (value) => {
+    if (Array.isArray(value)) {
+      value.forEach(collect)
+    } else if (value !== null && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) {
+        keys.add(key)
+        collect(child)
+      }
+    }
+  }
+  collect(shaped)
+  for (const forbidden of [
+    'prompt',
+    'agentMessage',
+    'toolInput',
+    'token',
+    'rawLog',
+    'mergeLog',
+    'terminal',
+    'unknownTopLevel',
+    'unknownLimit',
+    'unknownReview',
+    'extra',
+    'path',
+  ]) {
+    assert.equal(keys.has(forbidden), false, `leaked key ${forbidden}`)
+  }
+  const serialized = JSON.stringify(shaped)
+  for (const leakedValue of [
+    'invented-token-value',
+    'invented-repo-token',
+    'invented merge log text',
+    'invented worker prompt',
+    'drop this worker spec',
+    'invented terminal text',
+    'drop this agent message',
+    'drop this tool input',
+    'invented raw log line',
+  ]) {
+    assert.equal(serialized.includes(leakedValue), false, `leaked ${leakedValue}`)
+  }
+})
+
+test('hostile strings and URLs become null', () => {
+  const shaped = shapeStatus(sample)
+  assert.equal(shaped.claims[1].title, null)
+  assert.equal(shaped.claims[1].issueUrl, null)
+  assert.equal(shaped.claims[1].pr.url, null)
+  assert.equal(shaped.sources[3].message, null)
+  assert.equal(shaped.repositories[3].url, null)
+  assert.equal(shaped.repositories[4].url, null)
+  assert.equal(shaped.repositories[5].url, null)
+  assert.equal(shaped.repositories[6].url, null)
+})
+
+test('title control characters are removed and text is capped at 200 characters', () => {
+  assert.equal(shapeStatus(sample).claims[0].title, 'Add a friendly welcome banner')
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    claims: [{ issue: 'ZZ-1', title: 'a'.repeat(250) }],
+  })
+  assert.equal(shaped.claims[0].title.length, 200)
+  assert.equal(shaped.claims[0].title, 'a'.repeat(200))
+})
+
+test('arrays are capped', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    repositories: Array.from({ length: 60 }, (_, index) => ({ slug: `repo-${index}` })),
+    claims: Array.from({ length: 250 }, (_, index) => ({
+      issue: `ZZ-${index + 1}`,
+      skipped: Array.from({ length: 25 }, (__, skipIndex) => `skip-${skipIndex}`),
+    })),
+    recent: Array.from({ length: 25 }, () => ({
+      time: '2026-01-15T09:30:00Z',
+      issue: 'ZZ-1',
+      type: 'action',
+      stage: 'dev',
+    })),
+  })
+  assert.equal(shaped.repositories.length, 50)
+  assert.equal(shaped.claims.length, 200)
+  assert.equal(shaped.claims[0].skipped.length, 20)
+  assert.equal(shaped.recent.length, 20)
+})
+
+test('a payload with schemaVersion 2 and non-object payloads return null', () => {
+  assert.equal(shapeStatus({ ...sample, schemaVersion: 2 }), null)
+  for (const payload of [null, undefined, [], 'text', 42, true]) {
+    assert.equal(shapeStatus(payload), null)
+  }
+})
+
+test('branch survives only when it equals factory/<issue>', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    claims: [
+      { issue: 'ZZ-7', workspace: { name: 'zz-7', branch: 'factory/ZZ-7' } },
+      { issue: 'ZZ-8', workspace: { name: 'zz-8', branch: 'factory/ZZ-9' } },
+      { issue: 'ZZ-9', workspace: { name: 'zz-9', branch: '/Users/example/factory/ZZ-9' } },
+    ],
+  })
+  assert.equal(shaped.claims[0].workspace.branch, 'factory/ZZ-7')
+  assert.equal(shaped.claims[1].workspace.branch, null)
+  assert.equal(shaped.claims[2].workspace.branch, null)
+})
