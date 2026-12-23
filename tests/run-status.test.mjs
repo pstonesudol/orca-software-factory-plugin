@@ -275,6 +275,109 @@ test('timeout signals the child process group on POSIX', async () => {
   assert.equal(result.state, 'timed-out')
 })
 
+test('timed-out: the process group is still signalled after the leader exits', async () => {
+  const fakeClock = makeClock()
+  const records = []
+  const groupSignals = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, child: null }
+    records.push(record)
+    const child = new EventEmitter()
+    child.pid = 4321
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => true
+    record.child = child
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+    platform: 'darwin',
+    killProcess: (pid, signal) => {
+      groupSignals.push([pid, signal])
+    },
+  }
+  const pending = runStatus(deps)
+  await flush()
+  records[0].child.emit('exit', 0, null)
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(KILL_GRACE_MS)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  fakeClock.advance(CLOSE_FALLBACK_MS)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.shaped, null)
+})
+
+test('timed-out: close before kill grace still sends group SIGKILL before settling', async () => {
+  const fakeClock = makeClock()
+  const records = []
+  const groupSignals = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, child: null }
+    records.push(record)
+    const child = new EventEmitter()
+    child.pid = 4321
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => true
+    record.child = child
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+    platform: 'darwin',
+    killProcess: (pid, signal) => {
+      groupSignals.push([pid, signal])
+    },
+  }
+  const pending = runStatus(deps)
+  await flush()
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  records[0].child.emit('exit', null, 'SIGTERM')
+  records[0].child.emit('close', null, 'SIGTERM')
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.shaped, null)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  fakeClock.advance(KILL_GRACE_MS)
+  await flush()
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+})
+
 test('bad-output: non-zero exit, non-JSON, oversized output and missing version each have a reason', async () => {
   const exitCode = baseDeps({
     behaviors: (child) => {

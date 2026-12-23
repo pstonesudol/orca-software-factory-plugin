@@ -115,11 +115,11 @@ export async function runStatus(deps = {}) {
 
   return await new Promise((resolve) => {
     let settled = false
-    let processExited = false
     let timeoutTimer = null
     let killTimer = null
     let fallbackTimer = null
     let termSent = false
+    let sigkillSent = false
     let terminationResult = null
     let stdoutBytes = 0
     let stderrBytes = 0
@@ -163,6 +163,21 @@ export async function runStatus(deps = {}) {
       }
     }
 
+    const sendSigkill = () => {
+      if (sigkillSent) return
+      sigkillSent = true
+      if (killTimer !== null) {
+        clock.clearTimeout(killTimer)
+        killTimer = null
+      }
+      killChild('SIGKILL')
+    }
+
+    const settleTermination = () => {
+      sendSigkill()
+      settle(terminationResult)
+    }
+
     const stopReading = () => {
       try {
         child.stdout?.removeAllListeners?.('data')
@@ -181,14 +196,15 @@ export async function runStatus(deps = {}) {
       terminationResult = result
       stopReading()
       stdoutChunks.length = 0
-      if (!processExited && !termSent) {
+      // The leader may already have exited while its process group still has children.
+      if (!termSent) {
         termSent = true
         killChild('SIGTERM')
       }
       if (killTimer === null) {
         killTimer = clock.setTimeout(() => {
           killTimer = null
-          if (!processExited) killChild('SIGKILL')
+          sendSigkill()
           if (fallbackTimer === null) {
             fallbackTimer = clock.setTimeout(() => {
               fallbackTimer = null
@@ -226,10 +242,9 @@ export async function runStatus(deps = {}) {
     }
 
     child.on('error', (error) => {
-      processExited = true
       if (settled) return
       if (terminationResult !== null) {
-        settle(terminationResult)
+        settleTermination()
         return
       }
       if (error && (error.code === 'ENOENT' || error.code === 'EACCES')) {
@@ -240,14 +255,12 @@ export async function runStatus(deps = {}) {
     })
 
     child.on('exit', () => {
-      processExited = true
     })
 
     child.on('close', (code) => {
-      processExited = true
       if (settled) return
       if (terminationResult !== null) {
-        settle(terminationResult)
+        settleTermination()
         return
       }
       if (code !== 0) {
