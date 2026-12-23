@@ -5,6 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import activate from '../worker/index.mjs'
 import {
+  CLOSE_FALLBACK_MS,
   KILL_GRACE_MS,
   MAX_OUTPUT_BYTES,
   TIMEOUT_MS,
@@ -183,20 +184,95 @@ test('missing-command: absent path and even a spawn ENOENT give missing-command'
   assertNoLeak(spawnResult)
 })
 
-test('timed-out: a child that never exits gets SIGTERM and then SIGKILL', async () => {
+test('timed-out: the read holds until close, then reports SIGTERM and SIGKILL', async () => {
   const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
   const pending = runStatus(deps)
   await flush()
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
   assert.equal(spawning.calls.length, 1)
   fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM'])
+  fakeClock.advance(KILL_GRACE_MS)
+  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM', 'SIGKILL'])
+  await flush()
+  assert.equal(settled, false)
+  spawning.calls[0].child.emit('close', null)
   const result = await pending
   assert.equal(result.state, 'timed-out')
   assert.equal(result.shaped, null)
   assert.equal(result.durationMs, TIMEOUT_MS)
-  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM'])
-  fakeClock.advance(KILL_GRACE_MS)
-  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM', 'SIGKILL'])
   assertNoLeak(result)
+})
+
+test('timed-out: a child that never closes settles through the bounded fallback', async () => {
+  const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
+  const pending = runStatus(deps)
+  await flush()
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.equal(settled, false)
+  fakeClock.advance(KILL_GRACE_MS)
+  await flush()
+  assert.equal(settled, false)
+  fakeClock.advance(CLOSE_FALLBACK_MS)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM', 'SIGKILL'])
+})
+
+test('timeout signals the child process group on POSIX', async () => {
+  const fakeClock = makeClock()
+  const records = []
+  const groupSignals = []
+  const childSignals = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, child: null }
+    records.push(record)
+    const child = new EventEmitter()
+    child.pid = 4321
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = (signal) => {
+      childSignals.push(signal)
+      return true
+    }
+    record.child = child
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+    platform: 'darwin',
+    killProcess: (pid, signal) => {
+      groupSignals.push([pid, signal])
+    },
+  }
+  const pending = runStatus(deps)
+  await flush()
+  assert.equal(records[0].options.detached, true)
+  fakeClock.advance(TIMEOUT_MS)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(KILL_GRACE_MS)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  assert.deepEqual(childSignals, [])
+  records[0].child.emit('close', null)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
 })
 
 test('bad-output: non-zero exit, non-JSON, oversized output and missing version each have a reason', async () => {
@@ -247,20 +323,50 @@ test('bad-output: non-zero exit, non-JSON, oversized output and missing version 
       child.stdout.emit('data', 'x'.repeat(MAX_OUTPUT_BYTES + 1))
     },
   })
-  const tooLargeResult = await runStatus(tooLarge.deps)
+  const tooLargePending = runStatus(tooLarge.deps)
+  await flush()
+  let tooLargeSettled = false
+  tooLargePending.then(() => {
+    tooLargeSettled = true
+  })
+  await flush()
+  assert.equal(tooLargeSettled, false)
+  assert.deepEqual(tooLarge.spawning.calls[0].signals, ['SIGTERM'])
+  tooLarge.spawning.calls[0].child.emit('close', null)
+  const tooLargeResult = await tooLargePending
   assert.equal(tooLargeResult.state, 'bad-output')
   assert.equal(tooLargeResult.reason, 'output-too-large')
-  assert.deepEqual(tooLarge.spawning.calls[0].signals, ['SIGTERM'])
-  tooLarge.fakeClock.advance(KILL_GRACE_MS)
-  assert.deepEqual(tooLarge.spawning.calls[0].signals, ['SIGTERM', 'SIGKILL'])
   assertNoLeak(tooLargeResult)
+
+  const tooLargeFallback = baseDeps({
+    behaviors: (child) => {
+      child.stdout.emit('data', 'x'.repeat(MAX_OUTPUT_BYTES + 1))
+    },
+  })
+  const fallbackPending = runStatus(tooLargeFallback.deps)
+  await flush()
+  let fallbackSettled = false
+  fallbackPending.then(() => {
+    fallbackSettled = true
+  })
+  tooLargeFallback.fakeClock.advance(KILL_GRACE_MS)
+  await flush()
+  assert.equal(fallbackSettled, false)
+  assert.deepEqual(tooLargeFallback.spawning.calls[0].signals, ['SIGTERM', 'SIGKILL'])
+  tooLargeFallback.fakeClock.advance(CLOSE_FALLBACK_MS)
+  const fallbackResult = await fallbackPending
+  assert.equal(fallbackResult.state, 'bad-output')
+  assert.equal(fallbackResult.reason, 'output-too-large')
 
   const stderrTooLarge = baseDeps({
     behaviors: (child) => {
       child.stderr.emit('data', 'y'.repeat(MAX_OUTPUT_BYTES + 1))
     },
   })
-  const stderrResult = await runStatus(stderrTooLarge.deps)
+  const stderrPending = runStatus(stderrTooLarge.deps)
+  await flush()
+  stderrTooLarge.spawning.calls[0].child.emit('close', null)
+  const stderrResult = await stderrPending
   assert.equal(stderrResult.state, 'bad-output')
   assert.equal(stderrResult.reason, 'output-too-large')
 })
@@ -458,4 +564,68 @@ test('worker keeps lastGood when an ok read has unreadable null lists', async ()
   assert.equal(partial.snapshot.ownerQueue, null)
   assert.deepEqual(partial.lastGood.snapshot, good.snapshot)
   assert.equal(partial.lastGood.readAt, good.lastGood.readAt)
+})
+
+
+test('worker single-flight holds a timed-out read until the child closes', async () => {
+  const orca = makeOrca()
+  const fakeClock = makeClock()
+  const records = []
+  const children = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, signals: [] }
+    records.push(record)
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = (signal) => {
+      record.signals.push(signal)
+      return true
+    }
+    children.push(child)
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+  }
+  activate(orca, deps)
+  const read = orca.handlers.get('status.read')
+  const refresh = orca.handlers.get('status.refresh')
+
+  const first = read(null, {})
+  await flush()
+  let firstSettled = false
+  first.then(() => {
+    firstSettled = true
+  })
+  fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.equal(records.length, 1)
+  assert.equal(firstSettled, false)
+  assert.deepEqual(records[0].signals, ['SIGTERM'])
+
+  const second = refresh(null, {})
+  await flush()
+  assert.equal(records.length, 1)
+  assert.equal(firstSettled, false)
+
+  children[0].emit('close', null)
+  const [a, b] = await Promise.all([first, second])
+  assert.equal(a.state, 'timed-out')
+  assert.deepEqual(a, b)
+  assert.equal(records.length, 1)
+  assert.equal(orca.posts.length, 1)
+  assert.equal(orca.posts[0].payload.state, 'timed-out')
+
+  const third = refresh(null, {})
+  await flush()
+  assert.equal(records.length, 2)
+  children[1].emit('close', 1)
+  const failure = await third
+  assert.equal(failure.state, 'bad-output')
+  assert.equal(failure.reason, 'exit-code')
 })
