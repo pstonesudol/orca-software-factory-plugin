@@ -48,6 +48,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.doesNotMatch(html, /--orca-/)
   assert.match(html, /setAttribute\(\s*['"]scope['"]\s*,\s*['"]col['"]/)
   assert.match(html, /setAttribute\(\s*['"]tabindex['"]\s*,\s*['"]0['"]/)
+  assert.match(html, /configuredForgeHosts/)
 
   const withoutDemo = html.replace(/\/\/ BEGIN DEMO DATA[\s\S]*?\/\/ END DEMO DATA/, '')
   assert.notEqual(withoutDemo, html)

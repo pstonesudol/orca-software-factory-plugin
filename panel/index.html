@@ -224,8 +224,10 @@
           pr: ['github.com', 'gitlab.com'],
         }
 
-        function safeExternalUrl(value, allowedHosts) {
-          if (typeof value !== 'string') return null
+        var HOST_PATTERN = /^[a-z0-9.-]+$/
+
+        function safeHttpsUrl(value) {
+          if (typeof value !== 'string' || value.trim() !== value) return null
           var parsed
           try {
             parsed = new URL(value)
@@ -235,9 +237,30 @@
           if (parsed.protocol !== 'https:') return null
           if (parsed.username !== '' || parsed.password !== '') return null
           if (parsed.port !== '') return null
+          return parsed
+        }
+
+        function safeExternalUrl(value, allowedHosts) {
+          var parsed = safeHttpsUrl(value)
+          if (!parsed) return null
           var host = parsed.hostname.toLowerCase()
+          if (!HOST_PATTERN.test(host)) return null
           if (allowedHosts.indexOf(host) === -1) return null
           return parsed.href
+        }
+
+        function configuredForgeHosts(snapshot) {
+          var hosts = ALLOWED_HOSTS.pr.slice()
+          var repositories = snapshot && Array.isArray(snapshot.repositories) ? snapshot.repositories : []
+          repositories.forEach(function (repo) {
+            if (!repo || repo.forge !== 'gitlab') return
+            var parsed = safeHttpsUrl(repo.url)
+            if (!parsed) return
+            var host = parsed.hostname.toLowerCase()
+            if (!HOST_PATTERN.test(host)) return
+            if (hosts.indexOf(host) === -1) hosts.push(host)
+          })
+          return hosts
         }
 
         function openExternal(url) {
@@ -322,6 +345,7 @@
 
         function renderSnapshot(snapshot, staleReadAt) {
           clear(content)
+          var prAllowedHosts = configuredForgeHosts(snapshot)
 
           if (isText(staleReadAt)) {
             content.appendChild(el('p', 'stale', 'Last good read at ' + staleReadAt + '.'))
@@ -434,7 +458,7 @@
               var pr = claim.pr || {}
               if (pr.number !== null && pr.number !== undefined) {
                 prCell.appendChild(
-                  linkButton('PR #' + pr.number, pr.url, ALLOWED_HOSTS.pr),
+                  linkButton('PR #' + pr.number, pr.url, prAllowedHosts),
                 )
               } else if (isText(pr.url)) {
                 prCell.appendChild(linkButton('Pull request', pr.url, ALLOWED_HOSTS.pr))

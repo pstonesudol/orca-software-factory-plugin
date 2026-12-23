@@ -106,7 +106,7 @@ export function text(value, max) {
   return cleaned.length > max ? cleaned.slice(0, max) : cleaned
 }
 
-export function httpsUrl(value, hosts) {
+function httpsHost(value) {
   if (unsafeString(value)) return null
   if (value.trim() !== value) return null
   let parsed
@@ -119,9 +119,25 @@ export function httpsUrl(value, hosts) {
   if (parsed.username !== '' || parsed.password !== '') return null
   if (parsed.port !== '') return null
   const host = parsed.hostname.toLowerCase()
-  if (!HOST.test(host)) return null
-  if (!hosts.includes(host)) return null
-  return parsed.href
+  return HOST.test(host) ? host : null
+}
+
+export function httpsUrl(value, hosts) {
+  const host = httpsHost(value)
+  if (host === null || !hosts.includes(host)) return null
+  return new URL(value).href
+}
+
+function forgeHostsFor(raw) {
+  const hosts = new Set(FORGE_HOSTS)
+  if (Array.isArray(raw.repositories)) {
+    for (const repo of raw.repositories) {
+      if (!isPlainObject(repo) || repo.forge !== 'gitlab') continue
+      const host = httpsHost(repo.url)
+      if (host !== null) hosts.add(host)
+    }
+  }
+  return [...hosts]
 }
 
 function boolOrNull(value) {
@@ -160,6 +176,8 @@ export function shapeStatus(raw) {
 
   const factoryRaw = isPlainObject(raw.factory) ? raw.factory : {}
   const limitsRaw = isPlainObject(raw.limits) ? raw.limits : {}
+  const forgeHosts = forgeHostsFor(raw)
+  const ownerQueueHosts = [...new Set([...OWNER_QUEUE_HOSTS, ...forgeHosts])]
 
   const factory = {
     enabled: boolOrNull(factoryRaw.enabled),
@@ -180,7 +198,7 @@ export function shapeStatus(raw) {
     name: text(repo.name, 120),
     slug: slug(repo.slug),
     forge: forge(repo.forge),
-    url: httpsUrl(repo.url, FORGE_HOSTS),
+    url: httpsUrl(repo.url, forgeHosts),
     mergeMode: mergeMode(repo.mergeMode),
   }))
 
@@ -233,7 +251,7 @@ export function shapeStatus(raw) {
       },
       pr: {
         number: smallInt(prRaw.number),
-        url: httpsUrl(prRaw.url, FORGE_HOSTS),
+        url: httpsUrl(prRaw.url, forgeHosts),
         state: text(prRaw.state, 40),
         checks: text(prRaw.checks, 40),
       },
@@ -254,7 +272,7 @@ export function shapeStatus(raw) {
     issue: issueKey(item.issue),
     title: text(item.title, 200),
     since: isoTimestamp(item.since),
-    url: httpsUrl(item.url, OWNER_QUEUE_HOSTS),
+    url: httpsUrl(item.url, ownerQueueHosts),
   }))
 
   const sweeps = mapList(plainObjects(raw.sweeps, 10), (sweep) => ({

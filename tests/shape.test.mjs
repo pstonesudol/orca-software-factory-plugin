@@ -312,6 +312,37 @@ test('unreadable status lists stay null instead of becoming empty arrays', () =>
   }
 })
 
+test('configured self-hosted GitLab URLs stay and other hosts are dropped', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    repositories: [
+      {
+        name: 'Self Hosted',
+        slug: 'self-hosted',
+        forge: 'gitlab',
+        url: 'https://gitlab.example.com/team/app',
+        mergeMode: 'auto',
+      },
+      {
+        name: 'Spoofed',
+        slug: 'spoofed',
+        forge: 'github',
+        url: 'https://evil.example/evil',
+        mergeMode: 'never',
+      },
+    ],
+    claims: [
+      {
+        issue: 'ZZ-1',
+        pr: { number: 5, url: 'https://gitlab.example.com/team/app/-/merge_requests/5' },
+      },
+    ],
+  })
+  assert.equal(shaped.repositories[0].url, 'https://gitlab.example.com/team/app')
+  assert.equal(shaped.repositories[1].url, null)
+  assert.equal(shaped.claims[0].pr.url, 'https://gitlab.example.com/team/app/-/merge_requests/5')
+})
+
 test('a payload with schemaVersion 2 and non-object payloads return null', () => {
   assert.equal(shapeStatus({ ...sample, schemaVersion: 2 }), null)
   for (const payload of [null, undefined, [], 'text', 42, true]) {
