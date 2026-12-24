@@ -1302,7 +1302,7 @@
 
         function renderWideTabRow() {
           var row = el('div', 'wide-tab-row')
-          var button = el('button', 'wide-tab-button', 'Open wide tab')
+          var button = el('button', 'wide-tab-button', 'Open the wide tab')
           button.type = 'button'
           button.setAttribute('data-focus-id', 'wide-tab-button')
           if (tabBusy) button.disabled = true
@@ -1321,7 +1321,7 @@
 
         function renderBackButton(key) {
           var row = el('div', 'details-back-row')
-          var back = el('button', 'back-button', 'Back')
+          var back = el('button', 'back-button', 'Back to the list')
           back.type = 'button'
           back.setAttribute('data-focus-id', 'back|' + key)
           back.addEventListener('click', function () {

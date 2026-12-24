@@ -1260,7 +1260,7 @@ function detailsIn(content) {
 }
 
 function backButtonIn(content) {
-  return elements(content).find((node) => node.tagName === 'BUTTON' && node.textContent === 'Back')
+  return elements(content).find((node) => node.tagName === 'BUTTON' && node.textContent === 'Back to the list')
 }
 
 function buttonByText(content, text) {
@@ -1302,7 +1302,7 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   assert.equal(side.documentGets.length, 0)
   assert.ok(side.window.orca.document)
   assert.ok(titleButtonIn(side.dom.content, 'AA-1'))
-  assert.ok(buttonByText(side.dom.content, 'Open wide tab'))
+  assert.ok(buttonByText(side.dom.content, 'Open the wide tab'))
   assert.equal(detailsIn(side.dom.content), undefined)
   assert.doesNotMatch(side.dom.content.textContent, /Choose a ticket to see its details\./)
   assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
@@ -1312,7 +1312,7 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')))
   assert.ok(cardsIn(wide.dom.content).length > 0)
   assert.match(wide.dom.content.textContent, /Choose a ticket to see its details\./)
-  assert.equal(buttonByText(wide.dom.content, 'Open wide tab'), undefined)
+  assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
   assert.equal(backButtonIn(wide.dom.content), undefined)
 
   const missing = await startPanel({ payload: okPayload(snapshot), surfaceResult: undefined })
@@ -1323,7 +1323,7 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   const failed = await startPanel({ payload: okPayload(snapshot), surfaceError: true })
   assert.equal(failed.surfaceRequests.length, 1)
   assert.equal(elements(failed.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
-  assert.ok(buttonByText(failed.dom.content, 'Open wide tab'))
+  assert.ok(buttonByText(failed.dom.content, 'Open the wide tab'))
 
   const urlOnly = await startPanel({
     payload: okPayload(snapshot),
@@ -1331,7 +1331,7 @@ test('surface.read selects the layout and a panel with orca.document still uses 
     location: { protocol: 'https:', search: '?surface=editor' },
   })
   assert.equal(elements(urlOnly.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
-  assert.ok(buttonByText(urlOnly.dom.content, 'Open wide tab'))
+  assert.ok(buttonByText(urlOnly.dom.content, 'Open the wide tab'))
 })
 
 test('a surface.read request that never settles falls back to the side panel layout', async (t) => {
@@ -1346,7 +1346,7 @@ test('a surface.read request that never settles falls back to the side panel lay
   await flush()
   assert.ok(titleButtonIn(panel.dom.content, 'AA-1'))
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
-  assert.ok(buttonByText(panel.dom.content, 'Open wide tab'))
+  assert.ok(buttonByText(panel.dom.content, 'Open the wide tab'))
 })
 
 test('demo surface parameter chooses the wide layout only in demo mode', async () => {
@@ -1358,14 +1358,14 @@ test('demo surface parameter chooses the wide layout only in demo mode', async (
   assert.ok(elements(demoWide.dom.content).some((node) => hasClass(node, 'wide-layout')))
   assert.ok(cardsIn(demoWide.dom.content).length > 0)
   assert.match(demoWide.dom.content.textContent, /Choose a ticket to see its details\./)
-  assert.equal(buttonByText(demoWide.dom.content, 'Open wide tab'), undefined)
+  assert.equal(buttonByText(demoWide.dom.content, 'Open the wide tab'), undefined)
 
   const demoPanel = await startPanel({
     noOrca: true,
     location: { protocol: 'file:', search: '?demo=1' },
   })
   assert.equal(elements(demoPanel.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
-  assert.ok(buttonByText(demoPanel.dom.content, 'Open wide tab'))
+  assert.ok(buttonByText(demoPanel.dom.content, 'Open the wide tab'))
 
   const explicitWideWithOrca = await startPanel({
     payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })),
@@ -1473,7 +1473,7 @@ test('wide tab shows the list and details together and items without a key canno
   assert.match(details.textContent, /Wide invented ticket/)
   assert.match(details.textContent, /Nothing needs you/)
   assert.equal(backButtonIn(wide.dom.content), undefined)
-  assert.equal(buttonByText(wide.dom.content, 'Open wide tab'), undefined)
+  assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
 })
 
 test('chosen ticket stays across refresh and clears when hidden or gone', async () => {
@@ -2050,7 +2050,7 @@ test('side panel wide tab button is hidden in the wide tab and shows each refusa
       surface: 'panel',
       tabResponse: { state },
     })
-    const button = buttonByText(panel.dom.content, 'Open wide tab')
+    const button = buttonByText(panel.dom.content, 'Open the wide tab')
     assert.ok(button)
     button.click()
     await flush()
@@ -2063,7 +2063,7 @@ test('side panel wide tab button is hidden in the wide tab and shows each refusa
     assert.ok(status)
     assert.equal(status.textContent, expected)
     assert.equal(status.getAttribute('data-state'), 'error')
-    assert.equal(buttonByText(panel.dom.content, 'Open wide tab').disabled, false)
+    assert.equal(buttonByText(panel.dom.content, 'Open the wide tab').disabled, false)
   }
 
   const rejected = await startPanel({
@@ -2071,7 +2071,7 @@ test('side panel wide tab button is hidden in the wide tab and shows each refusa
     surface: 'panel',
     tabError: true,
   })
-  buttonByText(rejected.dom.content, 'Open wide tab').click()
+  buttonByText(rejected.dom.content, 'Open the wide tab').click()
   await flush()
   const rejectedStatus = elements(rejected.dom.content).find(
     (node) => node.getAttribute('role') === 'status' && hasClass(node, 'wide-tab-message'),
@@ -2083,7 +2083,7 @@ test('side panel wide tab button is hidden in the wide tab and shows each refusa
     surface: 'panel',
     tabResponse: { state: 'opened' },
   })
-  buttonByText(opened.dom.content, 'Open wide tab').click()
+  buttonByText(opened.dom.content, 'Open the wide tab').click()
   await flush()
   const openedStatus = elements(opened.dom.content).find(
     (node) => node.getAttribute('role') === 'status' && hasClass(node, 'wide-tab-message'),
