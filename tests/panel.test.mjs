@@ -484,6 +484,39 @@ test('repository filter narrows the line and the list and falls back to all', as
   assert.doesNotMatch(panel.dom.content.textContent, /BB-1/)
 })
 
+test('a matched claim in another repository counts as hidden under a repository filter', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BB-1', repository: 'beta', stage: 'qa', status: 'working' }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'BB-1',
+        title: 'Beta decision',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/BB-1',
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const select = panel.dom.select
+
+  select.value = 'alpha'
+  select.dispatchEvent('change')
+  assert.doesNotMatch(panel.dom.content.textContent, /BB-1/)
+  assert.match(
+    panel.dom.content.textContent,
+    /1 owner queue item is hidden by the repository filter\./,
+  )
+
+  select.value = 'beta'
+  select.dispatchEvent('change')
+  assert.match(panel.dom.content.textContent, /BB-1/)
+  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+})
+
 test('factory line has six steps with keys and counts, and finished or unknown stages sit nowhere', async () => {
   const snapshot = baseSnapshot({
     claims: [

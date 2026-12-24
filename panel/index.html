@@ -542,7 +542,13 @@
               }
               return
             }
-            if (issue && claimIssueKeys[issue]) return
+            if (issue && claimIssueKeys[issue]) {
+              if (filter) {
+                queuedKeys[issue] = true
+                ownerQueueHidden += 1
+              }
+              return
+            }
             if (filter) {
               if (issue) queuedKeys[issue] = true
               ownerQueueHidden += 1
