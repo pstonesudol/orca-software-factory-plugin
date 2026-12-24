@@ -18,10 +18,12 @@ The worker rebuilds the status snapshot from an explicit allow-list. Unknown fie
 
 Ticket titles and every other string from the worker are untrusted. The panel renders them as text nodes, never as markup, and uses a strict Content-Security-Policy meta that blocks images, frames, network connections, forms and external resources. Links are re-checked for an `https` scheme and an allowed host, have no `href` navigation, and open through Orca's external link handler.
 
+The status bar text is built only from counts and fixed words, never from a ticket title, reason string or path, and is capped at 64 characters before it is sent, with the tooltip capped at 256. `statusBar.update` needs no capability, so the plugin still declares none.
+
 ## First-version limits
 
-- There are no approve, merge, retry, label or release buttons or actions in the panel or the worker.
-- There is no polling or timer loop, no status bar item, no opening of the wide tab and no write action of any kind.
+- There are no approve, merge, retry, label or release buttons or actions in the panel, the status bar item or the worker.
+- The only timer is the 60 second read-only refresh for the status bar item. There is no other polling loop, no opening of the wide tab and no write action of any kind.
 - Tests, fixtures and screenshots use invented data only.
 
 ## Review rule
