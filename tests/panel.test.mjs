@@ -861,6 +861,31 @@ test('owner queue entries without a claim appear in Needs you with a word and no
   )
 })
 
+test('a shaped needs-human owner queue item shows a true word instead of Unknown', async () => {
+  const raw = baseSnapshot({
+    claims: [],
+    ownerQueue: [
+      {
+        type: 'needs-human',
+        issue: 'NH-1',
+        title: 'Sort out the invented hold',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/NH-1',
+      },
+    ],
+  })
+  const shaped = shapeStatus(raw)
+  assert.ok(shaped)
+  assert.equal(shaped.ownerQueue[0].type, null)
+  const panel = await startPanel({ payload: okPayload(shaped) })
+  const card = cardByKey(panel.dom.content, 'NH-1')
+  assert.ok(card)
+  const word = elements(card).find((node) => hasClass(node, 'status-word'))
+  assert.ok(word)
+  assert.equal(word.textContent, 'Needs you')
+  assert.equal(hasClass(word, 'tone-owner'), true)
+})
+
 test('a file URL falls back to the demo view without a worker', async () => {
   const panel = await startPanel({
     noOrca: true,
