@@ -93,6 +93,42 @@ test('fresh payload with missing owner data shows incomplete with no digit', () 
   assert.doesNotMatch(mixed.text, /\d/)
 })
 
+test('released and done claims with null owner data do not make the status incomplete', () => {
+  const item = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        limits: { slotsUsed: 6, slots: 15 },
+        claims: [
+          { issue: 'ZZ-101', stage: 'released', status: null, needsOwner: null },
+          { issue: 'ZZ-102', stage: 'done', status: 'done', needsOwner: null },
+          { issue: 'ZZ-103', stage: 'fix', needsOwner: true },
+        ],
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(item.text, 'Factory 6/15, 1 needs you')
+  assert.equal(item.tone, 'warning')
+  assert.equal(item.tooltip, `Software Factory status read at ${READ_AT}`)
+})
+
+test('unfinished claim with null owner data alongside a released claim stays incomplete', () => {
+  const item = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        claims: [
+          { issue: 'ZZ-101', stage: 'released', status: null, needsOwner: null },
+          { issue: 'ZZ-102', stage: 'review', needsOwner: null },
+        ],
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(item.text, 'Factory status incomplete')
+  assert.equal(item.tone, 'warning')
+  assert.doesNotMatch(item.text, /\d/)
+})
+
 test('two or more owner tickets use the plural wording', () => {
   const item = statusBarItemFor(
     payload({

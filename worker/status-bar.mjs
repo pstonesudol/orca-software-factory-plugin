@@ -49,7 +49,11 @@ function needsOwnerCount(claims) {
 }
 
 function ownerDataComplete(claims) {
-  return claims.every((claim) => isPlainObject(claim) && typeof claim.needsOwner === 'boolean')
+  return claims.every((claim) => {
+    if (!isPlainObject(claim)) return false
+    if (claim.stage === 'released' || claim.stage === 'done') return true
+    return typeof claim.needsOwner === 'boolean'
+  })
 }
 
 function countText(prefix, snapshot, needsOwner) {
