@@ -677,21 +677,32 @@
               })
             }
           } else {
-            order.forEach(function (role) {
-              if (earlier.indexOf(role) === -1) return
-              entries.push({ role: role, label: role, current: false, time: null })
-            })
-            if (stage === 'awaiting-approval') {
-              entries.push({ role: 'You', label: 'You', current: true, time: null })
-            } else {
-              var currentRole = vmIsText(t.workerRole)
+            var currentRole = null
+            var currentLabel = 'You'
+            if (stage !== 'awaiting-approval') {
+              currentRole = vmIsText(t.workerRole)
                 ? t.workerRole
                 : Object.prototype.hasOwnProperty.call(STAGE_CURRENT_ROLE, stage)
                   ? STAGE_CURRENT_ROLE[stage]
                   : null
+              currentLabel = vmTextOr(t.roleLine, 'No one is working on it')
+            } else {
+              currentRole = 'You'
+            }
+            var currentEntry = null
+            order.forEach(function (role) {
+              if (earlier.indexOf(role) === -1) return
+              if (currentRole !== null && role === currentRole) {
+                currentEntry = { role: role, label: currentLabel, current: true, time: null }
+                entries.push(currentEntry)
+                return
+              }
+              entries.push({ role: role, label: role, current: false, time: null })
+            })
+            if (!currentEntry) {
               entries.push({
                 role: currentRole,
-                label: vmTextOr(t.roleLine, 'No one is working on it'),
+                label: currentLabel,
                 current: true,
                 time: null,
               })

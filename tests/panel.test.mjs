@@ -1504,9 +1504,10 @@ test('roles are listed in factory order for every impl stage and limited for rel
   })
   assert.deepEqual(
     ciWaitApproved.entries.filter((entry) => !entry.current).map((entry) => entry.role),
-    all,
+    ['Architect', 'Spec Validator', 'Developer', 'QA Validator'],
   )
   assert.equal(ciWaitApproved.entries[ciWaitApproved.entries.length - 1].role, 'Code Reviewer')
+  assert.equal(ciWaitApproved.entries[ciWaitApproved.entries.length - 1].label, 'Code Reviewer has it, not running')
 
   const awaiting = rolesForClaim({
     stage: 'awaiting-approval',
@@ -1590,6 +1591,78 @@ test('roles are listed in factory order for every impl stage and limited for rel
   })
   assert.deepEqual(ideaNoWorker.entries, [])
   assert.equal(ideaNoWorker.earlierStepsNote, 'Earlier steps are not recorded.')
+})
+
+test('a worker role that is also an earlier role is listed once in factory order', () => {
+  const cases = [
+    {
+      stage: 'ci-wait',
+      review: { route: 'bot', verdict: null, approved: false, waitUntil: null },
+      workerRole: 'developer',
+      live: true,
+      roles: ['Architect', 'Spec Validator', 'Developer', 'QA Validator'],
+      currentRole: 'Developer',
+      currentLabel: 'Developer is working on it',
+    },
+    {
+      stage: 'ci-wait',
+      review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      workerRole: 'review',
+      live: false,
+      roles: ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer'],
+      currentRole: 'Code Reviewer',
+      currentLabel: 'Code Reviewer has it, not running',
+    },
+    {
+      stage: 'ci-wait',
+      review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      workerRole: 'qa',
+      live: false,
+      roles: ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer'],
+      currentRole: 'QA Validator',
+      currentLabel: 'QA Validator has it, not running',
+    },
+    {
+      stage: 'merge-queue',
+      workerRole: 'developer',
+      live: false,
+      roles: ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer'],
+      currentRole: 'Developer',
+      currentLabel: 'Developer has it, not running',
+    },
+    {
+      stage: 'merging',
+      workerRole: 'qa',
+      live: false,
+      roles: ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer'],
+      currentRole: 'QA Validator',
+      currentLabel: 'QA Validator has it, not running',
+    },
+    {
+      stage: 'done',
+      workerRole: 'review',
+      live: false,
+      roles: ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer'],
+      currentRole: 'Code Reviewer',
+      currentLabel: 'Code Reviewer has it, not running',
+    },
+  ]
+  for (const item of cases) {
+    const roles = rolesForClaim({
+      stage: item.stage,
+      kind: 'impl',
+      review: item.review ?? { route: null, verdict: null, approved: null, waitUntil: null },
+      worker: { role: item.workerRole, live: item.live, model: null },
+    })
+    const roleNames = roles.entries.map((entry) => entry.role)
+    assert.deepEqual(roleNames, item.roles, `roles for ${item.stage} with ${item.workerRole}`)
+    assert.equal(new Set(roleNames).size, roleNames.length, `no duplicate roles for ${item.stage}`)
+    const current = roles.entries.filter((entry) => entry.current)
+    assert.equal(current.length, 1, `one current entry for ${item.stage}`)
+    assert.equal(current[0].role, item.currentRole)
+    assert.equal(current[0].label, item.currentLabel)
+    assert.equal(roles.note, 'Each role is listed once. Repeated rounds are not shown.')
+  }
 })
 
 test('current duration uses recorded starts and earlier durations are always estimated', () => {
