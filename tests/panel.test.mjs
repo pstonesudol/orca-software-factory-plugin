@@ -528,6 +528,7 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     'needs-you-approve-merge',
     'needs-you-decision',
     'needs-you-gave-up',
+    'requeued',
     'done',
   ]
   const expectedWords = {
@@ -540,6 +541,7 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     'needs-you-approve-merge': 'Approve the merge',
     'needs-you-decision': 'Needs a decision',
     'needs-you-gave-up': 'Stopped, needs you',
+    requeued: 'Requeued',
     done: 'Done',
   }
   for (const status of statuses) {
@@ -562,6 +564,7 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     merging: 'working',
     'waiting-reviews': 'waiting',
     'waiting-other-work': 'waiting',
+    requeued: 'waiting',
     done: 'done',
   }
   for (const [status, group] of Object.entries(expectedGroups)) {
@@ -647,6 +650,48 @@ test('every status has a word, and mint and alert tones stay on owner and proble
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
+})
+
+test('released claims sit in Done and requeued claims carry a word without orange-red', async () => {
+  const raw = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'REL-1',
+        stage: 'released',
+        status: null,
+        worker: { role: null, live: false, model: null },
+      }),
+      claim({
+        issue: 'REQ-1',
+        stage: 'released',
+        status: 'requeued',
+        worker: { role: null, live: null, model: null },
+      }),
+    ],
+  })
+  const shaped = shapeStatus(raw)
+  assert.ok(shaped)
+  assert.equal(shaped.claims[0].status, null)
+  assert.equal(shaped.claims[1].status, 'requeued')
+  const panel = await startPanel({ payload: okPayload(shaped) })
+  const doneDetails = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  assert.ok(doneDetails)
+  assert.match(doneDetails.textContent, /REL-1/)
+  const releasedCard = cardByKey(panel.dom.content, 'REL-1')
+  assert.ok(releasedCard)
+  const releasedWord = elements(releasedCard).find((node) => hasClass(node, 'status-word'))
+  assert.equal(releasedWord.textContent, 'Done')
+  assert.equal(hasClass(releasedWord, 'tone-alert'), false)
+  const headings = elements(panel.dom.content)
+    .filter((node) => node.tagName === 'H2')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['Waiting'])
+  const requeuedCard = cardByKey(panel.dom.content, 'REQ-1')
+  assert.ok(requeuedCard)
+  const requeuedWord = elements(requeuedCard).find((node) => hasClass(node, 'status-word'))
+  assert.equal(requeuedWord.textContent, 'Requeued')
+  assert.equal(hasClass(requeuedWord, 'tone-alert'), false)
+  assert.equal(hasClass(requeuedWord, 'tone-owner'), false)
 })
 
 test('a ticket title with HTML renders as plain text and a long title stays one text node', async () => {

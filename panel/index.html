@@ -346,6 +346,7 @@
           'needs-you-approve-merge': 'Approve the merge',
           'needs-you-decision': 'Needs a decision',
           'needs-you-gave-up': 'Stopped, needs you',
+          requeued: 'Requeued',
           done: 'Done',
         }
 
@@ -385,8 +386,15 @@
             return 'needs-you'
           }
           if (status === 'working' || status === 'merging') return 'working'
-          if (status === 'waiting-reviews' || status === 'waiting-other-work') return 'waiting'
+          if (
+            status === 'waiting-reviews' ||
+            status === 'waiting-other-work' ||
+            status === 'requeued'
+          ) {
+            return 'waiting'
+          }
           if (status === 'done') return 'done'
+          if (claim.stage === 'released') return 'done'
           return 'stuck'
         }
 
@@ -395,6 +403,12 @@
             return STATUS_WORDS[status]
           }
           return 'Unknown'
+        }
+
+        function wordForClaim(claim) {
+          if (vmIsText(claim.status)) return statusWord(claim.status)
+          if (claim.stage === 'released') return 'Done'
+          return statusWord(claim.status)
         }
 
         function roleDisplayName(role) {
@@ -487,7 +501,7 @@
               step: step,
               group: groupKey,
               status: vmIsText(claim.status) ? claim.status : null,
-              word: statusWord(claim.status),
+              word: wordForClaim(claim),
               roleLine: roleLine(claim),
               needsOwner: claim.needsOwner === true,
               issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
