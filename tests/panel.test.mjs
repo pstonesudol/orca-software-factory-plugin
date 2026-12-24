@@ -235,6 +235,19 @@ function contrastRatio(a, b) {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
 }
 
+function mixHex(foreground, background, alpha) {
+  const fg = foreground.replace('#', '')
+  const bg = background.replace('#', '')
+  let mixed = '#'
+  for (const index of [0, 2, 4]) {
+    const fgChannel = parseInt(fg.slice(index, index + 2), 16)
+    const bgChannel = parseInt(bg.slice(index, index + 2), 16)
+    const channel = Math.round(alpha * fgChannel + (1 - alpha) * bgChannel)
+    mixed += channel.toString(16).padStart(2, '0')
+  }
+  return mixed
+}
+
 function tokenBlock(style, startText) {
   const start = style.indexOf(startText)
   assert.notEqual(start, -1, `${startText} block exists`)
@@ -975,6 +988,32 @@ test('text token fallbacks meet a 4.5 to 1 contrast ratio in light and dark', ()
   }
 })
 
+test('disabled button text meets 4.5 to 1 contrast after its opacity in light and dark', () => {
+  const light = parseTokens(tokenBlock(styleSource, ':root'))
+  const dark = parseTokens(tokenBlock(styleSource, 'html.dark'))
+  const disabledBlock = tokenBlock(styleSource, 'button:disabled')
+  assert.match(disabledBlock, /cursor:\s*default/)
+  const opacityMatch = disabledBlock.match(/opacity:\s*([0-9.]+)/)
+  const opacity = opacityMatch ? Number(opacityMatch[1]) : 1
+  assert.ok(opacity > 0 && opacity <= 1)
+  for (const [themeName, tokens] of [
+    ['light', light],
+    ['dark', dark],
+  ]) {
+    for (const foreground of ['text', 'muted']) {
+      for (const background of ['bg', 'surface']) {
+        const effectiveForeground = mixHex(tokens[foreground], tokens.bg, opacity)
+        const effectiveBackground = mixHex(tokens[background], tokens.bg, opacity)
+        const ratio = contrastRatio(effectiveForeground, effectiveBackground)
+        assert.ok(
+          ratio >= 4.5,
+          `${themeName} disabled ${foreground} on ${background} at opacity ${opacity} is ${ratio.toFixed(2)} to 1`,
+        )
+      }
+    }
+  }
+})
+
 test('narrow layout rules prevent sideways scrolling at 320 pixels', () => {
   assert.match(styleSource, /html,\s*body\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*hidden/s)
   assert.doesNotMatch(styleSource, /white-space:\s*nowrap/i)
@@ -1390,9 +1429,9 @@ test('wide tab shows the list and details together and items without a key canno
   )
   assert.ok(keylessCard)
   const keylessTitle = elements(keylessCard).find((node) => hasClass(node, 'title'))
-  assert.equal(keylessTitle.tagName, 'BUTTON')
-  assert.equal(keylessTitle.type, 'button')
-  assert.equal(keylessTitle.disabled, true)
+  assert.notEqual(keylessTitle.tagName, 'BUTTON')
+  assert.equal(keylessTitle.getAttribute('role'), null)
+  assert.equal(keylessTitle.getAttribute('tabindex'), null)
   keylessTitle.click()
   assert.match(wide.dom.content.textContent, /Choose a ticket to see its details\./)
   assert.equal(detailsIn(wide.dom.content), undefined)

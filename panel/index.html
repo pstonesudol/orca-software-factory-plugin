@@ -131,7 +131,7 @@
         cursor: pointer;
       }
       button:disabled {
-        opacity: 0.55;
+        color: var(--sf-muted);
         cursor: default;
       }
       button.link {
@@ -231,9 +231,6 @@
         color: inherit;
         text-align: left;
         cursor: pointer;
-      }
-      button.title:disabled {
-        cursor: default;
       }
       .wide-tab-row {
         margin: 0 0 10px;
@@ -1141,17 +1138,17 @@
           card.appendChild(top)
 
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
-          var titleButton = el('button', titleClass, ticket.title)
-          titleButton.type = 'button'
           if (ticket.selectable === true) {
+            var titleButton = el('button', titleClass, ticket.title)
+            titleButton.type = 'button'
             titleButton.setAttribute('data-focus-id', 'title|' + ticket.key)
             titleButton.addEventListener('click', function () {
               chooseTicket(ticket.key)
             })
+            card.appendChild(titleButton)
           } else {
-            titleButton.disabled = true
+            card.appendChild(el('p', titleClass, ticket.title))
           }
-          card.appendChild(titleButton)
 
           var metaParts = []
           if (isText(ticket.repository)) metaParts.push(ticket.repository)
