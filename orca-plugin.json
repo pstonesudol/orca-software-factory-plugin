@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Read-only view of Software Factory status, read through the factory's own read-only status command.",
   "author": {
     "name": "Patrick Stone-Sudol"
@@ -10,12 +10,20 @@
   "repository": "https://github.com/pstonesudol/orca-software-factory-plugin",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "main": "worker/index.mjs",
   "pluginApi": 1,
   "contributes": {
+    "commands": [
+      {
+        "id": "software-factory.showPanel",
+        "title": "Show Software Factory status",
+        "when": "global",
+        "action": "sidebar.right.toggle"
+      }
+    ],
     "panels": [
       {
         "id": "software-factory",
@@ -23,6 +31,16 @@
         "icon": "puzzle",
         "entry": "panel/index.html",
         "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "factory-status",
+        "text": "Factory",
+        "icon": "gauge",
+        "tone": "neutral",
+        "tooltip": "Software Factory status: not read yet",
+        "command": "software-factory.showPanel"
       }
     ]
   }
