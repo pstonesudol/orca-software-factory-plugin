@@ -26,15 +26,18 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
 
   assert.equal(manifest.contributes.customEditors.length, 1)
   const editor = manifest.contributes.customEditors[0]
-  assert.equal(editor.id, 'factoryboard')
-  assert.equal(editor.title, 'Software Factory')
+  assert.equal(editor.id, 'factory-board')
+  assert.equal(editor.title, 'Software Factory board')
   assert.deepEqual(editor.filenames, ['software-factory.factoryboard'])
-  assert.deepEqual(editor.extensions, undefined)
+  assert.deepEqual(editor.extensions, [])
   assert.equal(editor.priority, 'default')
   assert.equal(editor.contentKind, 'text')
   assert.equal(editor.frame, 'isolated')
   assert.equal(editor.entry, manifest.contributes.panels[0].entry)
-  assert.ok(readFileSync(new URL('../view/software-factory.factoryboard', import.meta.url), 'utf8').length > 0)
+  assert.equal(
+    readFileSync(new URL('../view/software-factory.factoryboard', import.meta.url), 'utf8'),
+    '{}\n',
+  )
 
   assert.equal(manifest.contributes.statusBarItems.length, 1)
   const statusBarItem = manifest.contributes.statusBarItems[0]
@@ -64,6 +67,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /<select\s+id="repo-filter">/)
   assert.match(html, /orca\.plugin\.request\(\s*['"]status\.read['"]/)
   assert.match(html, /timeoutMs:\s*30000/)
+  assert.match(html, /orca\.plugin\.request\(\s*['"]surface\.read['"]\s*,\s*null\s*,\s*\{\s*timeoutMs:\s*5000\s*\}/)
   assert.match(html, /orca\.plugin\.on\(\s*['"]status\.changed['"]/)
   assert.match(html, /orca\.host\.call\(\s*['"]shell\.openExternal['"]/)
   assert.doesNotMatch(html, /orca\.shell/)
@@ -286,5 +290,25 @@ test('validator checks custom editor id, title, file names and entry', () => {
     errorsFor((manifest) => {
       manifest.contributes.customEditors[0].priority = 'high'
     }).some((error) => error.includes('priority must be default or option')),
+  )
+  assert.ok(
+    errorsFor((manifest) => {
+      manifest.contributes.customEditors[0].extensions = ['txt']
+    }).some((error) => error.includes('extensions entries must look like .ext')),
+  )
+  assert.ok(
+    errorsFor((manifest) => {
+      manifest.contributes.customEditors[0].unknownKey = true
+    }).some((error) => error.includes('customEditors[0] has an unknown key: unknownKey')),
+  )
+  assert.ok(
+    errorsFor((manifest) => {
+      manifest.contributes.customEditors[0].entry = 'worker/index.mjs'
+    }).some((error) => error.includes('customEditors[0].entry must be an HTML file')),
+  )
+  assert.ok(
+    errorsFor((manifest) => {
+      manifest.engines.orca = '>=1.4.247'
+    }).some((error) => error.includes('customEditors[0].frame needs engines.orca >=1.4.248')),
   )
 })

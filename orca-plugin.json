@@ -45,14 +45,15 @@
     ],
     "customEditors": [
       {
-        "id": "factoryboard",
-        "title": "Software Factory",
+        "id": "factory-board",
+        "title": "Software Factory board",
+        "entry": "panel/index.html",
+        "extensions": [],
         "filenames": [
           "software-factory.factoryboard"
         ],
-        "entry": "panel/index.html",
-        "priority": "default",
         "contentKind": "text",
+        "priority": "default",
         "frame": "isolated"
       }
     ]

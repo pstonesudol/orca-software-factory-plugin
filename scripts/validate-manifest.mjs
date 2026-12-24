@@ -61,6 +61,7 @@ const CUSTOM_EDITOR_KEYS = new Set(['id', 'title', 'icon', 'extensions', 'filena
 const CUSTOM_EDITOR_PRIORITIES = new Set(['default', 'option'])
 const CUSTOM_EDITOR_CONTENT_KINDS = new Set(['text', 'bytes'])
 const CUSTOM_EDITOR_FRAMES = new Set(['any', 'isolated'])
+const CUSTOM_EDITOR_FRAME_SINCE = '1.4.248'
 const EXTENSION = /^\.[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*$/
 const STATUS_BAR_ITEM_KEYS = new Set(['id', 'text', 'icon', 'tone', 'tooltip', 'alignment', 'command'])
 const COMMAND_WHEN = new Set(['global', 'workspace'])
@@ -386,7 +387,10 @@ export function validatePlugin(root) {
           if (editor.entry === undefined) {
             errors.push(`${label}.entry is required`)
           } else {
-            checkRelativeEntry(root, editor.entry, `${label}.entry`, errors)
+            const entry = checkRelativeEntry(root, editor.entry, `${label}.entry`, errors)
+            if (entry && !/\.html?$/i.test(editor.entry)) {
+              errors.push(`${label}.entry must be an HTML file: ${editor.entry}`)
+            }
           }
           if (editor.priority !== undefined && !CUSTOM_EDITOR_PRIORITIES.has(editor.priority)) {
             errors.push(`${label}.priority must be default or option`)
@@ -396,6 +400,13 @@ export function validatePlugin(root) {
           }
           if (editor.frame !== undefined && !CUSTOM_EDITOR_FRAMES.has(editor.frame)) {
             errors.push(`${label}.frame must be any or isolated`)
+          }
+          if (
+            editor.frame !== undefined &&
+            orcaVersion !== null &&
+            compareSemver(orcaVersion, CUSTOM_EDITOR_FRAME_SINCE) < 0
+          ) {
+            errors.push(`${label}.frame needs engines.orca >=${CUSTOM_EDITOR_FRAME_SINCE}`)
           }
         })
       }
