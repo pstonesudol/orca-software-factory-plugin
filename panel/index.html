@@ -638,6 +638,7 @@
           if (!url) return el('span', 'muted', label)
           var button = el('button', 'link', label)
           button.type = 'button'
+          button.setAttribute('data-focus-id', label + '|' + url)
           button.addEventListener('click', function () {
             openExternal(url)
           })
@@ -776,7 +777,45 @@
           return card
         }
 
+        function focusedLinkId() {
+          var active = document.activeElement
+          if (!active || typeof active.getAttribute !== 'function') return null
+          var node = active
+          while (node) {
+            if (node === content) return active.getAttribute('data-focus-id')
+            node = node.parentNode
+          }
+          return null
+        }
+
+        function findFocusTarget(root, focusId) {
+          if (root && typeof root.getAttribute === 'function') {
+            if (root.getAttribute('data-focus-id') === focusId) return root
+          }
+          var children = root && root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var found = findFocusTarget(children[index], focusId)
+            if (found) return found
+          }
+          return null
+        }
+
+        function captureOpenGroups() {
+          var open = {}
+          var children = content.childNodes || []
+          for (var index = 0; index < children.length; index += 1) {
+            var node = children[index]
+            if (!node || node.tagName !== 'DETAILS') continue
+            var key = node.getAttribute('data-group')
+            if (!key) continue
+            open[key] = node.open === true || node.hasAttribute('open')
+          }
+          return open
+        }
+
         function renderSnapshot(snapshot, staleReadAt) {
+          var savedFocusId = focusedLinkId()
+          var openGroups = captureOpenGroups()
           currentSnapshot = snapshot
           currentStaleReadAt = staleReadAt
           clear(content)
@@ -818,6 +857,8 @@
             if (group.collapsed) {
               var details = document.createElement('details')
               details.className = 'group group-' + group.key
+              details.setAttribute('data-group', group.key)
+              if (openGroups[group.key]) details.open = true
               details.appendChild(el('summary', null, group.title + ' (' + group.tickets.length + ')'))
               details.appendChild(renderTicketList(group, prAllowedHosts))
               content.appendChild(details)
@@ -848,6 +889,10 @@
           }
 
           renderFooter(model.footer)
+          if (savedFocusId) {
+            var focusTarget = findFocusTarget(content, savedFocusId)
+            if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
+          }
         }
 
         function failureMessage(state) {

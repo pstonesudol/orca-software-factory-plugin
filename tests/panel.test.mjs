@@ -343,6 +343,52 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   }
 })
 
+test('refresh and status.changed keep an open Done group and ticket link focus', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'W-1', title: 'Working item' }),
+      claim({
+        issue: 'D-1',
+        title: 'Finished item',
+        status: 'done',
+        stage: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const doneDetails = () =>
+    elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  const ticketLink = (key) =>
+    elements(panel.dom.content).find(
+      (node) => node.tagName === 'BUTTON' && node.textContent === key,
+    )
+  assert.equal(doneDetails().open, false)
+  doneDetails().open = true
+  const firstLink = ticketLink('W-1')
+  assert.ok(firstLink)
+  firstLink.focus()
+  assert.equal(panel.dom.document.activeElement, firstLink)
+
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(doneDetails().open, true)
+  const refreshedLink = ticketLink('W-1')
+  assert.ok(refreshedLink)
+  assert.notEqual(refreshedLink, firstLink)
+  assert.equal(panel.dom.document.activeElement, refreshedLink)
+
+  doneDetails().open = false
+  refreshedLink.focus()
+  assert.equal(typeof panel.handlers['status.changed'], 'function')
+  panel.handlers['status.changed'](okPayload(snapshot))
+  assert.equal(doneDetails().open, false)
+  const eventLink = ticketLink('W-1')
+  assert.ok(eventLink)
+  assert.notEqual(eventLink, refreshedLink)
+  assert.equal(panel.dom.document.activeElement, eventLink)
+})
+
 test('repository filter narrows the line and the list and falls back to all', async () => {
   const snapshot = baseSnapshot({
     claims: [

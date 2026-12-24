@@ -184,6 +184,14 @@ class FakeNode {
     return true
   }
 
+  focus() {
+    this.ownerDocument.activeElement = this
+  }
+
+  blur() {
+    if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null
+  }
+
   click() {
     this.dispatchEvent('click', {
       type: 'click',
@@ -216,6 +224,7 @@ export function createDocument() {
       }
       return find(document.documentElement, String(id))
     },
+    activeElement: null,
     body: null,
     documentElement: null,
   }
