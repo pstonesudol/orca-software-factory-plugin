@@ -1428,6 +1428,38 @@ test('side panel choosing a ticket replaces the list, Back restores it and focus
   assert.equal(panel.dom.document.activeElement, restored)
 })
 
+test('side panel keeps an expanded Done group open across ticket details and Back', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'DONE-1', title: 'A finished invented ticket', stage: 'done', status: 'done' }),
+      claim({ issue: 'WORK-1', title: 'A working invented ticket', stage: 'dev', status: 'working' }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const doneDetails = () =>
+    elements(panel.dom.content).find(
+      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+    )
+  assert.equal(doneDetails().open, false)
+  doneDetails().open = true
+
+  titleButtonIn(panel.dom.content, 'DONE-1').click()
+  assert.ok(detailsIn(panel.dom.content))
+  assert.equal(doneDetails(), undefined)
+
+  backButtonIn(panel.dom.content).click()
+  assert.ok(doneDetails())
+  assert.equal(doneDetails().open, true)
+  const restored = titleButtonIn(panel.dom.content, 'DONE-1')
+  assert.equal(panel.dom.document.activeElement, restored)
+
+  doneDetails().open = false
+  titleButtonIn(panel.dom.content, 'WORK-1').click()
+  assert.ok(detailsIn(panel.dom.content))
+  backButtonIn(panel.dom.content).click()
+  assert.equal(doneDetails().open, false)
+})
+
 test('wide tab shows the list and details together and items without a key cannot be chosen', async () => {
   const snapshot = baseSnapshot({
     claims: [

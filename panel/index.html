@@ -1042,6 +1042,7 @@
         var currentStaleReadAt = null
         var currentSurface = 'panel'
         var selectedKey = null
+        var savedOpenGroups = {}
         var pendingFocus = null
         var tabBusy = false
         var tabMessage = ''
@@ -1437,6 +1438,18 @@
           }
         }
 
+        function containsClass(node, name) {
+          if (!node) return false
+          if (node.nodeType === 1 && typeof node.classList === 'object' && node.classList.contains(name)) {
+            return true
+          }
+          var children = node.childNodes ? node.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            if (containsClass(children[index], name)) return true
+          }
+          return false
+        }
+
         function captureOpenGroups() {
           var open = {}
           collectOpenGroups(content, open)
@@ -1445,7 +1458,9 @@
 
         function renderSnapshot(snapshot, staleReadAt) {
           var savedFocusId = focusedLinkId()
-          var openGroups = captureOpenGroups()
+          var detailsViewShown = containsClass(content, 'details-view')
+          var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
+          if (!detailsViewShown) savedOpenGroups = openGroups
           currentSnapshot = snapshot
           currentStaleReadAt = staleReadAt
           tabMessageNode = null
