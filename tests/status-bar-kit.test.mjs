@@ -121,6 +121,40 @@ test('status bar item updates through the plugin test kit with no capability', {
   assert.equal(timer.cleared.length, 1)
 })
 
+test('released claim with a null owner flag through the plugin test kit shows the count', { skip }, async () => {
+  const host = testing.mockHost()
+  const answer = {
+    state: 'ok',
+    reason: null,
+    shaped: shapedSnapshot(6, 15, [
+      { issue: 'ZZ-101', stage: 'released', status: null, needsOwner: null },
+      { issue: 'ZZ-102', stage: 'fix', needsOwner: true },
+      { issue: 'ZZ-103', stage: 'review', needsOwner: false },
+    ]),
+    schemaVersion: 1,
+  }
+  const deps = {
+    runStatus: async () => answer,
+    now: () => NOW,
+    setInterval: () => ({ unref() {} }),
+    clearInterval: () => {},
+  }
+  const worker = await testing.mountWorker(
+    { default: (orca) => activate(orca, deps), deactivate },
+    { host },
+  )
+  await worker.request('status.read')
+
+  const calls = worker.host.callsOf('statusBar.update')
+  assert.equal(calls.length >= 1, true)
+  const last = calls[calls.length - 1]
+  assert.equal(last.id, 'factory-status')
+  assert.equal(last.text, 'Factory 6/15, 1 needs you')
+  assert.equal(last.tone, 'warning')
+  assert.equal(worker.refusals.length, 0)
+  await worker.deactivate()
+})
+
 test('status bar item shows unavailable with no digit when the read is missing', { skip }, async () => {
   const host = testing.mockHost()
   const deps = {
