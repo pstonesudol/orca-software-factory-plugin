@@ -1,0 +1,328 @@
+// Output allow-list for status.sh JSON. Every field is rebuilt from scratch and nothing
+// outside the list is copied, so prompts, logs, paths and tokens cannot reach the panel.
+
+const STAGES = [
+  'claimed',
+  'triage',
+  'architect',
+  'spec',
+  'dev',
+  'qa',
+  'review',
+  'fix',
+  'idea-design',
+  'idea-criteria',
+  'awaiting-approval',
+  'ci-wait',
+  'merge-queue',
+  'merging',
+  'pr-maintenance',
+  'done',
+  'released',
+]
+
+const STATUSES = [
+  'working',
+  'at-risk',
+  'stuck',
+  'merging',
+  'waiting-reviews',
+  'waiting-other-work',
+  'needs-you-approve-merge',
+  'needs-you-decision',
+  'needs-you-gave-up',
+  'done',
+]
+
+const FORGE_HOSTS = ['github.com', 'gitlab.com']
+const ISSUE_HOSTS = ['linear.app']
+const OWNER_QUEUE_HOSTS = ['linear.app', 'github.com', 'gitlab.com']
+
+const SLUG = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+const ISSUE_KEY = /^[A-Za-z0-9]+-[0-9]+$/
+const ISO_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/
+const HOST = /^[a-z0-9.-]+$/
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
+
+const SWEEP_NAMES = [
+  'intake-sweep',
+  'health-sweep',
+  'idea-sweep',
+  'approval-sweep',
+  'score-summary-sweep',
+]
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function cleanString(value) {
+  return value.replace(/\s+/g, ' ').replace(CONTROL, '').trim()
+}
+
+function hasUnsafePath(value) {
+  if (value.includes('/Users/')) return true
+  if (value.includes('\\')) return true
+  if (value.toLowerCase().includes('file:')) return true
+  if (/(^|[\s"'`=:,;([{<])(?:\/|~\/)/.test(value)) return true
+  return false
+}
+
+function unsafeString(value) {
+  if (typeof value !== 'string') return true
+  if (value.includes('/Users/')) return true
+  if (value.includes('\\')) return true
+  if (value.toLowerCase().includes('file:')) return true
+  if (value.startsWith('/')) return true
+  return false
+}
+
+export function isoTimestamp(value) {
+  if (unsafeString(value)) return null
+  return ISO_TIME.test(value) ? value : null
+}
+
+export function issueKey(value) {
+  if (unsafeString(value)) return null
+  return ISSUE_KEY.test(value) ? value : null
+}
+
+export function slug(value) {
+  if (unsafeString(value)) return null
+  return value.length <= 64 && SLUG.test(value) ? value : null
+}
+
+export function modelId(value) {
+  if (unsafeString(value)) return null
+  if (value.length > 128 || value.includes('..')) return null
+  return MODEL.test(value) ? value : null
+}
+
+export function smallInt(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+export function enumOf(list) {
+  const allowed = new Set(list)
+  return (value) => {
+    if (unsafeString(value)) return null
+    return allowed.has(value) ? value : null
+  }
+}
+
+export function text(value, max) {
+  if (typeof value !== 'string') return null
+  const cleaned = cleanString(value)
+  if (hasUnsafePath(cleaned)) return null
+  if (cleaned.length === 0) return null
+  if (cleaned.length <= max) return cleaned
+  let cut = cleaned.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)
+  return cut.length === 0 ? null : cut
+}
+
+function httpsHost(value) {
+  if (unsafeString(value)) return null
+  if (value.trim() !== value) return null
+  let parsed
+  try {
+    parsed = new URL(value)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:') return null
+  if (parsed.username !== '' || parsed.password !== '') return null
+  if (parsed.port !== '') return null
+  const host = parsed.hostname.toLowerCase()
+  return HOST.test(host) ? host : null
+}
+
+export function httpsUrl(value, hosts) {
+  const host = httpsHost(value)
+  if (host === null || !hosts.includes(host)) return null
+  return new URL(value).href
+}
+
+function forgeHostsFor(raw) {
+  const hosts = new Set(FORGE_HOSTS)
+  if (Array.isArray(raw.repositories)) {
+    for (const repo of raw.repositories) {
+      if (!isPlainObject(repo) || repo.forge !== 'gitlab') continue
+      const host = httpsHost(repo.url)
+      if (host !== null) hosts.add(host)
+    }
+  }
+  return [...hosts]
+}
+
+function boolOrNull(value) {
+  return typeof value === 'boolean' ? value : null
+}
+
+function arrayOf(value, max) {
+  return Array.isArray(value) ? value.slice(0, max) : null
+}
+
+function plainObjects(value, max) {
+  const list = arrayOf(value, max)
+  return list === null ? null : list.filter(isPlainObject)
+}
+
+function mapList(value, mapItem) {
+  return value === null ? null : value.map(mapItem)
+}
+
+export function shapeStatus(raw) {
+  if (!isPlainObject(raw) || raw.schemaVersion !== 1) return null
+
+  const stage = enumOf(STAGES)
+  const status = enumOf(STATUSES)
+  const forge = enumOf(['github', 'gitlab'])
+  const mergeMode = enumOf(['auto', 'onApproval', 'never'])
+  const kind = enumOf(['impl', 'idea'])
+  const queueType = enumOf(['approve-merge', 'decision'])
+  const reviewRoute = enumOf(['bot', 'worker-fallback'])
+  const reviewVerdict = enumOf(['approved', 'changes-requested'])
+  const sweepName = enumOf(SWEEP_NAMES)
+  const sweepStatus = enumOf(['ok', 'failed', 'running', 'skipped'])
+  const recentType = enumOf(['worker_start', 'merged', 'action'])
+  const sourceName = enumOf(['factory-files', 'orca', 'linear', 'forge'])
+  const sourceState = enumOf(['ok', 'failed', 'not-requested'])
+
+  const factoryRaw = isPlainObject(raw.factory) ? raw.factory : {}
+  const limitsRaw = isPlainObject(raw.limits) ? raw.limits : {}
+  const forgeHosts = forgeHostsFor(raw)
+  const ownerQueueHosts = [...new Set([...OWNER_QUEUE_HOSTS, ...forgeHosts])]
+
+  const factory = {
+    enabled: boolOrNull(factoryRaw.enabled),
+    templateCommit: slug(factoryRaw.templateCommit)?.slice(0, 12) ?? null,
+  }
+
+  const limits = {
+    slots: smallInt(limitsRaw.slots),
+    slotsUsed: smallInt(limitsRaw.slotsUsed),
+    held: smallInt(limitsRaw.held),
+    maxHeld: smallInt(limitsRaw.maxHeld),
+    stageTimeoutMinutes: smallInt(limitsRaw.stageTimeoutMinutes),
+    ciWaitMaxMinutes: smallInt(limitsRaw.ciWaitMaxMinutes),
+    maxAttempts: smallInt(limitsRaw.maxAttempts),
+  }
+
+  const repositories = mapList(plainObjects(raw.repositories, 50), (repo) => ({
+    name: text(repo.name, 120),
+    slug: slug(repo.slug),
+    forge: forge(repo.forge),
+    url: httpsUrl(repo.url, forgeHosts),
+    mergeMode: mergeMode(repo.mergeMode),
+  }))
+
+  const claims = mapList(plainObjects(raw.claims, 200), (claim) => {
+    const issue = issueKey(claim.issue)
+    const blockedRaw = isPlainObject(claim.blockedBy) ? claim.blockedBy : {}
+    const reviewRaw = isPlainObject(claim.review) ? claim.review : {}
+    const prRaw = isPlainObject(claim.pr) ? claim.pr : {}
+    const workerRaw = isPlainObject(claim.worker) ? claim.worker : {}
+    const workspaceRaw = isPlainObject(claim.workspace) ? claim.workspace : {}
+    const expectedBranch = issue ? `factory/${issue}` : null
+    const branch =
+      expectedBranch !== null && typeof workspaceRaw.branch === 'string' && workspaceRaw.branch === expectedBranch
+        ? expectedBranch
+        : null
+    const skipped = Array.isArray(claim.skipped)
+      ? claim.skipped
+          .slice(0, 20)
+          .map(slug)
+          .filter((item) => item !== null)
+      : []
+
+    return {
+      issue,
+      title: text(claim.title, 200),
+      issueUrl: httpsUrl(claim.issueUrl, ISSUE_HOSTS),
+      kind: kind(claim.kind),
+      repository: slug(claim.repository),
+      stage: stage(claim.stage),
+      status: status(claim.status),
+      statusReason: text(claim.statusReason, 120),
+      needsOwner: boolOrNull(claim.needsOwner),
+      ownerAction: text(claim.ownerAction, 120),
+      attempts: smallInt(claim.attempts),
+      skipped,
+      startedAt: isoTimestamp(claim.startedAt),
+      stageStartedAt: isoTimestamp(claim.stageStartedAt),
+      lastProgressAt: isoTimestamp(claim.lastProgressAt),
+      waitingSince: isoTimestamp(claim.waitingSince),
+      timeoutAt: isoTimestamp(claim.timeoutAt),
+      blockedBy: {
+        pr: smallInt(blockedRaw.pr),
+        issue: issueKey(blockedRaw.issue),
+      },
+      review: {
+        route: reviewRoute(reviewRaw.route),
+        verdict: reviewVerdict(reviewRaw.verdict),
+        approved: boolOrNull(reviewRaw.approved),
+        waitUntil: isoTimestamp(reviewRaw.waitUntil),
+      },
+      pr: {
+        number: smallInt(prRaw.number),
+        url: httpsUrl(prRaw.url, forgeHosts),
+        state: text(prRaw.state, 40),
+        checks: text(prRaw.checks, 40),
+      },
+      worker: {
+        role: slug(workerRaw.role),
+        live: boolOrNull(workerRaw.live),
+        model: modelId(workerRaw.model),
+      },
+      workspace: {
+        name: slug(workspaceRaw.name),
+        branch,
+      },
+    }
+  })
+
+  const ownerQueue = mapList(plainObjects(raw.ownerQueue, 50), (item) => ({
+    type: queueType(item.type),
+    issue: issueKey(item.issue),
+    title: text(item.title, 200),
+    since: isoTimestamp(item.since),
+    url: httpsUrl(item.url, ownerQueueHosts),
+  }))
+
+  const sweeps = mapList(plainObjects(raw.sweeps, 10), (sweep) => ({
+    name: sweepName(sweep.name),
+    enabled: boolOrNull(sweep.enabled),
+    lastRunAt: isoTimestamp(sweep.lastRunAt),
+    lastStatus: sweepStatus(sweep.lastStatus),
+  }))
+
+  const recent = mapList(plainObjects(raw.recent, 20), (item) => ({
+    time: isoTimestamp(item.time),
+    issue: issueKey(item.issue),
+    type: recentType(item.type),
+    stage: stage(item.stage),
+  }))
+
+  const sources = mapList(plainObjects(raw.sources, 10), (source) => ({
+    name: sourceName(source.name),
+    state: sourceState(source.state),
+    readAt: isoTimestamp(source.readAt),
+    message: text(source.message, 120),
+  }))
+
+  return {
+    schemaVersion: 1,
+    generatedAt: isoTimestamp(raw.generatedAt),
+    factory,
+    limits,
+    repositories,
+    claims,
+    ownerQueue,
+    sweeps,
+    recent,
+    sources,
+  }
+}

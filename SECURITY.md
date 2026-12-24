@@ -1,13 +1,32 @@
 # Security
 
-This plugin is at an early stage. It currently adds one static HTML panel and asks for no access to Orca or the factory:
+This plugin reads Software Factory status through the factory's own read-only command. Its manifest uses `execution: "trusted-worker"` with `main: "worker/index.mjs"`, so the plugin runs a plain Node process with the user account's access on the machine. It declares no Orca capabilities (`capabilities` is absent): no workspace, terminal, agent, storage, secret or settings access.
 
-- It does not run a worker or any command.
-- It requests no Orca capabilities.
-- Its page has no scripts and loads no external resources.
-- It does not read factory files or contact Linear or GitHub.
+## What the plugin does
 
-Later versions are planned to read Software Factory status through its own command, which will run in a plugin worker with broader access on your machine. Treat any change to the worker, its commands, its permissions or the manifest capabilities as a security decision, and review it before updating.
+- It runs only one command: `<home>/.orca/software-factory/bin/status.sh`, resolved from `os.homedir()` as an absolute path, with the fixed argument list `["--json"]` and no shell. No panel input, setting or environment variable can change the path or the arguments.
+- The child process has a 20 second time limit (then `SIGTERM`, then `SIGKILL` after 2 seconds) and a 1 MB output limit on stdout and on stderr. Passing the output limit stops reading, kills the child's process group and reports `bad-output` with reason `output-too-large`.
+- The child runs in its own process group, so `SIGTERM` and `SIGKILL` reach `status.sh` and any command it started. A timed-out or oversized read keeps the single flight open until the child has closed, signals the process group even after the leader has exited, and sends the group `SIGKILL` before releasing the single flight, with a 2 second fallback if no close event arrives.
+- The child environment is built from scratch with only `PATH`, `HOME` and `TMPDIR`. The search path is a fixed list filtered to folders that exist, and includes `/opt/homebrew/bin` and Orca's own command folder so `jq`, `gh` and `orca` are found reliably.
+- Only one read runs at a time. A second request joins the open read, including while a terminated child is still closing. The last good snapshot is kept in memory only, never written to disk, and a read with unreadable `null` lists does not replace it.
+- It makes no network call, uses no third-party package, stores no secret, requests no capability and writes no files, labels or comments. Linear and GitHub reads happen inside `status.sh` through the signed-in tools.
+- The worker result never carries stdout, stderr, the command line or the resolved path. Worker logs contain only the state, the reason and the duration in milliseconds.
+
+## Output allow-list and the panel
+
+The worker rebuilds the status snapshot from an explicit allow-list. Unknown fields are dropped. Plain text is cleaned first (whitespace collapsed, control characters removed and trimmed), then checked so an absolute path, a home path (`~/`), a `/Users/` path, a backslash path or a `file:` scheme anywhere in the string cannot pass; timestamps, issue keys, slugs, small integers, enumerated values and `https` URLs are validated field by field. URLs are limited to `https` hosts `linear.app`, `github.com`, `gitlab.com` and the configured self-hosted GitLab hosts listed in the payload's `repositories`, with no credentials.
+
+Ticket titles and every other string from the worker are untrusted. The panel renders them as text nodes, never as markup, and uses a strict Content-Security-Policy meta that blocks images, frames, network connections, forms and external resources. Links are re-checked for an `https` scheme and an allowed host, have no `href` navigation, and open through Orca's external link handler.
+
+## First-version limits
+
+- There are no approve, merge, retry, label or release buttons or actions in the panel or the worker.
+- There is no polling or timer loop, no status bar item, no opening of the wide tab and no write action of any kind.
+- Tests, fixtures and screenshots use invented data only.
+
+## Review rule
+
+This repository is public. Today it has no release-tag ruleset and no `CODEOWNERS` file, and the `main` branch ruleset requires zero approvals, so GitHub does not currently enforce the review or tag protection this rule describes. Any change to `worker/`, the manifest's `execution`, `main` or `capabilities`, or to the command, its arguments, its environment, its search path or its limits, is a security decision that needs the owner's review before it is merged or released. Release tags must be protected before tags are published. For GitHub to enforce this rule, the owner needs to add a tag protection ruleset and a review gate such as `CODEOWNERS` or required review on `main`.
 
 ## Reporting a problem
 

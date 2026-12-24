@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-01-15T10:00:00Z",
+  "prompt": "You are an invented worker prompt that must never reach the panel.",
+  "unknownTopLevel": { "token": "invented-token-value" },
+  "factory": {
+    "enabled": true,
+    "templateCommit": "abcdef0123456789abcdef",
+    "unknown": "drop me"
+  },
+  "limits": {
+    "slots": 4,
+    "slotsUsed": 2,
+    "held": 0,
+    "maxHeld": 2,
+    "stageTimeoutMinutes": 240,
+    "ciWaitMaxMinutes": 60,
+    "maxAttempts": 3,
+    "unknownLimit": 99
+  },
+  "repositories": [
+    {
+      "name": "Example App",
+      "slug": "example-app",
+      "forge": "github",
+      "url": "https://github.com/example-org/example-app",
+      "mergeMode": "onApproval",
+      "token": "invented-repo-token"
+    },
+    {
+      "name": "Example Site",
+      "slug": "example-site",
+      "forge": "gitlab",
+      "url": "https://gitlab.com/example-org/example-site",
+      "mergeMode": "auto"
+    },
+    {
+      "name": "Example Never",
+      "slug": "example-never",
+      "forge": "github",
+      "url": "https://github.com/example-org/example-never",
+      "mergeMode": "never"
+    },
+    {
+      "name": "Hostile HTTP",
+      "slug": "bad-http",
+      "forge": "github",
+      "url": "http://github.com/example-org/example-app",
+      "mergeMode": "never"
+    },
+    {
+      "name": "Hostile Script",
+      "slug": "bad-script",
+      "forge": "github",
+      "url": "javascript:alert(1)",
+      "mergeMode": "never"
+    },
+    {
+      "name": "Hostile Host",
+      "slug": "bad-host",
+      "forge": "github",
+      "url": "https://evil.example/example-app",
+      "mergeMode": "never"
+    },
+    {
+      "name": "Hostile Path",
+      "slug": "bad-path",
+      "forge": "github",
+      "url": "https://github.com/Users/example/secret",
+      "mergeMode": "never"
+    }
+  ],
+  "claims": [
+    {
+      "issue": "ZZ-101",
+      "title": "Add a friendly\u0007 welcome banner",
+      "issueUrl": "https://linear.app/example/issue/ZZ-101",
+      "kind": "impl",
+      "repository": "example-app",
+      "stage": "dev",
+      "status": "working",
+      "statusReason": "developer is running",
+      "needsOwner": false,
+      "ownerAction": null,
+      "attempts": 1,
+      "skipped": [
+        "review",
+        "bad slug",
+        "s01",
+        "s02",
+        "s03",
+        "s04",
+        "s05",
+        "s06",
+        "s07",
+        "s08",
+        "s09",
+        "s10",
+        "s11",
+        "s12",
+        "s13",
+        "s14",
+        "s15",
+        "s16",
+        "s17",
+        "s18",
+        "s19",
+        "s20",
+        "s21",
+        "s22",
+        "s23"
+      ],
+      "startedAt": "2026-01-15T09:00:00Z",
+      "stageStartedAt": "2026-01-15T09:30:00Z",
+      "lastProgressAt": "2026-01-15T09:55:00Z",
+      "waitingSince": null,
+      "timeoutAt": "2026-01-15T13:30:00Z",
+      "blockedBy": { "pr": null, "issue": "ZZ-100", "extra": "drop" },
+      "review": {
+        "route": "bot",
+        "verdict": "approved",
+        "approved": true,
+        "waitUntil": null,
+        "unknownReview": "drop"
+      },
+      "pr": {
+        "number": 42,
+        "url": "https://github.com/example-org/example-app/pull/42",
+        "state": "open",
+        "checks": "passing",
+        "mergeLog": "invented merge log text"
+      },
+      "worker": {
+        "role": "developer",
+        "live": true,
+        "model": "example-provider/example-model",
+        "prompt": "drop this worker spec"
+      },
+      "workspace": {
+        "name": "zz-101-welcome-banner",
+        "branch": "factory/ZZ-101",
+        "path": "/Users/example/secret",
+        "terminal": "invented terminal text"
+      },
+      "agentMessage": "drop this agent message",
+      "toolInput": "drop this tool input"
+    },
+    {
+      "issue": "ZZ-102",
+      "title": "Bad title /Users/example/secret",
+      "issueUrl": "https://evil.example/issue/ZZ-102",
+      "kind": "idea",
+      "repository": "example-site",
+      "stage": "awaiting-approval",
+      "status": "needs-you-approve-merge",
+      "statusReason": "stage is awaiting-approval",
+      "needsOwner": true,
+      "ownerAction": "review and approve the pull request",
+      "attempts": 2,
+      "skipped": [],
+      "startedAt": "2026-01-14T09:00:00Z",
+      "stageStartedAt": "2026-01-15T08:00:00Z",
+      "lastProgressAt": "2026-01-15T08:30:00Z",
+      "waitingSince": "2026-01-15T08:00:00Z",
+      "timeoutAt": null,
+      "blockedBy": { "pr": 41, "issue": null },
+      "review": {
+        "route": "worker-fallback",
+        "verdict": "changes-requested",
+        "approved": false,
+        "waitUntil": "2026-01-15T10:05:00Z"
+      },
+      "pr": {
+        "number": 43,
+        "url": "https://evil.example/pull/43",
+        "state": null,
+        "checks": null
+      },
+      "worker": { "role": null, "live": false, "model": null },
+      "workspace": { "name": "zz-102-footer-link", "branch": "factory/ZZ-999" },
+      "rawLog": "invented raw log line"
+    },
+    {
+      "issue": "ZZ-103",
+      "title": "Unknown stage claim",
+      "issueUrl": null,
+      "kind": "impl",
+      "repository": "example-app",
+      "stage": "not-a-real-stage",
+      "status": "mystery",
+      "statusReason": null,
+      "needsOwner": null,
+      "ownerAction": null,
+      "attempts": null,
+      "skipped": null,
+      "startedAt": null,
+      "stageStartedAt": null,
+      "lastProgressAt": null,
+      "waitingSince": null,
+      "timeoutAt": null,
+      "blockedBy": { "pr": null, "issue": null },
+      "review": { "route": null, "verdict": null, "approved": null, "waitUntil": null },
+      "pr": { "number": null, "url": null, "state": null, "checks": null },
+      "worker": { "role": null, "live": null, "model": null },
+      "workspace": { "name": "zz-103-unknown", "branch": "factory/ZZ-103" }
+    }
+  ],
+  "ownerQueue": [
+    {
+      "type": "approve-merge",
+      "issue": "ZZ-102",
+      "title": "Fix the footer link",
+      "since": "2026-01-15T08:00:00Z",
+      "url": "https://linear.app/example/issue/ZZ-102"
+    },
+    {
+      "type": "decision",
+      "issue": "ZZ-101",
+      "title": null,
+      "since": "2026-01-15T09:45:00Z",
+      "url": "https://evil.example/issue/ZZ-101",
+      "unknown": "drop"
+    }
+  ],
+  "sweeps": [
+    { "name": "intake-sweep", "enabled": true, "lastRunAt": "2026-01-15T09:59:00Z", "lastStatus": "ok" },
+    { "name": "health-sweep", "enabled": true, "lastRunAt": "2026-01-15T09:58:00Z", "lastStatus": "failed" },
+    { "name": "idea-sweep", "enabled": false, "lastRunAt": null, "lastStatus": null },
+    { "name": "approval-sweep", "enabled": true, "lastRunAt": "2026-01-15T09:57:00Z", "lastStatus": "running" },
+    {
+      "name": "score-summary-sweep",
+      "enabled": true,
+      "lastRunAt": "2026-01-15T09:50:00Z",
+      "lastStatus": "skipped"
+    }
+  ],
+  "recent": [
+    { "time": "2026-01-15T09:30:00Z", "issue": "ZZ-101", "type": "worker_start", "stage": "dev" },
+    { "time": "2026-01-15T08:10:00Z", "issue": "ZZ-102", "type": "merged", "stage": "merging" },
+    { "time": "2026-01-15T08:05:00Z", "issue": "ZZ-103", "type": "unknown", "stage": "dev" }
+  ],
+  "sources": [
+    { "name": "factory-files", "state": "ok", "readAt": "2026-01-15T10:00:00Z", "message": null },
+    { "name": "orca", "state": "ok", "readAt": "2026-01-15T10:00:00Z", "message": null },
+    { "name": "linear", "state": "not-requested", "readAt": null, "message": "remote not requested" },
+    {
+      "name": "forge",
+      "state": "failed",
+      "readAt": "2026-01-15T09:59:00Z",
+      "message": "could not read /Users/example/secret"
+    }
+  ]
+}

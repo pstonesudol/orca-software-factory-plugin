@@ -1,0 +1,303 @@
+// Runs the factory's read-only status command with a fixed path, fixed arguments,
+// a clean environment, a time limit and an output limit. All dependencies are
+// injectable so tests never touch the real machine.
+
+import { spawn as nodeSpawn } from 'node:child_process'
+import { promises as fsPromises } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { shapeStatus } from './shape.mjs'
+
+export const TIMEOUT_MS = 20000
+export const MAX_OUTPUT_BYTES = 1000000
+export const KILL_GRACE_MS = 2000
+export const CLOSE_FALLBACK_MS = 2000
+export const STATUS_ARGS = Object.freeze(['--json'])
+
+const PATH_TAIL = [
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+  '/Applications/Orca.app/Contents/Resources/bin',
+]
+const PATH_SYSTEM = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
+
+export function resolveStatusPath(home = os.homedir()) {
+  return path.join(home, '.orca', 'software-factory', 'bin', 'status.sh')
+}
+
+function defaultClock() {
+  return {
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (handle) => clearTimeout(handle),
+  }
+}
+
+function toBuffer(chunk) {
+  return typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk)
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+export async function runStatus(deps = {}) {
+  const home = deps.home ?? os.homedir()
+  const stat = deps.stat ?? fsPromises.stat
+  const spawn = deps.spawn ?? nodeSpawn
+  const sourceEnv = deps.env ?? process.env
+  const clock = deps.clock ?? defaultClock()
+  const platform = deps.platform ?? process.platform
+  const processKill = deps.killProcess ?? ((pid, signal) => process.kill(pid, signal))
+  const detached = platform !== 'win32'
+  const startedAt = clock.now()
+
+  const makeResult = (state, reason, shaped = null, schemaVersion = null) => ({
+    state,
+    reason,
+    shaped,
+    schemaVersion,
+    durationMs: Math.max(0, clock.now() - startedAt),
+  })
+
+  const statusPath = resolveStatusPath(home)
+  try {
+    const info = await stat(statusPath)
+    const regular = typeof info.isFile === 'function' && info.isFile()
+    const executable = typeof info.mode === 'number' && (info.mode & 0o100) !== 0
+    if (!regular || !executable) return makeResult('missing-command', 'missing-command')
+  } catch {
+    return makeResult('missing-command', 'missing-command')
+  }
+
+  const candidates = [
+    ...PATH_TAIL,
+    path.join(home, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin'),
+    ...PATH_SYSTEM,
+  ]
+  const existingDirs = []
+  for (const dir of candidates) {
+    try {
+      const info = await stat(dir)
+      if (typeof info.isDirectory === 'function' && info.isDirectory()) existingDirs.push(dir)
+    } catch {
+      // A missing search directory is simply left out of PATH.
+    }
+  }
+
+  const tmpdir =
+    typeof sourceEnv.TMPDIR === 'string' && path.isAbsolute(sourceEnv.TMPDIR) ? sourceEnv.TMPDIR : '/tmp'
+  const childEnv = Object.freeze({
+    PATH: existingDirs.join(path.delimiter),
+    HOME: home,
+    TMPDIR: tmpdir,
+  })
+
+  let child
+  try {
+    child = spawn(statusPath, STATUS_ARGS, {
+      cwd: home,
+      env: childEnv,
+      shell: false,
+      windowsHide: true,
+      detached,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'EACCES')) {
+      return makeResult('missing-command', 'missing-command')
+    }
+    return makeResult('bad-output', 'spawn-failed')
+  }
+  if (!child || typeof child.on !== 'function') {
+    return makeResult('bad-output', 'spawn-failed')
+  }
+
+  return await new Promise((resolve) => {
+    let settled = false
+    let timeoutTimer = null
+    let killTimer = null
+    let fallbackTimer = null
+    let termSent = false
+    let sigkillSent = false
+    let terminationResult = null
+    let stdoutBytes = 0
+    let stderrBytes = 0
+    const stdoutChunks = []
+
+    const clearTimers = () => {
+      if (timeoutTimer !== null) {
+        clock.clearTimeout(timeoutTimer)
+        timeoutTimer = null
+      }
+      if (killTimer !== null) {
+        clock.clearTimeout(killTimer)
+        killTimer = null
+      }
+      if (fallbackTimer !== null) {
+        clock.clearTimeout(fallbackTimer)
+        fallbackTimer = null
+      }
+    }
+
+    const settle = (result) => {
+      if (settled) return
+      settled = true
+      clearTimers()
+      resolve(result)
+    }
+
+    const killChild = (signal) => {
+      if (detached && typeof child.pid === 'number' && child.pid > 0) {
+        try {
+          processKill(-child.pid, signal)
+          return
+        } catch {
+          // The process group may already be gone; try the child handle instead.
+        }
+      }
+      try {
+        if (typeof child.kill === 'function') child.kill(signal)
+      } catch {
+        // The child may already be gone.
+      }
+    }
+
+    const sendSigkill = () => {
+      if (sigkillSent) return
+      sigkillSent = true
+      if (killTimer !== null) {
+        clock.clearTimeout(killTimer)
+        killTimer = null
+      }
+      killChild('SIGKILL')
+    }
+
+    const settleTermination = () => {
+      sendSigkill()
+      settle(terminationResult)
+    }
+
+    const stopReading = () => {
+      try {
+        child.stdout?.removeAllListeners?.('data')
+        child.stderr?.removeAllListeners?.('data')
+        if (typeof child.stdout?.destroy === 'function') child.stdout.destroy()
+        else child.stdout?.pause?.()
+        if (typeof child.stderr?.destroy === 'function') child.stderr.destroy()
+        else child.stderr?.pause?.()
+      } catch {
+        // Streams may not be real streams in tests.
+      }
+    }
+
+    const terminate = (result) => {
+      if (settled || terminationResult !== null) return
+      terminationResult = result
+      stopReading()
+      stdoutChunks.length = 0
+      // The leader may already have exited while its process group still has children.
+      if (!termSent) {
+        termSent = true
+        killChild('SIGTERM')
+      }
+      if (killTimer === null) {
+        killTimer = clock.setTimeout(() => {
+          killTimer = null
+          sendSigkill()
+          if (fallbackTimer === null) {
+            fallbackTimer = clock.setTimeout(() => {
+              fallbackTimer = null
+              settle(terminationResult)
+            }, CLOSE_FALLBACK_MS)
+          }
+        }, KILL_GRACE_MS)
+      }
+    }
+
+    const tooLarge = () => {
+      if (settled || terminationResult !== null) return
+      terminate(makeResult('bad-output', 'output-too-large'))
+    }
+
+    if (child.stdout && typeof child.stdout.on === 'function') {
+      child.stdout.on('data', (chunk) => {
+        if (settled || terminationResult !== null) return
+        const buffer = toBuffer(chunk)
+        stdoutBytes += buffer.length
+        if (stdoutBytes > MAX_OUTPUT_BYTES) {
+          stdoutChunks.length = 0
+          tooLarge()
+          return
+        }
+        stdoutChunks.push(buffer)
+      })
+    }
+    if (child.stderr && typeof child.stderr.on === 'function') {
+      child.stderr.on('data', (chunk) => {
+        if (settled || terminationResult !== null) return
+        stderrBytes += toBuffer(chunk).length
+        if (stderrBytes > MAX_OUTPUT_BYTES) tooLarge()
+      })
+    }
+
+    child.on('error', (error) => {
+      if (settled) return
+      if (terminationResult !== null) {
+        settleTermination()
+        return
+      }
+      if (error && (error.code === 'ENOENT' || error.code === 'EACCES')) {
+        settle(makeResult('missing-command', 'missing-command'))
+      } else {
+        settle(makeResult('bad-output', 'spawn-failed'))
+      }
+    })
+
+    child.on('exit', () => {
+    })
+
+    child.on('close', (code) => {
+      if (settled) return
+      if (terminationResult !== null) {
+        settleTermination()
+        return
+      }
+      if (code !== 0) {
+        settle(makeResult('bad-output', 'exit-code'))
+        return
+      }
+      let parsed
+      try {
+        parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8'))
+      } catch {
+        settle(makeResult('bad-output', 'not-json'))
+        return
+      }
+      if (!isPlainObject(parsed)) {
+        settle(makeResult('bad-output', 'not-an-object'))
+        return
+      }
+      if (typeof parsed.schemaVersion !== 'number' || !Number.isFinite(parsed.schemaVersion)) {
+        settle(makeResult('bad-output', 'no-schema-version'))
+        return
+      }
+      if (parsed.schemaVersion !== 1) {
+        settle(makeResult('unsupported-version', 'unsupported-version', null, parsed.schemaVersion))
+        return
+      }
+      const shaped = shapeStatus(parsed)
+      if (!shaped) {
+        settle(makeResult('bad-output', 'shape-rejected'))
+        return
+      }
+      settle(makeResult('ok', null, shaped, 1))
+    })
+
+    timeoutTimer = clock.setTimeout(() => {
+      timeoutTimer = null
+      if (settled || terminationResult !== null) return
+      terminate(makeResult('timed-out', 'timeout'))
+    }, TIMEOUT_MS)
+  })
+}
