@@ -25,7 +25,7 @@ function loadViewModel() {
   const region = scriptSource.match(/\/\/ BEGIN VIEW MODEL([\s\S]*?)\/\/ END VIEW MODEL/)
   assert.ok(region, 'view model markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, STATUS_WORDS, stepForStage, groupForClaim, statusWord, roleLine, buildViewModel }`,
+    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, groupForClaim, statusWord, roleLine, buildViewModel, buildTicketRoles, vmRolesBefore }`,
   )
   return factory()
 }
@@ -121,12 +121,34 @@ async function startPanel(options = {}) {
   const requests = []
   const handlers = {}
   const hostCalls = []
+  const documentGets = []
+  const surfaceRequests = []
+  const tabRequests = []
   const orca = options.noOrca
     ? undefined
     : {
+        document: {
+          get: function () {
+            documentGets.push(true)
+            return Promise.resolve({ kind: 'text', text: 'invented document' })
+          },
+        },
         plugin: {
           request: function (method, args, requestOptions) {
             requests.push({ method, args, options: requestOptions })
+            if (method === 'surface.read') {
+              surfaceRequests.push({ method, args, options: requestOptions })
+              if (options.surfaceError) return Promise.reject(new Error('no surface'))
+              if (Object.prototype.hasOwnProperty.call(options, 'surfaceResult')) {
+                return Promise.resolve(options.surfaceResult)
+              }
+              return Promise.resolve(options.surface ?? 'panel')
+            }
+            if (method === 'tab.open') {
+              tabRequests.push({ method, args, options: requestOptions })
+              if (options.tabError) return Promise.reject(new Error('tab refused'))
+              return Promise.resolve(options.tabResponse ?? { state: 'opened' })
+            }
             const next = payloads.length > 1 ? payloads.shift() : payloads[0]
             return Promise.resolve(next)
           },
@@ -148,7 +170,16 @@ async function startPanel(options = {}) {
   const run = new Function('window', 'document', scriptSource)
   run(windowObject, dom.document)
   await flush()
-  return { dom, requests, handlers, hostCalls, window: windowObject }
+  return {
+    dom,
+    requests,
+    handlers,
+    hostCalls,
+    documentGets,
+    surfaceRequests,
+    tabRequests,
+    window: windowObject,
+  }
 }
 
 function elements(root) {
@@ -1163,4 +1194,789 @@ test('a file URL falls back to the demo view without a worker', async () => {
   assert.match(panel.dom.content.textContent, /ZZ-101/)
   assert.match(panel.dom.content.textContent, /Stuck or at risk/)
   assert.match(panel.dom.content.textContent, /Done \(/)
+})
+
+function titleButtonIn(content, key) {
+  const card = cardByKey(content, key)
+  assert.ok(card, `card for ${key}`)
+  return elements(card).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title'))
+}
+
+function detailsIn(content) {
+  return elements(content).find((node) => hasClass(node, 'details'))
+}
+
+function backButtonIn(content) {
+  return elements(content).find((node) => node.tagName === 'BUTTON' && node.textContent === 'Back')
+}
+
+function buttonByText(content, text) {
+  return elements(content).find((node) => node.tagName === 'BUTTON' && node.textContent === text)
+}
+
+function plainTextIn(content, text) {
+  return elements(content).find((node) => node.tagName === 'SPAN' && node.textContent === text)
+}
+
+function ticketFromModel(model, key) {
+  for (const group of model.groups) {
+    for (const ticket of group.tickets) {
+      if (ticket.key === key) return ticket
+    }
+  }
+  return null
+}
+
+function rolesForClaim(overrides = {}, snapshotOverrides = {}) {
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', ...overrides })],
+    ...snapshotOverrides,
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const ticket = ticketFromModel(model, 'AA-1')
+  assert.ok(ticket)
+  return viewModel.buildTicketRoles(snapshot, ticket)
+}
+
+test('surface.read selects the layout and a panel with orca.document still uses the side panel', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
+
+  const side = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(side.surfaceRequests.length, 1)
+  assert.equal(side.surfaceRequests[0].method, 'surface.read')
+  assert.equal(side.dom.document.activeElement, null)
+  assert.equal(side.documentGets.length, 0)
+  assert.ok(side.window.orca.document)
+  assert.ok(titleButtonIn(side.dom.content, 'AA-1'))
+  assert.ok(buttonByText(side.dom.content, 'Open wide tab'))
+  assert.equal(detailsIn(side.dom.content), undefined)
+  assert.doesNotMatch(side.dom.content.textContent, /Choose a ticket to see its details\./)
+  assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.equal(wide.documentGets.length, 1)
+  assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')))
+  assert.ok(cardsIn(wide.dom.content).length > 0)
+  assert.match(wide.dom.content.textContent, /Choose a ticket to see its details\./)
+  assert.equal(buttonByText(wide.dom.content, 'Open wide tab'), undefined)
+  assert.equal(backButtonIn(wide.dom.content), undefined)
+
+  const missing = await startPanel({ payload: okPayload(snapshot), surfaceResult: undefined })
+  assert.ok(titleButtonIn(missing.dom.content, 'AA-1'))
+  assert.equal(elements(missing.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.equal(missing.documentGets.length, 0)
+
+  const failed = await startPanel({ payload: okPayload(snapshot), surfaceError: true })
+  assert.equal(failed.surfaceRequests.length, 1)
+  assert.equal(elements(failed.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.ok(buttonByText(failed.dom.content, 'Open wide tab'))
+
+  const urlOnly = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    location: { protocol: 'https:', search: '?surface=editor' },
+  })
+  assert.equal(elements(urlOnly.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.ok(buttonByText(urlOnly.dom.content, 'Open wide tab'))
+})
+
+test('demo surface parameter chooses the wide layout only in demo mode', async () => {
+  const demoWide = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor' },
+  })
+  assert.equal(demoWide.dom.demoBanner.hidden, false)
+  assert.ok(elements(demoWide.dom.content).some((node) => hasClass(node, 'wide-layout')))
+  assert.ok(cardsIn(demoWide.dom.content).length > 0)
+  assert.match(demoWide.dom.content.textContent, /Choose a ticket to see its details\./)
+  assert.equal(buttonByText(demoWide.dom.content, 'Open wide tab'), undefined)
+
+  const demoPanel = await startPanel({
+    noOrca: true,
+    location: { protocol: 'file:', search: '?demo=1' },
+  })
+  assert.equal(elements(demoPanel.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.ok(buttonByText(demoPanel.dom.content, 'Open wide tab'))
+
+  const explicitWideWithOrca = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })),
+    location: { protocol: 'https:', search: '?demo=1&surface=editor' },
+  })
+  assert.equal(explicitWideWithOrca.dom.demoBanner.hidden, false)
+  assert.ok(elements(explicitWideWithOrca.dom.content).some((node) => hasClass(node, 'wide-layout')))
+  assert.equal(explicitWideWithOrca.surfaceRequests.length, 0)
+})
+
+test('side panel choosing a ticket replaces the list, Back restores it and focus moves correctly', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'An invented chosen ticket',
+        needsOwner: true,
+        ownerAction: 'Check the invented change',
+        pr: {
+          number: 7,
+          url: 'https://github.com/example-org/alpha/pull/7',
+          state: 'open',
+          checks: 'passing',
+        },
+        workspace: { name: 'aa-1-work', branch: 'factory/AA-1' },
+      }),
+      claim({ issue: 'AA-2', title: 'A second invented ticket', stage: 'qa' }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(cardsIn(panel.dom.content).length, 2)
+  assert.equal(detailsIn(panel.dom.content), undefined)
+
+  const title = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.ok(title)
+  assert.equal(title.type, 'button')
+  title.click()
+
+  assert.equal(cardsIn(panel.dom.content).length, 0)
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const back = backButtonIn(panel.dom.content)
+  assert.ok(back)
+  assert.equal(back.type, 'button')
+  assert.equal(panel.dom.document.activeElement, back)
+  assert.match(details.textContent, /An invented chosen ticket/)
+  assert.match(details.textContent, /AA-1, alpha/)
+  assert.match(details.textContent, /Check the invented change/)
+  assert.match(details.textContent, /Open ticket/)
+  assert.match(details.textContent, /Open pull request #7/)
+  assert.match(details.textContent, /Workspace aa-1-work/)
+  assert.match(details.textContent, /Branch factory\/AA-1/)
+  assert.doesNotMatch(panel.dom.content.textContent, /Choose a ticket to see its details\./)
+
+  back.click()
+  assert.equal(cardsIn(panel.dom.content).length, 2)
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  const restored = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.ok(restored)
+  assert.equal(panel.dom.document.activeElement, restored)
+})
+
+test('wide tab shows the list and details together and items without a key cannot be chosen', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'Wide invented ticket',
+        needsOwner: false,
+        ownerAction: null,
+        workspace: { name: 'wide-work', branch: 'factory/AA-1' },
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: null,
+        title: 'Queue entry without a key',
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+    ],
+  })
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.equal(wide.documentGets.length, 1)
+  assert.match(wide.dom.content.textContent, /Wide invented ticket/)
+  assert.match(wide.dom.content.textContent, /Choose a ticket to see its details\./)
+
+  const keylessCard = cardsIn(wide.dom.content).find((card) =>
+    card.textContent.includes('Queue entry without a key'),
+  )
+  assert.ok(keylessCard)
+  const keylessTitle = elements(keylessCard).find((node) => hasClass(node, 'title'))
+  assert.equal(keylessTitle.tagName, 'BUTTON')
+  assert.equal(keylessTitle.type, 'button')
+  assert.equal(keylessTitle.disabled, true)
+  keylessTitle.click()
+  assert.match(wide.dom.content.textContent, /Choose a ticket to see its details\./)
+  assert.equal(detailsIn(wide.dom.content), undefined)
+
+  titleButtonIn(wide.dom.content, 'AA-1').click()
+  assert.ok(cardsIn(wide.dom.content).length >= 2)
+  const details = detailsIn(wide.dom.content)
+  assert.ok(details)
+  assert.match(details.textContent, /Wide invented ticket/)
+  assert.match(details.textContent, /Nothing needs you/)
+  assert.equal(backButtonIn(wide.dom.content), undefined)
+  assert.equal(buttonByText(wide.dom.content, 'Open wide tab'), undefined)
+})
+
+test('chosen ticket stays across refresh and clears when hidden or gone', async () => {
+  const firstSnapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', title: 'Alpha ticket' }),
+      claim({ issue: 'BB-1', repository: 'beta', stage: 'qa', title: 'Beta ticket' }),
+    ],
+  })
+  const emptySnapshot = baseSnapshot({ claims: [] })
+  const panel = await startPanel({
+    payloads: [okPayload(firstSnapshot), okPayload(firstSnapshot), okPayload(emptySnapshot)],
+    surface: 'panel',
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  assert.ok(detailsIn(panel.dom.content))
+  const backAfterSelect = backButtonIn(panel.dom.content)
+  assert.equal(panel.dom.document.activeElement, backAfterSelect)
+
+  panel.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(panel.dom.content))
+  assert.match(detailsIn(panel.dom.content).textContent, /Alpha ticket/)
+  const backAfterRefresh = backButtonIn(panel.dom.content)
+  assert.equal(panel.dom.document.activeElement, backAfterRefresh)
+
+  panel.dom.select.value = 'beta'
+  panel.dom.select.dispatchEvent('change')
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.equal(cardsIn(panel.dom.content).length, 1)
+  assert.match(panel.dom.content.textContent, /Beta ticket/)
+  assert.doesNotMatch(panel.dom.content.textContent, /Alpha ticket/)
+
+  panel.dom.select.value = ''
+  panel.dom.select.dispatchEvent('change')
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.equal(cardsIn(panel.dom.content).length, 2)
+
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  assert.ok(detailsIn(panel.dom.content))
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.doesNotMatch(panel.dom.content.textContent, /Alpha ticket|Beta ticket/)
+})
+
+test('roles are listed in factory order for every impl stage and limited for released, unknown and idea', () => {
+  const all = ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer']
+  const cases = [
+    { stage: 'claimed', workerRole: 'architect', earlier: [] },
+    { stage: 'triage', workerRole: 'architect', earlier: [] },
+    { stage: 'architect', workerRole: 'architect', earlier: [] },
+    { stage: 'spec', workerRole: 'spec', earlier: ['Architect'] },
+    { stage: 'dev', workerRole: 'developer', earlier: ['Architect', 'Spec Validator'] },
+    { stage: 'fix', workerRole: 'developer', earlier: ['Architect', 'Spec Validator'] },
+    { stage: 'pr-maintenance', workerRole: 'developer', earlier: ['Architect', 'Spec Validator'] },
+    { stage: 'qa', workerRole: 'qa', earlier: ['Architect', 'Spec Validator', 'Developer'] },
+    { stage: 'review', workerRole: 'reviewer', earlier: ['Architect', 'Spec Validator', 'Developer', 'QA Validator'] },
+  ]
+  for (const item of cases) {
+    const roles = rolesForClaim({
+      stage: item.stage,
+      kind: 'impl',
+      worker: { role: item.workerRole, live: true, model: null },
+    })
+    assert.deepEqual(
+      roles.entries.filter((entry) => !entry.current).map((entry) => entry.role),
+      item.earlier,
+      `earlier roles for ${item.stage}`,
+    )
+    assert.equal(roles.entries[roles.entries.length - 1].current, true)
+    assert.equal(roles.earlierStepsNote, null)
+    assert.equal(roles.note, 'Each role is listed once. Repeated rounds are not shown.')
+  }
+
+  const devCurrent = rolesForClaim({
+    stage: 'dev',
+    worker: { role: 'developer', live: true, model: null },
+  })
+  assert.equal(devCurrent.entries[devCurrent.entries.length - 1].label, 'Developer is working on it')
+
+  const ciWaitOpen = rolesForClaim({
+    stage: 'ci-wait',
+    review: { route: 'bot', verdict: null, approved: false, waitUntil: null },
+    worker: { role: 'review', live: true, model: null },
+  })
+  assert.deepEqual(
+    ciWaitOpen.entries.filter((entry) => !entry.current).map((entry) => entry.role),
+    ['Architect', 'Spec Validator', 'Developer', 'QA Validator'],
+  )
+  assert.equal(ciWaitOpen.entries[ciWaitOpen.entries.length - 1].role, 'Code Reviewer')
+
+  const ciWaitApproved = rolesForClaim({
+    stage: 'ci-wait',
+    review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+    worker: { role: 'review', live: false, model: null },
+  })
+  assert.deepEqual(
+    ciWaitApproved.entries.filter((entry) => !entry.current).map((entry) => entry.role),
+    all,
+  )
+  assert.equal(ciWaitApproved.entries[ciWaitApproved.entries.length - 1].role, 'Code Reviewer')
+
+  const awaiting = rolesForClaim({
+    stage: 'awaiting-approval',
+    worker: { role: null, live: false, model: null },
+  })
+  assert.deepEqual(
+    awaiting.entries.filter((entry) => !entry.current).map((entry) => entry.role),
+    all,
+  )
+  assert.equal(awaiting.entries[awaiting.entries.length - 1].label, 'You')
+  assert.equal(awaiting.entries[awaiting.entries.length - 1].role, 'You')
+
+  for (const stage of ['merge-queue', 'merging', 'done']) {
+    const roles = rolesForClaim({
+      stage,
+      worker: { role: null, live: false, model: null },
+    })
+    assert.deepEqual(
+      roles.entries.filter((entry) => !entry.current).map((entry) => entry.role),
+      all,
+      `earlier roles for ${stage}`,
+    )
+    assert.equal(roles.entries.length, 6)
+  }
+
+  const skipSpec = rolesForClaim({
+    stage: 'awaiting-approval',
+    kind: 'impl',
+    skipped: ['spec', 'triage'],
+    worker: { role: null, live: false, model: null },
+  })
+  assert.deepEqual(
+    skipSpec.entries.filter((entry) => !entry.current).map((entry) => entry.role),
+    ['Architect', 'Developer', 'QA Validator', 'Code Reviewer'],
+  )
+  assert.equal(skipSpec.entries[skipSpec.entries.length - 1].label, 'You')
+
+  const releasedWithWorker = rolesForClaim({
+    stage: 'released',
+    kind: 'impl',
+    worker: { role: 'developer', live: false, model: null },
+  })
+  assert.equal(releasedWithWorker.entries.length, 1)
+  assert.equal(releasedWithWorker.entries[0].current, true)
+  assert.equal(releasedWithWorker.entries[0].label, 'Developer has it, not running')
+  assert.equal(releasedWithWorker.earlierStepsNote, 'Earlier steps are not recorded.')
+  assert.equal(releasedWithWorker.note, 'Each role is listed once. Repeated rounds are not shown.')
+
+  const releasedNoWorker = rolesForClaim({
+    stage: 'released',
+    kind: 'impl',
+    worker: { role: null, live: false, model: null },
+  })
+  assert.deepEqual(releasedNoWorker.entries, [])
+  assert.equal(releasedNoWorker.earlierStepsNote, 'Earlier steps are not recorded.')
+
+  const unknown = rolesForClaim({
+    stage: 'mystery-stage',
+    kind: 'impl',
+    worker: { role: 'qa', live: false, model: null },
+  })
+  assert.equal(unknown.entries.length, 1)
+  assert.equal(unknown.entries[0].role, 'QA Validator')
+  assert.equal(unknown.earlierStepsNote, 'Earlier steps are not recorded.')
+
+  const idea = rolesForClaim({
+    stage: 'spec',
+    kind: 'idea',
+    worker: { role: 'spec', live: true, model: null },
+  })
+  assert.equal(idea.entries.length, 1)
+  assert.equal(idea.entries[0].current, true)
+  assert.equal(idea.entries[0].role, 'Spec Validator')
+  assert.equal(idea.earlierStepsNote, 'Earlier steps are not recorded.')
+  assert.equal(idea.note, 'Each role is listed once. Repeated rounds are not shown.')
+
+  const ideaNoWorker = rolesForClaim({
+    stage: 'spec',
+    kind: 'idea',
+    worker: { role: null, live: false, model: null },
+  })
+  assert.deepEqual(ideaNoWorker.entries, [])
+  assert.equal(ideaNoWorker.earlierStepsNote, 'Earlier steps are not recorded.')
+})
+
+test('current duration uses recorded starts and earlier durations are always estimated', () => {
+  const snapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:00:00Z',
+    claims: [
+      claim({
+        issue: 'AA-1',
+        stage: 'dev',
+        kind: 'impl',
+        startedAt: '2026-02-01T10:40:00Z',
+        stageStartedAt: '2026-02-01T11:24:00Z',
+        waitingSince: null,
+        worker: { role: 'developer', live: true, model: null },
+      }),
+    ],
+    recent: [
+      { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'spec' },
+      { time: '2026-02-01T10:40:00Z', issue: 'AA-1', type: 'worker_start', stage: 'architect' },
+      { time: '2026-02-01T10:00:00Z', issue: 'GHOST-1', type: 'worker_start', stage: 'architect' },
+    ],
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const ticket = ticketFromModel(model, 'AA-1')
+  const roles = viewModel.buildTicketRoles(snapshot, ticket)
+  assert.deepEqual(
+    roles.entries.map((entry) => [entry.role, entry.time]),
+    [
+      ['Architect', 'estimated 20 m'],
+      ['Spec Validator', 'estimated 24 m'],
+      ['Developer', '36 m so far'],
+    ],
+  )
+  assert.equal(roles.earlierTotal, 'Earlier steps: estimated 44 m')
+  assert.equal(roles.earlierStepsNote, null)
+  for (const entry of roles.entries) {
+    if (entry.current) {
+      assert.equal(entry.time.includes('estimated'), false)
+      assert.match(entry.time, /so far$/)
+    } else {
+      assert.match(entry.time, /^estimated /)
+    }
+  }
+  assert.match(roles.earlierTotal, /estimated/)
+
+  const waitingSnapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:00:00Z',
+    claims: [
+      claim({
+        issue: 'AA-2',
+        stage: 'awaiting-approval',
+        startedAt: '2026-02-01T08:00:00Z',
+        stageStartedAt: '2026-02-01T09:00:00Z',
+        waitingSince: '2026-02-01T10:50:00Z',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    recent: [],
+  })
+  const waitingTicket = ticketFromModel(viewModel.buildViewModel(waitingSnapshot, ''), 'AA-2')
+  const waitingRoles = viewModel.buildTicketRoles(waitingSnapshot, waitingTicket)
+  const currentWaiting = waitingRoles.entries[waitingRoles.entries.length - 1]
+  assert.equal(currentWaiting.label, 'You')
+  assert.equal(currentWaiting.time, '1 h 10 m so far')
+  assert.equal(waitingRoles.earlierTotal, 'Earlier steps: estimated 1 h')
+  for (const entry of waitingRoles.entries) {
+    if (!entry.current) assert.equal(Boolean(entry.time), false)
+  }
+
+  const missingSnapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:00:00Z',
+    claims: [
+      claim({
+        issue: 'AA-3',
+        stage: 'dev',
+        startedAt: null,
+        stageStartedAt: null,
+        waitingSince: null,
+        worker: { role: 'developer', live: true, model: null },
+      }),
+    ],
+    recent: [{ time: '2026-02-01T11:00:00Z', issue: 'AA-3', type: 'worker_start', stage: 'architect' }],
+  })
+  const missingTicket = ticketFromModel(viewModel.buildViewModel(missingSnapshot, ''), 'AA-3')
+  const missingRoles = viewModel.buildTicketRoles(missingSnapshot, missingTicket)
+  assert.equal(missingRoles.earlierTotal, null)
+  for (const entry of missingRoles.entries) assert.equal(Boolean(entry.time), false)
+
+  const negativeSnapshot = baseSnapshot({
+    generatedAt: '2026-02-01T10:00:00Z',
+    claims: [
+      claim({
+        issue: 'AA-4',
+        stage: 'dev',
+        startedAt: '2026-02-01T12:00:00Z',
+        stageStartedAt: '2026-02-01T09:00:00Z',
+        waitingSince: '2026-02-01T11:00:00Z',
+        worker: { role: 'developer', live: true, model: null },
+      }),
+    ],
+    recent: [
+      { time: '2026-02-01T11:00:00Z', issue: 'AA-4', type: 'worker_start', stage: 'architect' },
+      { time: '2026-02-01T10:00:00Z', issue: 'AA-4', type: 'worker_start', stage: 'spec' },
+    ],
+  })
+  const negativeTicket = ticketFromModel(viewModel.buildViewModel(negativeSnapshot, ''), 'AA-4')
+  const negativeRoles = viewModel.buildTicketRoles(negativeSnapshot, negativeTicket)
+  assert.equal(negativeRoles.earlierTotal, null)
+  for (const entry of negativeRoles.entries) assert.equal(Boolean(entry.time), false)
+})
+
+test('details show roles, estimated times, notes and escaped titles', async () => {
+  const hostile = '<img src=x onerror=alert(1)><b>bold</b>'
+  const snapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:00:00Z',
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: hostile,
+        stage: 'dev',
+        startedAt: '2026-02-01T10:40:00Z',
+        stageStartedAt: '2026-02-01T11:24:00Z',
+        waitingSince: null,
+        workspace: { name: 'aa-work', branch: 'factory/AA-1' },
+      }),
+    ],
+    recent: [
+      { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'spec' },
+      { time: '2026-02-01T10:40:00Z', issue: 'AA-1', type: 'worker_start', stage: 'architect' },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const title = elements(details).find((node) => hasClass(node, 'details-title'))
+  assert.ok(title)
+  assert.equal(title.textContent, hostile)
+  assert.equal(title.childNodes.length, 1)
+  assert.equal(title.childNodes[0].nodeType, 3)
+  assert.equal(elements(details).some((node) => node.tagName === 'IMG' || node.tagName === 'B'), false)
+  const roleItems = elements(details)
+    .filter((node) => hasClass(node, 'role-entry'))
+    .map((item) => ({
+      label: elements(item).find((node) => hasClass(node, 'role-label')).textContent,
+      time: elements(item).find((node) => hasClass(node, 'role-time'))?.textContent,
+      current: hasClass(item, 'role-entry-current'),
+    }))
+  assert.deepEqual(roleItems, [
+    { label: 'Architect', time: 'estimated 20 m', current: false },
+    { label: 'Spec Validator', time: 'estimated 24 m', current: false },
+    { label: 'Developer is working on it', time: '36 m so far', current: true },
+  ])
+  assert.match(details.textContent, /Earlier steps: estimated 44 m/)
+  assert.match(details.textContent, /Each role is listed once\. Repeated rounds are not shown\./)
+  assert.match(details.textContent, /Workspace aa-work/)
+  assert.match(details.textContent, /Branch factory\/AA-1/)
+})
+
+test('details links allow https Linear and configured forge hosts and show other links as text', async () => {
+  const sshGitlab = baseSnapshot({
+    repositories: [
+      {
+        name: 'Alpha Repo',
+        slug: 'alpha',
+        forge: 'github',
+        url: 'https://github.com/example-org/alpha',
+        mergeMode: 'onApproval',
+      },
+      {
+        name: 'Self Hosted',
+        slug: 'beta',
+        forge: 'gitlab',
+        url: 'https://gitlab.example.com/example-org/beta',
+        mergeMode: 'auto',
+      },
+    ],
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'beta',
+        needsOwner: true,
+        ownerAction: 'Merge the invented change',
+        pr: {
+          number: 7,
+          url: 'https://gitlab.example.com/example-org/beta/-/merge_requests/7',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  const allowed = await startPanel({ payload: okPayload(sshGitlab), surface: 'panel' })
+  titleButtonIn(allowed.dom.content, 'AA-1').click()
+  const details = detailsIn(allowed.dom.content)
+  const openTicket = elements(details).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Open ticket',
+  )
+  assert.ok(openTicket)
+  const openPr = elements(details).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Open pull request #7',
+  )
+  assert.ok(openPr)
+  openTicket.click()
+  openPr.click()
+  assert.deepEqual(
+    allowed.hostCalls.map((call) => [call.name, call.args.url]),
+    [
+      ['shell.openExternal', 'https://linear.app/example/issue/AA-1'],
+      [
+        'shell.openExternal',
+        'https://gitlab.example.com/example-org/beta/-/merge_requests/7',
+      ],
+    ],
+  )
+
+  const unsafeCases = [
+    {
+      issueUrl: 'http://linear.app/example/issue/AA-1',
+      prUrl: 'javascript:alert(1)',
+    },
+    {
+      issueUrl: 'https://unknown.example/issue/AA-1',
+      prUrl: 'https://unknown.example/pull/2',
+    },
+    {
+      issueUrl: 'https://user:pass@linear.app/example/issue/AA-1',
+      prUrl: 'https://user:pass@github.com/example-org/alpha/pull/3',
+    },
+    {
+      issueUrl: 'https://linear.app:8443/example/issue/AA-1',
+      prUrl: 'https://gitlab.example.com.example-org.example/pull/4',
+    },
+  ]
+  for (const [index, unsafe] of unsafeCases.entries()) {
+    const snapshot = baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          issueUrl: unsafe.issueUrl,
+          pr: { number: index + 1, url: unsafe.prUrl, state: 'open', checks: 'passing' },
+        }),
+      ],
+    })
+    const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    const detail = detailsIn(panel.dom.content)
+    const linkRow = elements(detail).find((node) => hasClass(node, 'detail-links'))
+    assert.ok(linkRow)
+    assert.equal(elements(linkRow).some((node) => node.tagName === 'BUTTON'), false)
+    assert.ok(plainTextIn(linkRow, 'Open ticket'))
+    assert.ok(plainTextIn(linkRow, 'Open pull request #' + (index + 1)))
+    assert.equal(panel.hostCalls.length, 0)
+  }
+
+  const pullFallback = await startPanel({
+    payload: okPayload(sshGitlab),
+    surface: 'panel',
+  })
+  cardByKey(pullFallback.dom.content, 'AA-1')
+  const listPr = elements(cardByKey(pullFallback.dom.content, 'AA-1')).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #7',
+  )
+  assert.ok(listPr)
+  const noNumberSnapshot = baseSnapshot({
+    repositories: sshGitlab.repositories,
+    claims: [
+      claim({
+        issue: 'AA-2',
+        repository: 'beta',
+        pr: {
+          number: null,
+          url: 'https://gitlab.example.com/example-org/beta/-/merge_requests/9',
+          state: 'open',
+          checks: 'pending',
+        },
+      }),
+    ],
+  })
+  const noNumber = await startPanel({ payload: okPayload(noNumberSnapshot), surface: 'panel' })
+  const fallbackButton = buttonByText(cardByKey(noNumber.dom.content, 'AA-2'), 'Pull request')
+  assert.ok(fallbackButton)
+  const unknownHost = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [
+          claim({
+            issue: 'AA-3',
+            pr: {
+              number: null,
+              url: 'https://unknown.example/pull/10',
+              state: 'open',
+              checks: 'pending',
+            },
+          }),
+        ],
+      }),
+    ),
+    surface: 'panel',
+  })
+  const card = cardByKey(unknownHost.dom.content, 'AA-3')
+  assert.equal(buttonByText(card, 'Pull request'), undefined)
+  assert.ok(plainTextIn(card, 'Pull request'))
+})
+
+test('side panel wide tab button is hidden in the wide tab and shows each refusal message', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
+  const messages = {
+    refused: 'Orca did not open the wide tab. Show a workspace in Orca, then try again.',
+    'missing-command': "The wide tab could not open because Orca's command was not found.",
+    'timed-out': 'Orca did not answer in time. Try again.',
+  }
+  for (const [state, expected] of Object.entries(messages)) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface: 'panel',
+      tabResponse: { state },
+    })
+    const button = buttonByText(panel.dom.content, 'Open wide tab')
+    assert.ok(button)
+    button.click()
+    await flush()
+    assert.equal(panel.tabRequests.length, 1)
+    assert.equal(panel.tabRequests[0].method, 'tab.open')
+    assert.equal(panel.tabRequests[0].args, null)
+    const status = elements(panel.dom.content).find(
+      (node) => node.getAttribute('role') === 'status' && hasClass(node, 'wide-tab-message'),
+    )
+    assert.ok(status)
+    assert.equal(status.textContent, expected)
+    assert.equal(status.getAttribute('data-state'), 'error')
+    assert.equal(buttonByText(panel.dom.content, 'Open wide tab').disabled, false)
+  }
+
+  const rejected = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    tabError: true,
+  })
+  buttonByText(rejected.dom.content, 'Open wide tab').click()
+  await flush()
+  const rejectedStatus = elements(rejected.dom.content).find(
+    (node) => node.getAttribute('role') === 'status' && hasClass(node, 'wide-tab-message'),
+  )
+  assert.equal(rejectedStatus.textContent, messages.refused)
+
+  const opened = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    tabResponse: { state: 'opened' },
+  })
+  buttonByText(opened.dom.content, 'Open wide tab').click()
+  await flush()
+  const openedStatus = elements(opened.dom.content).find(
+    (node) => node.getAttribute('role') === 'status' && hasClass(node, 'wide-tab-message'),
+  )
+  assert.equal(openedStatus.textContent, 'Opened the wide tab.')
+})
+
+test('details keep native controls without approve, merge, retry or label buttons', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'An invented detail ticket',
+        needsOwner: true,
+        ownerAction: 'Look at the invented pull request',
+        pr: {
+          number: 7,
+          url: 'https://github.com/example-org/alpha/pull/7',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  const controls = elements(panel.dom.document.body).filter((node) =>
+    ['BUTTON', 'SELECT', 'INPUT', 'TEXTAREA', 'FORM', 'A'].includes(node.tagName),
+  )
+  assert.ok(controls.length > 0)
+  for (const node of controls) {
+    assert.ok(node.tagName === 'BUTTON' || node.tagName === 'SELECT')
+    if (node.tagName === 'BUTTON') {
+      assert.equal(node.type, 'button')
+      assert.doesNotMatch(node.textContent, /\b(approve|merge|retry|label)\b/i)
+    }
+  }
 })
