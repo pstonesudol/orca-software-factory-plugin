@@ -138,6 +138,7 @@ async function startPanel(options = {}) {
             requests.push({ method, args, options: requestOptions })
             if (method === 'surface.read') {
               surfaceRequests.push({ method, args, options: requestOptions })
+              if (options.surfaceNever) return new Promise(function () {})
               if (options.surfaceError) return Promise.reject(new Error('no surface'))
               if (Object.prototype.hasOwnProperty.call(options, 'surfaceResult')) {
                 return Promise.resolve(options.surfaceResult)
@@ -1296,6 +1297,7 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   const side = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
   assert.equal(side.surfaceRequests.length, 1)
   assert.equal(side.surfaceRequests[0].method, 'surface.read')
+  assert.equal(side.surfaceRequests[0].options.timeoutMs, 5000)
   assert.equal(side.dom.document.activeElement, null)
   assert.equal(side.documentGets.length, 0)
   assert.ok(side.window.orca.document)
@@ -1330,6 +1332,21 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   })
   assert.equal(elements(urlOnly.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
   assert.ok(buttonByText(urlOnly.dom.content, 'Open wide tab'))
+})
+
+test('a surface.read request that never settles falls back to the side panel layout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
+  const panel = await startPanel({ payload: okPayload(snapshot), surfaceNever: true })
+  assert.equal(panel.surfaceRequests.length, 1)
+  assert.equal(panel.surfaceRequests[0].method, 'surface.read')
+  assert.equal(panel.surfaceRequests[0].options.timeoutMs, 5000)
+  assert.equal(panel.requests.some((item) => item.method === 'status.read'), false)
+  t.mock.timers.tick(5000)
+  await flush()
+  assert.ok(titleButtonIn(panel.dom.content, 'AA-1'))
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.ok(buttonByText(panel.dom.content, 'Open wide tab'))
 })
 
 test('demo surface parameter chooses the wide layout only in demo mode', async () => {

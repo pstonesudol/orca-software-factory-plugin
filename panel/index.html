@@ -1978,21 +1978,36 @@
           if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
             return Promise.resolve('panel')
           }
-          var request
-          try {
-            request = window.orca.plugin.request('surface.read', null)
-          } catch (error) {
-            return Promise.resolve('panel')
-          }
-          return Promise.resolve(request)
-            .then(function (result) {
-              if (result === 'editor') return 'editor'
-              if (result && result.surface === 'editor') return 'editor'
-              return 'panel'
-            })
-            .catch(function () {
-              return 'panel'
-            })
+          return new Promise(function (resolve) {
+            var settled = false
+            var timer = setTimeout(function () {
+              if (settled) return
+              settled = true
+              resolve('panel')
+            }, 5000)
+            function finish(surface) {
+              if (settled) return
+              settled = true
+              clearTimeout(timer)
+              resolve(surface)
+            }
+            var request
+            try {
+              request = window.orca.plugin.request('surface.read', null, { timeoutMs: 5000 })
+            } catch (error) {
+              finish('panel')
+              return
+            }
+            Promise.resolve(request)
+              .then(function (result) {
+                if (result === 'editor') finish('editor')
+                else if (result && result.surface === 'editor') finish('editor')
+                else finish('panel')
+              })
+              .catch(function () {
+                finish('panel')
+              })
+          })
         }
 
         function requestEditorDocumentOnce() {
