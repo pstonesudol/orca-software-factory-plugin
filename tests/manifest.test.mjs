@@ -14,7 +14,8 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
 
   assert.equal(manifest.manifestVersion, 2)
   assert.equal(manifest.id, 'software-factory')
-  assert.equal(manifest.version, '0.2.0')
+  assert.equal(manifest.version, '0.3.0')
+  assert.equal(manifest.engines.orca, '>=1.4.248')
   assert.equal(manifest.execution, 'trusted-worker')
   assert.equal(manifest.main, 'worker/index.mjs')
   assert.equal(manifest.capabilities, undefined)
@@ -22,6 +23,16 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.equal(manifest.contributes.panels[0].id, 'software-factory')
   assert.equal(manifest.contributes.panels[0].entry, 'panel/index.html')
   assert.equal(manifest.contributes.panels[0].ui, 'html')
+
+  assert.equal(manifest.contributes.statusBarItems.length, 1)
+  const statusBarItem = manifest.contributes.statusBarItems[0]
+  assert.equal(statusBarItem.id, 'factory-status')
+  assert.ok(statusBarItem.text.length <= 64)
+  assert.ok(statusBarItem.tooltip.length <= 256)
+  const command = manifest.contributes.commands.find((item) => item.id === statusBarItem.command)
+  assert.ok(command)
+  assert.equal(command.action, 'sidebar.right.toggle')
+  assert.equal(manifest.contributes.commands.length, 1)
 
   const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
   assert.match(html, /<meta\s+http-equiv="Content-Security-Policy"/)
@@ -60,7 +71,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
 
 test('worker files import only Node built-ins from the allowed list and their own files', () => {
   const allowed = new Set(['node:child_process', 'node:fs', 'node:os', 'node:path'])
-  for (const file of ['worker/index.mjs', 'worker/run-status.mjs', 'worker/shape.mjs']) {
+  for (const file of ['worker/index.mjs', 'worker/run-status.mjs', 'worker/shape.mjs', 'worker/status-bar.mjs']) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     const specifiers = [
       ...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"]/g),
@@ -128,4 +139,55 @@ test('validator requires main for trusted-worker and checks its extension and lo
   } finally {
     rmSync(outside, { recursive: true, force: true })
   }
+})
+
+test('validator enforces status bar items and command contributions', () => {
+  const baseManifest = JSON.parse(
+    readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'),
+  )
+  const workerFiles = { 'worker/index.mjs': 'export default function activate() {}' }
+
+  function errorsFor(change) {
+    const dir = mkdtempSync(join(tmpdir(), 'factory-manifest-'))
+    try {
+      const manifest = JSON.parse(JSON.stringify(baseManifest))
+      change(manifest)
+      writePlugin(dir, manifest, workerFiles)
+      return validatePlugin(dir).errors
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const unknownCommand = errorsFor((manifest) => {
+    manifest.contributes.statusBarItems[0].command = 'missing.command'
+  })
+  assert.equal(
+    unknownCommand.includes(
+      'contributes.statusBarItems[0].command names no contributed command: missing.command',
+    ),
+    true,
+  )
+
+  const longText = errorsFor((manifest) => {
+    manifest.contributes.statusBarItems[0].text = 'x'.repeat(65)
+  })
+  assert.equal(
+    longText.includes('contributes.statusBarItems[0].text must be at most 64 characters'),
+    true,
+  )
+
+  const tooMany = errorsFor((manifest) => {
+    const baseItem = manifest.contributes.statusBarItems[0]
+    manifest.contributes.statusBarItems = Array.from({ length: 9 }, (_, index) => ({
+      ...baseItem,
+      id: `factory-status-${index}`,
+    }))
+  })
+  assert.equal(tooMany.includes('contributes.statusBarItems allows at most 8 items'), true)
+
+  const engineFloor = errorsFor((manifest) => {
+    manifest.engines.orca = '>=1.4.247'
+  })
+  assert.equal(engineFloor.includes('statusBarItems needs engines.orca >=1.4.248'), true)
 })
