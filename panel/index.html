@@ -686,9 +686,10 @@
               currentRole = 'You'
             }
             var currentEntry = null
+            var dedupeWithWorker = t.hasWorker === true || vmIsText(t.workerRole)
             order.forEach(function (role) {
               if (earlier.indexOf(role) === -1) return
-              if (currentRole !== null && role === currentRole) {
+              if (dedupeWithWorker && currentRole !== null && role === currentRole) {
                 currentEntry = { role: role, label: currentLabel, current: true, time: null }
                 entries.push(currentEntry)
                 return
@@ -708,7 +709,8 @@
           var generatedMs = vmTimeMs(snapshot && snapshot.generatedAt)
           var stageStartMs = vmTimeMs(t.stageStartedAt)
           entries.forEach(function (entry, index) {
-            if (entry.current) {
+            var isLast = index === entries.length - 1
+            if (entry.current && isLast) {
               var hasWaiting = t.waitingSince !== null && t.waitingSince !== undefined
               var startMs = hasWaiting ? vmTimeMs(t.waitingSince) : stageStartMs
               if (generatedMs !== null && startMs !== null && generatedMs >= startMs) {
@@ -721,11 +723,17 @@
             if (!next) return
             if (!Object.prototype.hasOwnProperty.call(starts, entry.role)) return
             var ownStartMs = starts[entry.role]
-            var nextStartMs = next.current
-              ? stageStartMs
-              : Object.prototype.hasOwnProperty.call(starts, next.role)
-                ? starts[next.role]
-                : null
+            var nextStartMs = null
+            if (next.current) {
+              var nextIsLast = index + 1 === entries.length - 1
+              if (nextIsLast) {
+                nextStartMs = stageStartMs
+              } else if (Object.prototype.hasOwnProperty.call(starts, next.role)) {
+                nextStartMs = starts[next.role]
+              }
+            } else if (Object.prototype.hasOwnProperty.call(starts, next.role)) {
+              nextStartMs = starts[next.role]
+            }
             if (nextStartMs === null || nextStartMs < ownStartMs) return
             var span = vmDuration(nextStartMs - ownStartMs)
             if (span !== null) entry.time = 'estimated ' + span
