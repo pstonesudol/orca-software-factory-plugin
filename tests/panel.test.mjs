@@ -343,7 +343,7 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   }
 })
 
-test('refresh and status.changed keep an open Done group and ticket link focus', async () => {
+test('refresh and status.changed keep an open Done group and control focus', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'W-1', title: 'Working item' }),
@@ -359,6 +359,8 @@ test('refresh and status.changed keep an open Done group and ticket link focus',
   const panel = await startPanel({ payload: okPayload(snapshot) })
   const doneDetails = () =>
     elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  const doneSummary = () =>
+    elements(doneDetails()).find((node) => node.tagName === 'SUMMARY')
   const ticketLink = (key) =>
     elements(panel.dom.content).find(
       (node) => node.tagName === 'BUTTON' && node.textContent === key,
@@ -387,6 +389,22 @@ test('refresh and status.changed keep an open Done group and ticket link focus',
   assert.ok(eventLink)
   assert.notEqual(eventLink, refreshedLink)
   assert.equal(panel.dom.document.activeElement, eventLink)
+
+  const firstSummary = doneSummary()
+  firstSummary.focus()
+  assert.equal(panel.dom.document.activeElement, firstSummary)
+  panel.dom.refresh.click()
+  await flush()
+  const summaryAfterRefresh = doneSummary()
+  assert.notEqual(summaryAfterRefresh, firstSummary)
+  assert.equal(panel.dom.document.activeElement, summaryAfterRefresh)
+  assert.equal(doneDetails().open, false)
+
+  summaryAfterRefresh.focus()
+  panel.handlers['status.changed'](okPayload(snapshot))
+  const summaryAfterEvent = doneSummary()
+  assert.notEqual(summaryAfterEvent, summaryAfterRefresh)
+  assert.equal(panel.dom.document.activeElement, summaryAfterEvent)
 })
 
 test('repository filter narrows the line and the list and falls back to all', async () => {
@@ -400,6 +418,13 @@ test('repository filter narrows the line and the list and falls back to all', as
         type: 'decision',
         issue: 'QQ-1',
         title: 'Queue only ticket',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/QQ-1',
+      },
+      {
+        type: 'decision',
+        issue: 'QQ-1',
+        title: 'Repeated queue entry',
         since: '2026-02-01T11:00:00Z',
         url: 'https://linear.app/example/issue/QQ-1',
       },

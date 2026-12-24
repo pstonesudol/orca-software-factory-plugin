@@ -352,12 +352,17 @@
 
         var ROLE_NAMES = {
           architect: 'Architect',
+          triage: 'Triage',
           spec: 'Spec Validator',
+          'spec-validator': 'Spec Validator',
           dev: 'Developer',
           developer: 'Developer',
+          'pr-maintenance': 'PR Maintenance',
           qa: 'QA Validator',
+          'qa-validator': 'QA Validator',
           review: 'Code Reviewer',
           reviewer: 'Code Reviewer',
+          'code-reviewer': 'Code Reviewer',
         }
 
         function vmIsText(value) {
@@ -539,6 +544,7 @@
             }
             if (issue && claimIssueKeys[issue]) return
             if (filter) {
+              if (issue) queuedKeys[issue] = true
               ownerQueueHidden += 1
               return
             }
@@ -866,7 +872,9 @@
               details.className = 'group group-' + group.key
               details.setAttribute('data-group', group.key)
               if (openGroups[group.key]) details.open = true
-              details.appendChild(el('summary', null, group.title + ' (' + group.tickets.length + ')'))
+              var summary = el('summary', null, group.title + ' (' + group.tickets.length + ')')
+              summary.setAttribute('data-focus-id', 'summary|' + group.key)
+              details.appendChild(summary)
               details.appendChild(renderTicketList(group, prAllowedHosts))
               content.appendChild(details)
               return
