@@ -31,13 +31,26 @@ function shapedSnapshot(slotsUsed, slots, claims) {
 }
 
 function fakeInterval() {
-  const ever = new Set()
+  const ever = []
+  const cleared = []
   return {
     setInterval(callback, ms) {
-      ever.add({ callback, ms })
-      return { unref() {} }
+      const handle = {
+        callback,
+        ms,
+        unrefCalled: false,
+        unref() {
+          this.unrefCalled = true
+        },
+      }
+      ever.push(handle)
+      return handle
+    },
+    clearInterval(handle) {
+      cleared.push(handle)
     },
     ever,
+    cleared,
   }
 }
 
@@ -57,7 +70,7 @@ test('status bar item updates through the plugin test kit with no capability', {
     runStatus: async () => answer,
     now: () => NOW,
     setInterval: timer.setInterval,
-    clearInterval: () => {},
+    clearInterval: timer.clearInterval,
   }
   const worker = await testing.mountWorker(
     { default: (orca) => activate(orca, deps), deactivate },
@@ -72,8 +85,9 @@ test('status bar item updates through the plugin test kit with no capability', {
   assert.equal(firstCalls[0].tone, 'warning')
   assert.match(firstCalls[0].tooltip, /^Software Factory status read at /)
   assert.equal(worker.refusals.length, 0)
-  assert.equal(timer.ever.size, 1)
-  assert.equal([...timer.ever][0].ms, 60000)
+  assert.equal(timer.ever.length, 1)
+  assert.equal(timer.ever[0].ms, 60000)
+  assert.equal(timer.ever[0].unrefCalled, true)
 
   answer = {
     state: 'ok',
@@ -94,7 +108,17 @@ test('status bar item updates through the plugin test kit with no capability', {
   assert.equal(second.text, 'Factory 9/10, 2 need you')
   assert.notEqual(second.text, firstCalls[0].text)
   assert.equal(worker.refusals.length, 0)
+
+  const beforeTimer = worker.host.callsOf('statusBar.update').length
+  timer.ever[0].callback()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(worker.host.callsOf('statusBar.update').length > beforeTimer, true)
+
   await worker.deactivate()
+  assert.equal(timer.cleared.length, 1)
+  assert.equal(timer.cleared[0], timer.ever[0])
+  await worker.deactivate()
+  assert.equal(timer.cleared.length, 1)
 })
 
 test('status bar item shows unavailable with no digit when the read is missing', { skip }, async () => {
@@ -123,6 +147,89 @@ test('status bar item shows unavailable with no digit when the read is missing',
   assert.equal(last.text, 'Factory status unavailable')
   assert.equal(last.tone, 'danger')
   assert.doesNotMatch(last.text, /\d/)
+  assert.equal(worker.refusals.length, 0)
+  await worker.deactivate()
+})
+
+test('out of date ok data through the plugin test kit shows stale with no digit', { skip }, async () => {
+  const host = testing.mockHost()
+  const oldGenerated = new Date(NOW - 20 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const answer = {
+    state: 'ok',
+    reason: null,
+    shaped: {
+      ...shapedSnapshot(0, 4, [{ issue: 'ZZ-101', needsOwner: false }]),
+      generatedAt: oldGenerated,
+    },
+    schemaVersion: 1,
+  }
+  const deps = {
+    runStatus: async () => answer,
+    now: () => NOW,
+    setInterval: () => ({ unref() {} }),
+    clearInterval: () => {},
+  }
+  const worker = await testing.mountWorker(
+    { default: (orca) => activate(orca, deps), deactivate },
+    { host },
+  )
+  await worker.request('status.read')
+
+  const calls = worker.host.callsOf('statusBar.update')
+  assert.equal(calls.length >= 1, true)
+  const last = calls[calls.length - 1]
+  assert.equal(last.id, 'factory-status')
+  assert.equal(last.text, 'Factory stale')
+  assert.equal(last.tone, 'warning')
+  assert.doesNotMatch(last.text, /\d/)
+  assert.equal(last.tooltip.includes(oldGenerated), true)
+  assert.equal(worker.refusals.length, 0)
+  await worker.deactivate()
+})
+
+test('failed read after a good read through the plugin test kit shows stale with no digit', { skip }, async () => {
+  const host = testing.mockHost()
+  let answer = {
+    state: 'ok',
+    reason: null,
+    shaped: shapedSnapshot(2, 4, [
+      { issue: 'ZZ-101', needsOwner: true },
+      { issue: 'ZZ-102', needsOwner: false },
+    ]),
+    schemaVersion: 1,
+  }
+  const deps = {
+    runStatus: async () => answer,
+    now: () => NOW,
+    setInterval: () => ({ unref() {} }),
+    clearInterval: () => {},
+  }
+  const worker = await testing.mountWorker(
+    { default: (orca) => activate(orca, deps), deactivate },
+    { host },
+  )
+  await worker.request('status.read')
+
+  const goodCalls = worker.host.callsOf('statusBar.update')
+  assert.equal(goodCalls[goodCalls.length - 1].text, 'Factory 2/4, 1 needs you')
+
+  answer = {
+    state: 'missing-command',
+    reason: 'missing-command',
+    shaped: null,
+    schemaVersion: null,
+  }
+  await worker.request('status.refresh')
+
+  const calls = worker.host.callsOf('statusBar.update')
+  assert.equal(calls.length > goodCalls.length, true)
+  const last = calls[calls.length - 1]
+  assert.equal(last.id, 'factory-status')
+  assert.equal(last.text, 'Factory stale')
+  assert.equal(last.tone, 'warning')
+  assert.doesNotMatch(last.text, /\d/)
+  assert.equal(last.tooltip.includes('missing-command'), true)
+  assert.equal(last.tooltip.includes('last good read at'), true)
   assert.equal(worker.refusals.length, 0)
   await worker.deactivate()
 })
