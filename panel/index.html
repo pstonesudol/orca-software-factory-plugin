@@ -468,18 +468,14 @@
           })
 
           var claims = Array.isArray(snap.claims) ? snap.claims : null
+          var ticketsUnavailable = false
           if (claims === null) {
-            return {
-              steps: steps,
-              groups: [],
-              footer: footerFor(snap),
-              ticketsUnavailable: true,
-              ownerQueueHidden: 0,
-              filter: filter,
-            }
+            ticketsUnavailable = true
+            claims = []
           }
 
           var claimIssueKeys = {}
+          var claimTickets = {}
           claims.forEach(function (claim) {
             if (claim && typeof claim === 'object' && vmIsText(claim.issue)) {
               claimIssueKeys[claim.issue] = true
@@ -512,6 +508,7 @@
               fromOwnerQueue: false,
             }
             buckets[groupKey].push(ticket)
+            if (vmIsText(claim.issue)) claimTickets[claim.issue] = ticket
             if (step) {
               var stepEntry = stepByName[step]
               stepEntry.keys.push(key)
@@ -525,15 +522,27 @@
           ownerQueue.forEach(function (item) {
             if (!item || typeof item !== 'object') return
             var issue = vmTextOr(item.issue, null)
+            if (issue && queuedKeys[issue]) return
+            var claimTicket = issue && claimTickets[issue] ? claimTickets[issue] : null
+            if (claimTicket) {
+              if (issue) queuedKeys[issue] = true
+              if (claimTicket.group !== 'needs-you') {
+                var previousBucket = buckets[claimTicket.group]
+                var previousIndex = previousBucket.indexOf(claimTicket)
+                if (previousIndex !== -1) previousBucket.splice(previousIndex, 1)
+                claimTicket.group = 'needs-you'
+                claimTicket.needsOwner = true
+                claimTicket.word = queueWord(item.type)
+                buckets['needs-you'].push(claimTicket)
+              }
+              return
+            }
             if (issue && claimIssueKeys[issue]) return
             if (filter) {
               ownerQueueHidden += 1
               return
             }
-            if (issue) {
-              if (queuedKeys[issue]) return
-              queuedKeys[issue] = true
-            }
+            if (issue) queuedKeys[issue] = true
             buckets['needs-you'].push({
               key: issue || 'Unknown',
               title: vmTextOr(item.title, 'No title'),
@@ -570,7 +579,7 @@
             steps: steps,
             groups: groups,
             footer: footerFor(snap),
-            ticketsUnavailable: false,
+            ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
             filter: filter,
           }
@@ -833,8 +842,6 @@
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             content.appendChild(unavailable)
-            renderFooter(model.footer)
-            return
           }
 
           var nav = el('nav', 'line')

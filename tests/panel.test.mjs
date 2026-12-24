@@ -951,6 +951,72 @@ test('owner queue items with a null issue key are not collapsed into one', async
   assert.match(panel.dom.content.textContent, /Second invented queue item/)
 })
 
+test('an owner queue action moves its matching claim into Needs you without losing its step', async () => {
+  const raw = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-55',
+        title: 'Invented ticket waiting on a decision',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: false,
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'AA-55',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+    ],
+  })
+  const shaped = shapeStatus(raw)
+  assert.ok(shaped)
+  const panel = await startPanel({ payload: okPayload(shaped) })
+  const headings = elements(panel.dom.content)
+    .filter((node) => node.tagName === 'H2')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['Needs you'])
+  const card = cardByKey(panel.dom.content, 'AA-55')
+  assert.ok(card)
+  const word = elements(card).find((node) => hasClass(node, 'status-word'))
+  assert.equal(word.textContent, 'Needs a decision')
+  assert.equal(hasClass(word, 'tone-owner'), true)
+  assert.equal(cardsIn(panel.dom.content).length, 1)
+  const developer = navSteps(panel.dom.content).find((step) => step.name === 'Developer')
+  assert.equal(developer.keys, 'AA-55')
+})
+
+test('an unreadable claims list still renders readable owner queue actions', async () => {
+  const snapshot = baseSnapshot({
+    claims: null,
+    ownerQueue: [
+      {
+        type: 'approve-merge',
+        issue: 'Q-88',
+        title: 'Pending owner approval',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/Q-88',
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.match(panel.dom.content.textContent, /Tickets unavailable/)
+  const card = cardByKey(panel.dom.content, 'Q-88')
+  assert.ok(card)
+  const word = elements(card).find((node) => hasClass(node, 'status-word'))
+  assert.equal(word.textContent, 'Approve the merge')
+  assert.equal(hasClass(word, 'tone-owner'), true)
+  const headings = elements(panel.dom.content)
+    .filter((node) => node.tagName === 'H2')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['Needs you'])
+})
+
 test('owner queue entries without a claim appear in Needs you with a word and no step', async () => {
   const snapshot = baseSnapshot({
     claims: [],
