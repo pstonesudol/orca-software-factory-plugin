@@ -1,6 +1,7 @@
 // Worker entry for the Software Factory status panel. It keeps one read in flight
 // at a time and holds the last good snapshot in memory only.
 
+import { runOpenTab } from './open-tab.mjs'
 import { runStatus } from './run-status.mjs'
 import { statusBarItemFor } from './status-bar.mjs'
 
@@ -87,8 +88,38 @@ export default function activate(orca, deps = {}) {
     return inFlight
   }
 
+  const runTab = deps.runTab ?? runOpenTab
+  let tabInFlight = null
+  function openWideTab() {
+    if (tabInFlight) return tabInFlight
+    tabInFlight = Promise.resolve()
+      .then(() => runTab(deps))
+      .then((result) => {
+        const state =
+          result && ['opened', 'refused', 'missing-command', 'timed-out'].includes(result.state)
+            ? result.state
+            : 'refused'
+        try {
+          orca.log(`tab open ${state}`)
+        } catch {
+          // Logging must never break opening the wide tab.
+        }
+        return { state }
+      })
+      .catch(() => ({ state: 'refused' }))
+      .finally(() => {
+        tabInFlight = null
+      })
+    return tabInFlight
+  }
+
   orca.panels.handle('status.read', () => readStatus())
   orca.panels.handle('status.refresh', () => readStatus())
+  orca.panels.handle('surface.read', (_input, context) => {
+    const surface = context && context.panel && context.panel.surface
+    return surface === 'editor' ? 'editor' : 'panel'
+  })
+  orca.panels.handle('tab.open', () => openWideTab())
 
   clearTimer = deps.clearInterval ?? clearInterval
   activeTimer = (deps.setInterval ?? setInterval)(() => {
