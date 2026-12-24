@@ -1,0 +1,291 @@
+// Minimal DOM stub for running the panel script under node --test without a dependency.
+// It covers only the node and event features the panel uses.
+
+class FakeNode {
+  constructor(tagName, ownerDocument) {
+    this.ownerDocument = ownerDocument
+    this.parentNode = null
+    this.childNodes = []
+    this._text = ''
+    this._attrs = new Map()
+    this._listeners = new Map()
+
+    if (tagName === null) {
+      this.nodeType = 3
+      this.tagName = '#text'
+    } else {
+      this.nodeType = 1
+      this.tagName = tagName.toUpperCase()
+      this.hidden = false
+      this.disabled = false
+      this.open = false
+      this.value = ''
+      this.type = ''
+    }
+  }
+
+  get children() {
+    return this.childNodes.filter((node) => node.nodeType === 1)
+  }
+
+  get firstChild() {
+    return this.childNodes.length > 0 ? this.childNodes[0] : null
+  }
+
+  get options() {
+    return this.childNodes.filter((node) => node.nodeType === 1 && node.tagName === 'OPTION')
+  }
+
+  get textContent() {
+    if (this.nodeType === 3) return this._text
+    return this.childNodes.map((node) => node.textContent).join('')
+  }
+
+  set textContent(value) {
+    const text = value === null || value === undefined ? '' : String(value)
+    if (this.nodeType === 3) {
+      this._text = text
+      return
+    }
+    this._detachChildren()
+    if (text.length > 0) {
+      const textNode = new FakeNode(null, this.ownerDocument)
+      textNode._text = text
+      textNode.parentNode = this
+      this.childNodes.push(textNode)
+    }
+  }
+
+  get id() {
+    return this._attrs.get('id') || ''
+  }
+
+  set id(value) {
+    this._attrs.set('id', String(value))
+  }
+
+  get className() {
+    return this._attrs.get('class') || ''
+  }
+
+  set className(value) {
+    this._attrs.set('class', String(value))
+  }
+
+  get classList() {
+    const node = this
+    function names() {
+      return node.className.split(/\s+/).filter(Boolean)
+    }
+    return {
+      add: function () {
+        const set = new Set(names())
+        for (const name of arguments) set.add(String(name))
+        node.className = Array.from(set).join(' ')
+      },
+      remove: function () {
+        const set = new Set(names())
+        for (const name of arguments) set.delete(String(name))
+        node.className = Array.from(set).join(' ')
+      },
+      contains: function (name) {
+        return names().indexOf(String(name)) !== -1
+      },
+      toggle: function (name, force) {
+        const wanted = force === undefined ? !this.contains(name) : Boolean(force)
+        if (wanted) this.add(name)
+        else this.remove(name)
+        return wanted
+      },
+    }
+  }
+
+  _detachChildren() {
+    for (const child of this.childNodes) child.parentNode = null
+    this.childNodes = []
+  }
+
+  appendChild(node) {
+    if (node.parentNode) node.parentNode.removeChild(node)
+    node.parentNode = this
+    this.childNodes.push(node)
+    return node
+  }
+
+  removeChild(node) {
+    const index = this.childNodes.indexOf(node)
+    if (index === -1) throw new Error('node is not a child')
+    this.childNodes.splice(index, 1)
+    node.parentNode = null
+    return node
+  }
+
+  setAttribute(name, value) {
+    const key = String(name)
+    const text = String(value)
+    if (key === 'class') this.className = text
+    else if (key === 'id') this.id = text
+    else if (key === 'hidden') this.hidden = true
+    else if (key === 'disabled') this.disabled = true
+    else if (key === 'open') this.open = true
+    else this._attrs.set(key, text)
+  }
+
+  getAttribute(name) {
+    const key = String(name)
+    if (this._attrs.has(key)) return this._attrs.get(key)
+    if (key === 'class') return null
+    if (key === 'id') return null
+    return null
+  }
+
+  hasAttribute(name) {
+    return this._attrs.has(String(name))
+  }
+
+  removeAttribute(name) {
+    const key = String(name)
+    if (key === 'hidden') this.hidden = false
+    else if (key === 'disabled') this.disabled = false
+    else if (key === 'open') this.open = false
+    else this._attrs.delete(key)
+  }
+
+  addEventListener(type, listener) {
+    const key = String(type)
+    if (!this._listeners.has(key)) this._listeners.set(key, [])
+    this._listeners.get(key).push(listener)
+  }
+
+  removeEventListener(type, listener) {
+    const key = String(type)
+    const list = this._listeners.get(key)
+    if (!list) return
+    const index = list.indexOf(listener)
+    if (index !== -1) list.splice(index, 1)
+  }
+
+  dispatchEvent(type, event) {
+    let name = type
+    let details = event
+    if (type && typeof type === 'object') {
+      details = type
+      name = type.type
+    }
+    const evt = details || {
+      type: name,
+      target: this,
+      currentTarget: this,
+      preventDefault: function () {},
+      stopPropagation: function () {},
+    }
+    const list = this._listeners.get(String(name)) || []
+    for (const listener of list.slice()) listener.call(this, evt)
+    return true
+  }
+
+  click() {
+    this.dispatchEvent('click', {
+      type: 'click',
+      target: this,
+      currentTarget: this,
+      preventDefault: function () {},
+      stopPropagation: function () {},
+    })
+  }
+}
+
+export function createDocument() {
+  const document = {
+    createElement: function (tag) {
+      return new FakeNode(tag, document)
+    },
+    createTextNode: function (text) {
+      const node = new FakeNode(null, document)
+      node._text = String(text)
+      return node
+    },
+    getElementById: function (id) {
+      function find(node, wanted) {
+        if (node.nodeType === 1 && node.id === wanted) return node
+        for (const child of node.childNodes) {
+          const found = find(child, wanted)
+          if (found) return found
+        }
+        return null
+      }
+      return find(document.documentElement, String(id))
+    },
+    body: null,
+    documentElement: null,
+  }
+  const html = new FakeNode('html', document)
+  const body = new FakeNode('body', document)
+  html.appendChild(body)
+  document.documentElement = html
+  document.body = body
+  return document
+}
+
+export function createPanelDocument() {
+  const document = createDocument()
+
+  const statusLine = document.createElement('p')
+  statusLine.id = 'status-line'
+  statusLine.className = 'status'
+  statusLine.setAttribute('role', 'status')
+  statusLine.textContent = 'Reading factory status...'
+
+  const refresh = document.createElement('button')
+  refresh.id = 'refresh'
+  refresh.type = 'button'
+  refresh.textContent = 'Refresh'
+
+  const header = document.createElement('header')
+  header.appendChild(statusLine)
+  header.appendChild(refresh)
+
+  const demoBanner = document.createElement('div')
+  demoBanner.id = 'demo-banner'
+  demoBanner.className = 'banner'
+  demoBanner.hidden = true
+  demoBanner.textContent = 'Sample data (demo mode)'
+
+  const filterRow = document.createElement('div')
+  filterRow.id = 'filter-row'
+  filterRow.className = 'filter-row'
+  filterRow.hidden = true
+
+  const label = document.createElement('label')
+  label.setAttribute('for', 'repo-filter')
+  label.textContent = 'Repository'
+
+  const select = document.createElement('select')
+  select.id = 'repo-filter'
+
+  filterRow.appendChild(label)
+  filterRow.appendChild(select)
+
+  const content = document.createElement('main')
+  content.id = 'content'
+
+  document.body.appendChild(header)
+  document.body.appendChild(demoBanner)
+  document.body.appendChild(filterRow)
+  document.body.appendChild(content)
+
+  return { document, statusLine, refresh, demoBanner, filterRow, label, select, content }
+}
+
+export function walk(root, visit) {
+  const nodes = []
+  function step(node) {
+    nodes.push(node)
+    if (visit) visit(node)
+    for (const child of node.childNodes) step(child)
+  }
+  step(root)
+  return nodes
+}
+
+export { FakeNode }
