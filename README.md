@@ -16,12 +16,19 @@ The plugin contributes one HTML panel and a small background worker. The worker 
 
 A `trusted-worker` runs as a plain Node process with the owner's own account access on the machine, not inside a restricted sandbox. Keep that in mind when reviewing changes to `worker/`.
 
+## Status bar item
+
+The plugin adds one small item to Orca's status bar, named `factory-status`. It starts with the plain text `Factory`, which carries no digits, and the worker updates it after each read and every 60 seconds. A fresh read shows used slots, all slots and how many tickets need the owner, such as `Factory 9/10, 2 need you` (or `1 needs you`), and shows a real zero as `0 need you` only when every unfinished claim's owner flag was read. A read that is out of date shows `Factory stale`, a read with unreadable limits or claims, or an unfinished claim whose owner flag is missing, shows `Factory status incomplete`, and a missing read with no earlier snapshot shows `Factory status unavailable`; the stale, incomplete and unavailable wording never shows a digit, so out of date or missing data never shows a made-up zero. A released or done claim may carry a null owner flag and does not make the status incomplete. Because the worker runs `status.sh --json` without `--remote`, the plugin cannot know whether a released ticket has the needs-human label, so such a ticket is not counted. Pressing the item runs the plugin's declarative `software-factory.showPanel` command, whose `sidebar.right.toggle` action asks Orca to toggle the right sidebar where the plugin's panel lives. Orca's host typings have no action that opens a specific side panel, so a press when the right sidebar is already open closes it and does not select this panel; the real click and that toggle behavior are checked inside Orca in DEV-566. The click never reaches the worker and the plugin still declares no Orca capability.
+
+To look at the item while developing on a machine with Orca, with the plugin loaded as a development folder, run `orca plugin shot <plugin-key> --status-bar`.
+
 ## What is here
 
 | Path | Purpose |
 | --- | --- |
-| `orca-plugin.json` | Plugin manifest: id `software-factory`, execution profile `trusted-worker`, worker entry `worker/index.mjs`, one HTML panel, no capabilities. |
-| `worker/index.mjs` | Small worker entry: single-flight reads, in-memory last good snapshot, panel request handlers and one `status.changed` post. |
+| `orca-plugin.json` | Plugin manifest: id `software-factory`, execution profile `trusted-worker`, worker entry `worker/index.mjs`, one HTML panel, one declarative command, one status bar item, no capabilities. |
+| `worker/index.mjs` | Small worker entry: single-flight reads, in-memory last good snapshot, panel request handlers, one `status.changed` post, the timer and status bar updates. |
+| `worker/status-bar.mjs` | Pure status bar wording from the payload and a passed-in clock, with no I/O. |
 | `worker/run-status.mjs` | Resolves the status command, builds the clean environment, runs `status.sh --json` with limits and classifies the outcome. |
 | `worker/shape.mjs` | Output allow-list that rebuilds the status snapshot field by field. |
 | `panel/index.html` | Read-only panel with a strict Content-Security-Policy and text-only rendering: factory line, grouped ticket list, repository filter, Refresh, and demo snapshot. |
@@ -31,6 +38,9 @@ A `trusted-worker` runs as a plain Node process with the owner's own account acc
 | `tests/panel.test.mjs` | Node tests for the panel view model and rendered states on invented status data. |
 | `tests/run-status.test.mjs` | Node tests with a fake child process, file stat and clock. |
 | `tests/shape.test.mjs` | Node tests for the output allow-list, using invented fixture data. |
+| `tests/status-bar.test.mjs` | Node tests for the status bar wording, tone, clamping and stale or missing states. |
+| `tests/status-bar-worker.test.mjs` | Node tests for the worker timer refresh and `deactivate` cleanup. |
+| `tests/status-bar-kit.test.mjs` | Plugin test kit tests for the status bar host call, skipped when `orca/testing` cannot resolve. |
 | `tests/fixtures/status-sample.json` | Invented version 1 payload with hostile values the shaper must drop. |
 | `.github/workflows/ci.yml` | Runs the `validate` and `test` checks on pull requests and pushes to `main`. |
 | `SECURITY.md` | Security notes and how to report a problem. |

@@ -56,6 +56,89 @@ const CONTRIBUTION_PROFILES = {
 }
 const RESERVED_CONTRIBUTIONS = new Set(['agentHarnesses', 'skills', 'taskSources', 'connections', 'sidebarCards'])
 const PANEL_KEYS = new Set(['id', 'title', 'icon', 'entry', 'ui', 'whenHidden'])
+const COMMAND_KEYS = new Set(['id', 'title', 'when', 'action', 'replaces'])
+const STATUS_BAR_ITEM_KEYS = new Set(['id', 'text', 'icon', 'tone', 'tooltip', 'alignment', 'command'])
+const COMMAND_WHEN = new Set(['global', 'workspace'])
+const BUILT_IN_ACTIONS = new Set([
+  'worktree.history.back',
+  'worktree.history.forward',
+  'sidebar.left.toggle',
+  'sidebar.sleepingWorkspaces.toggle',
+  'floatingWorkspace.maximize',
+  'tab.rename',
+  'workspace.rename',
+  'workspace.openBoard',
+  'view.tasks',
+  'sidebar.right.toggle',
+  'sidebar.explorer.toggle',
+  'sidebar.search.toggle',
+  'sidebar.sourceControl.toggle',
+  'sidebar.checks.toggle',
+  'sidebar.ports.toggle',
+])
+const PANEL_ICONS = new Set([
+  'activity',
+  'bar-chart-3',
+  'bell',
+  'blocks',
+  'book',
+  'bot',
+  'bug',
+  'calendar',
+  'cloud',
+  'code',
+  'database',
+  'file-text',
+  'flag',
+  'folder',
+  'gauge',
+  'globe',
+  'hammer',
+  'layers',
+  'lightbulb',
+  'package',
+  'plug',
+  'puzzle',
+  'rocket',
+  'star',
+  'terminal',
+  'wrench',
+  'zap',
+  'add',
+  'remove',
+  'delete',
+  'edit',
+  'refresh',
+  'search',
+  'settings',
+  'check',
+  'close',
+  'info',
+  'warning',
+  'error',
+  'open-external',
+  'copy',
+  'download',
+  'upload',
+  'play',
+  'pause',
+  'stop',
+  'more',
+  'expand',
+  'collapse',
+  'next',
+  'filter',
+  'branch',
+  'file',
+  'agent',
+  'link',
+])
+const STATUS_BAR_TONES = new Set(['neutral', 'accent', 'success', 'warning', 'danger'])
+const STATUS_BAR_ALIGNMENTS = new Set(['left', 'right'])
+const STATUS_BAR_LIMIT = 8
+const STATUS_BAR_TEXT_MAX = 64
+const STATUS_BAR_TOOLTIP_MAX = 256
+const STATUS_BAR_SINCE = '1.4.248'
 const CAPABILITY_KINDS = new Set([
   'workspace:read',
   'workspace:write',
@@ -129,16 +212,20 @@ export function validatePlugin(root) {
   if (typeof manifest.name !== 'string' || manifest.name.trim().length === 0) errors.push('name is required')
   if (typeof manifest.version !== 'string' || !SEMVER.test(manifest.version)) errors.push('version must be semver')
 
+  let orcaVersion = null
   if (!isPlainObject(manifest.engines) || typeof manifest.engines.orca !== 'string') {
     errors.push('engines.orca is required')
   } else {
     const match = ENGINE.exec(manifest.engines.orca)
     if (!match) {
       errors.push('engines.orca must look like >=x.y.z')
-    } else if (manifest.manifestVersion === 2 && compareSemver(match[1], '1.4.245') < 0) {
-      errors.push('a manifestVersion 2 plugin needs engines.orca >=1.4.245')
-    } else if (manifest.publisher === undefined && compareSemver(match[1], '1.4.246') < 0) {
-      errors.push('leaving out publisher needs engines.orca >=1.4.246')
+    } else {
+      orcaVersion = match[1]
+      if (manifest.manifestVersion === 2 && compareSemver(orcaVersion, '1.4.245') < 0) {
+        errors.push('a manifestVersion 2 plugin needs engines.orca >=1.4.245')
+      } else if (manifest.publisher === undefined && compareSemver(orcaVersion, '1.4.246') < 0) {
+        errors.push('leaving out publisher needs engines.orca >=1.4.246')
+      }
     }
   }
 
@@ -222,6 +309,116 @@ export function validatePlugin(root) {
           }
         })
       }
+    }
+
+    const commandIds = new Set()
+    const commands = contributes.commands
+    if (commands !== undefined) {
+      if (!Array.isArray(commands)) {
+        errors.push('contributes.commands must be an array')
+      } else {
+        commands.forEach((command, index) => {
+          const label = `contributes.commands[${index}]`
+          if (!isPlainObject(command)) {
+            errors.push(`${label} must be an object`)
+            return
+          }
+          for (const key of Object.keys(command)) {
+            if (!COMMAND_KEYS.has(key)) errors.push(`${label} has an unknown key: ${key}`)
+          }
+          if (typeof command.id !== 'string' || command.id.trim().length === 0) {
+            errors.push(`${label}.id is required`)
+          } else if (commandIds.has(command.id)) {
+            errors.push(`${label}.id is duplicated: ${command.id}`)
+          } else {
+            commandIds.add(command.id)
+          }
+          if (typeof command.title !== 'string' || command.title.trim().length === 0) {
+            errors.push(`${label}.title is required`)
+          }
+          if (command.when !== undefined && !COMMAND_WHEN.has(command.when)) {
+            errors.push(`${label}.when must be global or workspace`)
+          }
+          if (command.action !== undefined && !BUILT_IN_ACTIONS.has(command.action)) {
+            errors.push(`${label}.action must be a built-in Orca action`)
+          }
+        })
+      }
+    }
+
+    const statusBarItems = contributes.statusBarItems
+    if (statusBarItems !== undefined) {
+      if (!Array.isArray(statusBarItems)) {
+        errors.push('contributes.statusBarItems must be an array')
+      } else {
+        if (statusBarItems.length > STATUS_BAR_LIMIT) {
+          errors.push(`contributes.statusBarItems allows at most ${STATUS_BAR_LIMIT} items`)
+        }
+        const seen = new Set()
+        statusBarItems.forEach((statusItem, index) => {
+          const label = `contributes.statusBarItems[${index}]`
+          if (!isPlainObject(statusItem)) {
+            errors.push(`${label} must be an object`)
+            return
+          }
+          for (const key of Object.keys(statusItem)) {
+            if (!STATUS_BAR_ITEM_KEYS.has(key)) errors.push(`${label} has an unknown key: ${key}`)
+          }
+          if (
+            typeof statusItem.id !== 'string' ||
+            !KEBAB_CASE.test(statusItem.id) ||
+            statusItem.id === 'constructor' ||
+            statusItem.id === 'prototype'
+          ) {
+            errors.push(`${label}.id must be a valid kebab-case id`)
+          } else if (seen.has(statusItem.id)) {
+            errors.push(`${label}.id is duplicated: ${statusItem.id}`)
+          } else {
+            seen.add(statusItem.id)
+          }
+          if (statusItem.text !== undefined) {
+            if (typeof statusItem.text !== 'string') {
+              errors.push(`${label}.text must be a string`)
+            } else if (statusItem.text.length > STATUS_BAR_TEXT_MAX) {
+              errors.push(`${label}.text must be at most ${STATUS_BAR_TEXT_MAX} characters`)
+            }
+          }
+          if (statusItem.tooltip !== undefined) {
+            if (typeof statusItem.tooltip !== 'string') {
+              errors.push(`${label}.tooltip must be a string`)
+            } else if (statusItem.tooltip.length > STATUS_BAR_TOOLTIP_MAX) {
+              errors.push(`${label}.tooltip must be at most ${STATUS_BAR_TOOLTIP_MAX} characters`)
+            }
+          }
+          if (statusItem.icon !== undefined && !PANEL_ICONS.has(statusItem.icon)) {
+            errors.push(`${label}.icon must be a built-in panel icon`)
+          }
+          if (statusItem.tone !== undefined && !STATUS_BAR_TONES.has(statusItem.tone)) {
+            errors.push(`${label}.tone must be one of: ${[...STATUS_BAR_TONES].join(', ')}`)
+          }
+          if (statusItem.alignment !== undefined && !STATUS_BAR_ALIGNMENTS.has(statusItem.alignment)) {
+            errors.push(`${label}.alignment must be left or right`)
+          }
+          if (statusItem.command !== undefined) {
+            if (typeof statusItem.command !== 'string' || statusItem.command.length === 0) {
+              errors.push(`${label}.command must name a contributed command`)
+            } else if (!commandIds.has(statusItem.command)) {
+              errors.push(`${label}.command names no contributed command: ${statusItem.command}`)
+            }
+          }
+        })
+      }
+    }
+  }
+
+  if (orcaVersion !== null && compareSemver(orcaVersion, STATUS_BAR_SINCE) < 0) {
+    const statusBarItems = contributes?.statusBarItems
+    const commands = contributes?.commands
+    if (Array.isArray(statusBarItems) && statusBarItems.length > 0) {
+      errors.push(`statusBarItems needs engines.orca >=${STATUS_BAR_SINCE}`)
+    }
+    if (Array.isArray(commands) && commands.some((command) => isPlainObject(command) && command.action !== undefined)) {
+      errors.push(`commands[].action needs engines.orca >=${STATUS_BAR_SINCE}`)
     }
   }
 
