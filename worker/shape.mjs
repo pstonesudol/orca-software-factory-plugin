@@ -31,6 +31,7 @@ const STATUSES = [
   'needs-you-approve-merge',
   'needs-you-decision',
   'needs-you-gave-up',
+  'requeued',
   'done',
 ]
 

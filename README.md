@@ -2,7 +2,7 @@
 
 A read-only, desktop-only Orca plugin that shows Software Factory tickets, the stage each one is in and who is working on it.
 
-The plugin contributes one HTML panel and a small background worker. The worker runs the factory's own read-only status command, `~/.orca/software-factory/bin/status.sh --json`, by full path with fixed arguments, and passes an allow-listed snapshot to the panel. It never approves, merges, retries, labels or releases anything.
+The plugin contributes one HTML panel and a small background worker. The worker runs the factory's own read-only status command, `~/.orca/software-factory/bin/status.sh --json`, by full path with fixed arguments, and passes an allow-listed snapshot to the panel. The panel shows a six step factory line at the top and the ticket list below it, grouped as Needs you, Stuck or at risk, Working, Waiting and a collapsed Done group, with a repository filter and the Refresh button. It never approves, merges, retries, labels or releases anything.
 
 ## What the worker does
 
@@ -31,9 +31,11 @@ To look at the item while developing on a machine with Orca, with the plugin loa
 | `worker/status-bar.mjs` | Pure status bar wording from the payload and a passed-in clock, with no I/O. |
 | `worker/run-status.mjs` | Resolves the status command, builds the clean environment, runs `status.sh --json` with limits and classifies the outcome. |
 | `worker/shape.mjs` | Output allow-list that rebuilds the status snapshot field by field. |
-| `panel/index.html` | Read-only panel with a strict Content-Security-Policy and text-only rendering. |
+| `panel/index.html` | Read-only panel with a strict Content-Security-Policy and text-only rendering: factory line, grouped ticket list, repository filter, Refresh, and demo snapshot. |
 | `scripts/validate-manifest.mjs` | Dependency-free manifest checker used by CI. |
+| `tests/fake-dom.mjs` | Small dependency-free DOM stub so the panel script runs under `node --test`. |
 | `tests/manifest.test.mjs` | Node test that checks the manifest, worker imports and panel constraints. |
+| `tests/panel.test.mjs` | Node tests for the panel view model and rendered states on invented status data. |
 | `tests/run-status.test.mjs` | Node tests with a fake child process, file stat and clock. |
 | `tests/shape.test.mjs` | Node tests for the output allow-list, using invented fixture data. |
 | `tests/status-bar.test.mjs` | Node tests for the status bar wording, tone, clamping and stale or missing states. |
@@ -76,7 +78,7 @@ orca plugin logs local.software-factory
 
 The request answers with a state such as `ok`, `missing-command`, `timed-out`, `bad-output` or `unsupported-version`, and leaks no path or command output. The log shows only the state, the reason and the duration in milliseconds. Re-run `orca plugin dev load .` with `--approve <fingerprint>` when Orca asks for approval.
 
-To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca.
+To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca; opening `panel/index.html` directly over `file://` also enters demo mode because a local file cannot reach a worker. The demo snapshot covers all five groups and every step of the factory line, and the repository filter works in demo mode while Refresh stays disabled. The panel tests in `tests/panel.test.mjs` run against invented status data with the small DOM stub in `tests/fake-dom.mjs`, with no dependency or `package.json`.
 
 ## License
 
