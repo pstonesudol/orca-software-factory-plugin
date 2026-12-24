@@ -894,6 +894,19 @@ test('a ticket title with HTML renders as plain text and a long title stays one 
   }
 })
 
+test('a missing ticket title keeps the muted class and the title button rule does not override it', async () => {
+  const buttonTitleBlock = tokenBlock(styleSource, 'button.title {')
+  assert.doesNotMatch(buttonTitleBlock, /color:\s*inherit/i)
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: null })] })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const card = cardByKey(panel.dom.content, 'AA-1')
+  assert.ok(card)
+  const titleNode = elements(card).find((node) => hasClass(node, 'title'))
+  assert.ok(titleNode)
+  assert.equal(titleNode.textContent, 'No title')
+  assert.equal(hasClass(titleNode, 'muted'), true)
+})
+
 test('every control is a named native button or the one labelled select with no positive tabindex', async () => {
   const snapshot = baseSnapshot({
     claims: [
