@@ -826,7 +826,7 @@
               status: vmIsText(claim.status) ? claim.status : null,
               word: wordForClaim(claim),
               roleLine: roleLine(claim),
-              needsOwner: claim.needsOwner === true,
+              needsOwner: groupKey === 'needs-you',
               issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
               prNumber:
                 pr.number !== null && pr.number !== undefined ? pr.number : null,
@@ -1343,7 +1343,7 @@
           var ownerText = ticket.needsOwner
             ? isText(ticket.ownerAction)
               ? ticket.ownerAction
-              : textOr(ticket.word, 'Needs you')
+              : 'Needs you'
             : 'Nothing needs you'
           box.appendChild(el('p', 'owner-action', ownerText))
           var links = el('div', 'detail-links')

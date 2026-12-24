@@ -1662,6 +1662,43 @@ test('roles are listed in factory order for every impl stage and limited for rel
   assert.equal(ideaNoWorker.earlierStepsNote, 'Earlier steps are not recorded.')
 })
 
+test('details treat a needs-you status without an owner flag as needing you and keep its owner action', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'OWN-2',
+        status: 'needs-you-gave-up',
+        stage: 'awaiting-approval',
+        needsOwner: false,
+        ownerAction: 'Check the invented stopped run',
+      }),
+      claim({
+        issue: 'OWN-3',
+        status: 'needs-you-decision',
+        stage: 'awaiting-approval',
+        needsOwner: false,
+        ownerAction: null,
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'OWN-2').click()
+  let details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  assert.match(details.textContent, /Check the invented stopped run/)
+  assert.doesNotMatch(details.textContent, /Nothing needs you/)
+  assert.ok(elements(details).some((node) => hasClass(node, 'needs-owner')))
+
+  backButtonIn(panel.dom.content).click()
+  titleButtonIn(panel.dom.content, 'OWN-3').click()
+  details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const action = elements(details).find((node) => hasClass(node, 'owner-action'))
+  assert.ok(action)
+  assert.equal(action.textContent, 'Needs you')
+  assert.doesNotMatch(details.textContent, /Nothing needs you/)
+})
+
 test('a worker role that is also an earlier role is listed once in factory order', () => {
   const cases = [
     {
