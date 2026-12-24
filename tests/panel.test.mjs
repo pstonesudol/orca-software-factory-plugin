@@ -563,6 +563,25 @@ test('role line names a live role, says when a role is not running, and says whe
     viewModel.roleLine(claim({ worker: { role: 'custom-role', live: true, model: null } })),
     'custom-role is working on it',
   )
+  const liveSlugs = {
+    triage: 'Triage is working on it',
+    'spec-validator': 'Spec Validator is working on it',
+    'qa-validator': 'QA Validator is working on it',
+    'code-reviewer': 'Code Reviewer is working on it',
+    'pr-maintenance': 'PR Maintenance is working on it',
+  }
+  for (const [slug, expected] of Object.entries(liveSlugs)) {
+    assert.equal(
+      viewModel.roleLine(claim({ worker: { role: slug, live: true, model: null } })),
+      expected,
+      `live role slug ${slug}`,
+    )
+    assert.equal(
+      viewModel.roleLine(claim({ worker: { role: slug, live: false, model: null } })),
+      expected.replace(' is working on it', ' has it, not running'),
+      `idle role slug ${slug}`,
+    )
+  }
 
   const shaped = shapeStatus(
     baseSnapshot({
