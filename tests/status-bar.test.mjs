@@ -51,7 +51,7 @@ test('fresh payload with no owner tickets uses neutral tone and 0 need you', () 
       snapshot: snapshot({
         claims: [
           { issue: 'ZZ-101', needsOwner: false },
-          { issue: 'ZZ-102', needsOwner: null },
+          { issue: 'ZZ-102', needsOwner: false },
         ],
       }),
     }),
@@ -59,6 +59,38 @@ test('fresh payload with no owner tickets uses neutral tone and 0 need you', () 
   )
   assert.equal(item.text, 'Factory 2/4, 0 need you')
   assert.equal(item.tone, 'neutral')
+})
+
+test('fresh payload with missing owner data shows incomplete with no digit', () => {
+  const allNull = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        claims: [
+          { issue: 'ZZ-101', needsOwner: null },
+          { issue: 'ZZ-102', needsOwner: null },
+        ],
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(allNull.text, 'Factory status incomplete')
+  assert.equal(allNull.tone, 'warning')
+  assert.doesNotMatch(allNull.text, /\d/)
+
+  const mixed = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        claims: [
+          { issue: 'ZZ-101', needsOwner: false },
+          { issue: 'ZZ-102', needsOwner: null },
+        ],
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(mixed.text, 'Factory status incomplete')
+  assert.equal(mixed.tone, 'warning')
+  assert.doesNotMatch(mixed.text, /\d/)
 })
 
 test('two or more owner tickets use the plural wording', () => {
@@ -105,10 +137,34 @@ test('failed read with lastGood snapshot shows stale text and last good read tim
     },
     NOW,
   )
-  assert.equal(item.text, 'Factory stale 2/4, 1 needs you')
+  assert.equal(item.text, 'Factory stale')
   assert.equal(item.tone, 'warning')
+  assert.doesNotMatch(item.text, /\d/)
   assert.equal(item.tooltip.includes(lastRead), true)
   assert.equal(item.tooltip.includes('missing-command'), true)
+})
+
+test('failed read with a zero-count lastGood snapshot still shows no digit', () => {
+  const item = statusBarItemFor(
+    {
+      state: 'timed-out',
+      reason: 'timed-out',
+      readAt: READ_AT,
+      snapshot: null,
+      lastGood: {
+        snapshot: snapshot({
+          limits: { slotsUsed: 0, slots: 4 },
+          claims: [{ issue: 'ZZ-101', needsOwner: false }],
+        }),
+        readAt: READ_AT,
+      },
+    },
+    NOW,
+  )
+  assert.equal(item.text, 'Factory stale')
+  assert.equal(item.tone, 'warning')
+  assert.doesNotMatch(item.text, /\d/)
+  assert.equal(item.text.includes('0'), false)
 })
 
 test('failed read with no lastGood shows unavailable with no digit', () => {
@@ -149,9 +205,27 @@ test('ok snapshot older than STALE_AFTER_MS shows stale wording', () => {
     payload({ snapshot: snapshot({ generatedAt: oldGenerated }) }),
     NOW,
   )
-  assert.equal(item.text, 'Factory stale 2/4, 1 needs you')
+  assert.equal(item.text, 'Factory stale')
   assert.equal(item.tone, 'warning')
+  assert.doesNotMatch(item.text, /\d/)
   assert.equal(item.tooltip.includes(oldGenerated), true)
+})
+
+test('ok snapshot older than STALE_AFTER_MS with zero counts shows no digit', () => {
+  const oldGenerated = new Date(NOW - STALE_AFTER_MS - 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const item = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        generatedAt: oldGenerated,
+        limits: { slotsUsed: 0, slots: 4 },
+        claims: [{ issue: 'ZZ-101', needsOwner: false }],
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(item.text, 'Factory stale')
+  assert.equal(item.tone, 'warning')
+  assert.doesNotMatch(item.text, /\d/)
 })
 
 test('hostile payload stays within text and tooltip limits', () => {

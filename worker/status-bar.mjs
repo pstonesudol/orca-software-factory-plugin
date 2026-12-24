@@ -48,6 +48,10 @@ function needsOwnerCount(claims) {
   return count
 }
 
+function ownerDataComplete(claims) {
+  return claims.every((claim) => isPlainObject(claim) && typeof claim.needsOwner === 'boolean')
+}
+
 function countText(prefix, snapshot, needsOwner) {
   const { slotsUsed, slots } = snapshot.limits
   const verb = needsOwner === 1 ? 'needs' : 'need'
@@ -63,6 +67,13 @@ export function statusBarItemFor(payload, now) {
   const snapshot = isPlainObject(data.snapshot) ? data.snapshot : null
 
   if (data.state === 'ok' && usableSnapshot(snapshot)) {
+    if (!ownerDataComplete(snapshot.claims)) {
+      return item(
+        'Factory status incomplete',
+        'warning',
+        'Software Factory status is incomplete; owner data is missing',
+      )
+    }
     const needsOwner = needsOwnerCount(snapshot.claims)
     const generatedAt = snapshot.generatedAt
     const generatedMs = typeof generatedAt === 'string' ? Date.parse(generatedAt) : Number.NaN
@@ -83,7 +94,7 @@ export function statusBarItemFor(payload, now) {
 
     const when = Number.isFinite(generatedMs) ? generatedAt : 'an unknown time'
     return item(
-      countText('Factory stale', snapshot, needsOwner),
+      'Factory stale',
       'warning',
       `Software Factory status is stale; data generated at ${when}`,
     )
@@ -95,11 +106,10 @@ export function statusBarItemFor(payload, now) {
 
   const lastGood = isPlainObject(data.lastGood) ? data.lastGood : null
   if (lastGood && usableSnapshot(lastGood.snapshot)) {
-    const needsOwner = needsOwnerCount(lastGood.snapshot.claims)
     const lastRead = timeText(lastGood.readAt) ?? 'an unknown time'
     const state = timeText(data.state) ?? 'unavailable'
     return item(
-      countText('Factory stale', lastGood.snapshot, needsOwner),
+      'Factory stale',
       'warning',
       `Software Factory status ${state}; last good read at ${lastRead}`,
     )
