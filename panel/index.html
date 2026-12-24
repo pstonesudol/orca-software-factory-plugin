@@ -18,6 +18,8 @@
         --sf-accent: var(--primary, #0969da);
         --sf-ok: #1a7f37;
         --sf-warn: #9a6700;
+        --sf-mint: #0a6e5c;
+        --sf-alert: #b42318;
       }
       html.dark {
         --sf-text: var(--foreground, #e6edf3);
@@ -28,6 +30,8 @@
         --sf-accent: var(--primary, #58a6ff);
         --sf-ok: #3fb950;
         --sf-warn: #d29922;
+        --sf-mint: #5eead4;
+        --sf-alert: #ff8f73;
       }
       * {
         box-sizing: border-box;
@@ -60,9 +64,10 @@
         margin: 0;
         font-size: 15px;
         font-weight: 600;
+        color: var(--sf-mint);
       }
       h2 {
-        margin: 16px 0 6px;
+        margin: 0 0 6px;
         font-size: 13px;
         font-weight: 600;
       }
@@ -77,6 +82,13 @@
       .status[data-state='ok'] {
         color: var(--sf-ok);
       }
+      .status[data-state='error'],
+      .status[data-state='missing-command'],
+      .status[data-state='timed-out'],
+      .status[data-state='bad-output'],
+      .status[data-state='unsupported-version'] {
+        color: var(--sf-alert);
+      }
       .banner,
       .stale {
         margin: 8px 0;
@@ -87,18 +99,27 @@
         color: var(--sf-warn);
         font-size: 12px;
       }
-      .summary {
+      .filter-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
         margin: 8px 0;
-        padding: 8px;
-        border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        background: var(--sf-surface);
       }
-      .muted {
+      .filter-row label {
+        font-size: 12px;
         color: var(--sf-muted);
       }
-      .small {
-        font-size: 11px;
+      select {
+        flex: 1 1 140px;
+        min-width: 0;
+        max-width: 100%;
+        font: inherit;
+        color: var(--sf-text);
+        background: var(--sf-surface);
+        border: 1px solid var(--sf-border);
+        border-radius: 6px;
+        padding: 4px 6px;
       }
       button {
         font: inherit;
@@ -121,56 +142,119 @@
         text-decoration: underline;
         text-align: left;
       }
-      ul {
-        margin: 0;
-        padding: 0;
-        list-style: none;
-      }
-      li {
-        padding: 6px 0;
-        border-bottom: 1px solid var(--sf-border);
-      }
-      li:last-child {
-        border-bottom: 0;
-      }
-      .badge {
-        display: inline-block;
-        margin-right: 4px;
-        padding: 0 5px;
-        border: 1px solid var(--sf-border);
-        border-radius: 999px;
-        font-size: 11px;
-        color: var(--sf-muted);
-      }
-      .table-wrap {
-        width: 100%;
-        overflow-x: auto;
-        border: 1px solid var(--sf-border);
-        border-radius: 6px;
-      }
-      .table-wrap:focus-visible {
+      button:focus-visible,
+      select:focus-visible,
+      summary:focus-visible {
         outline: 2px solid var(--sf-accent);
         outline-offset: 2px;
       }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
-      }
-      th,
-      td {
-        padding: 5px 6px;
-        border-bottom: 1px solid var(--sf-border);
-        text-align: left;
-        vertical-align: top;
-      }
-      tr:last-child td {
-        border-bottom: 0;
-      }
-      th {
-        color: var(--sf-muted);
-        font-weight: 600;
+      .line {
+        margin: 8px 0 12px;
+        padding: 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: 8px;
         background: var(--sf-surface);
+      }
+      .steps {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+        gap: 6px;
+      }
+      .step {
+        min-width: 0;
+        padding: 6px;
+        border: 1px solid var(--sf-border);
+        border-radius: 6px;
+        background: var(--sf-bg);
+      }
+      .step-active {
+        border-color: var(--sf-accent);
+      }
+      .step-name {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .step-count {
+        display: inline-block;
+        margin-top: 2px;
+        font-size: 12px;
+        color: var(--sf-muted);
+      }
+      .step-keys {
+        display: block;
+        font-size: 11px;
+        color: var(--sf-muted);
+        overflow-wrap: anywhere;
+      }
+      .group {
+        margin-top: 14px;
+      }
+      .tickets {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 8px;
+      }
+      .card {
+        min-width: 0;
+        padding: 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: 8px;
+        background: var(--sf-surface);
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+      .card-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px 8px;
+      }
+      .card .title {
+        margin: 4px 0;
+        font-weight: 500;
+        overflow-wrap: anywhere;
+      }
+      .meta,
+      .role-line {
+        font-size: 11px;
+        color: var(--sf-muted);
+      }
+      .status-word {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--sf-muted);
+      }
+      .tone-owner {
+        color: var(--sf-mint);
+      }
+      .tone-alert {
+        color: var(--sf-alert);
+      }
+      details.group > summary {
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 4px 0;
+      }
+      details.group > .tickets {
+        margin-top: 8px;
+      }
+      .muted {
+        color: var(--sf-muted);
+      }
+      .small {
+        font-size: 11px;
+      }
+      .footer {
+        margin-top: 14px;
       }
       .state-message {
         margin: 12px 0;
@@ -182,10 +266,6 @@
       @media (max-width: 420px) {
         body {
           padding: 8px;
-        }
-        th,
-        td {
-          padding: 4px;
         }
       }
     </style>
@@ -199,6 +279,10 @@
       <button id="refresh" type="button">Refresh</button>
     </header>
     <div id="demo-banner" class="banner" hidden>Sample data (demo mode)</div>
+    <div id="filter-row" class="filter-row" hidden>
+      <label for="repo-filter">Repository</label>
+      <select id="repo-filter"></select>
+    </div>
     <main id="content"></main>
     <script>
       ;(function () {
@@ -218,6 +302,259 @@
         function isText(value) {
           return typeof value === 'string' && value.length > 0
         }
+
+        function textOr(value, fallback) {
+          return isText(value) ? value : fallback
+        }
+
+        // BEGIN VIEW MODEL
+        var STEP_NAMES = ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer', 'You']
+
+        var STAGE_TO_STEP = {
+          claimed: 'Architect',
+          triage: 'Architect',
+          architect: 'Architect',
+          'idea-design': 'Architect',
+          spec: 'Spec Validator',
+          'idea-criteria': 'Spec Validator',
+          dev: 'Developer',
+          fix: 'Developer',
+          'pr-maintenance': 'Developer',
+          qa: 'QA Validator',
+          review: 'Code Reviewer',
+          'ci-wait': 'Code Reviewer',
+          'awaiting-approval': 'You',
+          'merge-queue': 'You',
+          merging: 'You',
+        }
+
+        var GROUP_DEFS = [
+          { key: 'needs-you', title: 'Needs you', tone: 'owner' },
+          { key: 'stuck', title: 'Stuck or at risk', tone: 'alert' },
+          { key: 'working', title: 'Working', tone: null },
+          { key: 'waiting', title: 'Waiting', tone: null },
+          { key: 'done', title: 'Done', tone: null },
+        ]
+
+        var STATUS_WORDS = {
+          working: 'Working',
+          'at-risk': 'At risk',
+          stuck: 'Stuck',
+          merging: 'Merging',
+          'waiting-reviews': 'Waiting for review',
+          'waiting-other-work': 'Waiting for other work',
+          'needs-you-approve-merge': 'Approve the merge',
+          'needs-you-decision': 'Needs a decision',
+          'needs-you-gave-up': 'Stopped, needs you',
+          done: 'Done',
+        }
+
+        var ROLE_NAMES = {
+          architect: 'Architect',
+          spec: 'Spec Validator',
+          dev: 'Developer',
+          developer: 'Developer',
+          qa: 'QA Validator',
+          review: 'Code Reviewer',
+          reviewer: 'Code Reviewer',
+        }
+
+        function vmIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        function vmTextOr(value, fallback) {
+          return vmIsText(value) ? value : fallback
+        }
+
+        function stepForStage(stage) {
+          if (!vmIsText(stage)) return null
+          if (!Object.prototype.hasOwnProperty.call(STAGE_TO_STEP, stage)) return null
+          return STAGE_TO_STEP[stage]
+        }
+
+        function groupForClaim(claim) {
+          if (!claim || typeof claim !== 'object') return 'stuck'
+          if (claim.needsOwner === true) return 'needs-you'
+          var status = claim.status
+          if (
+            status === 'needs-you-approve-merge' ||
+            status === 'needs-you-decision' ||
+            status === 'needs-you-gave-up'
+          ) {
+            return 'needs-you'
+          }
+          if (status === 'working' || status === 'merging') return 'working'
+          if (status === 'waiting-reviews' || status === 'waiting-other-work') return 'waiting'
+          if (status === 'done') return 'done'
+          return 'stuck'
+        }
+
+        function statusWord(status) {
+          if (vmIsText(status) && Object.prototype.hasOwnProperty.call(STATUS_WORDS, status)) {
+            return STATUS_WORDS[status]
+          }
+          return 'Unknown'
+        }
+
+        function roleDisplayName(role) {
+          if (!vmIsText(role)) return null
+          if (Object.prototype.hasOwnProperty.call(ROLE_NAMES, role)) return ROLE_NAMES[role]
+          return role
+        }
+
+        function roleLine(claim) {
+          var worker = claim && typeof claim === 'object' && claim.worker ? claim.worker : null
+          var role = worker && vmIsText(worker.role) ? roleDisplayName(worker.role) : null
+          if (!role) return 'No one is working on it'
+          if (worker.live === true) return role + ' is working on it'
+          return role + ' has it, not running'
+        }
+
+        function queueWord(type) {
+          if (type === 'approve-merge') return 'Approve the merge'
+          if (type === 'decision') return 'Needs a decision'
+          return 'Unknown'
+        }
+
+        function footerFor(snapshot) {
+          var sources = Array.isArray(snapshot.sources) ? snapshot.sources : null
+          var sourcesUnavailable =
+            sources === null ||
+            sources.some(function (source) {
+              return !source || source.state !== 'ok'
+            })
+          return {
+            generatedAt: vmIsText(snapshot.generatedAt) ? snapshot.generatedAt : null,
+            sourcesUnavailable: sourcesUnavailable,
+          }
+        }
+
+        function buildViewModel(snapshot, repoFilter) {
+          var snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
+          var repositories = Array.isArray(snap.repositories) ? snap.repositories : []
+          var filter = vmIsText(repoFilter) ? repoFilter : ''
+          if (filter) {
+            var known = repositories.some(function (repo) {
+              return repo && repo.slug === filter
+            })
+            if (!known) filter = ''
+          }
+
+          var steps = STEP_NAMES.map(function (name) {
+            return { name: name, count: 0, keys: [] }
+          })
+          var stepByName = {}
+          steps.forEach(function (step) {
+            stepByName[step.name] = step
+          })
+          var buckets = {}
+          GROUP_DEFS.forEach(function (def) {
+            buckets[def.key] = []
+          })
+
+          var claims = Array.isArray(snap.claims) ? snap.claims : null
+          if (claims === null) {
+            return {
+              steps: steps,
+              groups: [],
+              footer: footerFor(snap),
+              ticketsUnavailable: true,
+              filter: filter,
+            }
+          }
+
+          var claimIssueKeys = {}
+          claims.forEach(function (claim) {
+            if (claim && typeof claim === 'object' && vmIsText(claim.issue)) {
+              claimIssueKeys[claim.issue] = true
+            }
+          })
+
+          claims.forEach(function (claim) {
+            if (!claim || typeof claim !== 'object') return
+            if (filter && claim.repository !== filter) return
+            var groupKey = groupForClaim(claim)
+            var step = stepForStage(claim.stage)
+            var key = vmTextOr(claim.issue, 'Unknown')
+            var pr = claim.pr && typeof claim.pr === 'object' ? claim.pr : {}
+            var ticket = {
+              key: key,
+              title: vmTextOr(claim.title, 'No title'),
+              titleMuted: !vmIsText(claim.title),
+              repository: vmIsText(claim.repository) ? claim.repository : '',
+              stage: vmIsText(claim.stage) ? claim.stage : null,
+              step: step,
+              group: groupKey,
+              status: vmIsText(claim.status) ? claim.status : null,
+              word: statusWord(claim.status),
+              roleLine: roleLine(claim),
+              needsOwner: claim.needsOwner === true,
+              issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
+              prNumber:
+                pr.number !== null && pr.number !== undefined ? pr.number : null,
+              prUrl: vmIsText(pr.url) ? pr.url : null,
+              fromOwnerQueue: false,
+            }
+            buckets[groupKey].push(ticket)
+            if (step) {
+              var stepEntry = stepByName[step]
+              stepEntry.keys.push(key)
+              stepEntry.count += 1
+            }
+          })
+
+          var ownerQueue = Array.isArray(snap.ownerQueue) ? snap.ownerQueue : []
+          var queuedKeys = {}
+          ownerQueue.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var issue = vmTextOr(item.issue, null)
+            if (issue && claimIssueKeys[issue]) return
+            if (filter) return
+            var dedupe = issue || '__item'
+            if (queuedKeys[dedupe]) return
+            queuedKeys[dedupe] = true
+            buckets['needs-you'].push({
+              key: issue || 'Unknown',
+              title: vmTextOr(item.title, 'No title'),
+              titleMuted: !vmIsText(item.title),
+              repository: '',
+              stage: null,
+              step: null,
+              group: 'needs-you',
+              status: vmIsText(item.type) ? item.type : null,
+              word: queueWord(item.type),
+              roleLine: 'No one is working on it',
+              needsOwner: true,
+              issueUrl: vmIsText(item.url) ? item.url : null,
+              prNumber: null,
+              prUrl: null,
+              fromOwnerQueue: true,
+            })
+          })
+
+          var groups = []
+          GROUP_DEFS.forEach(function (def) {
+            var tickets = buckets[def.key]
+            if (tickets.length === 0) return
+            groups.push({
+              key: def.key,
+              title: def.title,
+              tone: def.tone,
+              collapsed: def.key === 'done',
+              tickets: tickets,
+            })
+          })
+
+          return {
+            steps: steps,
+            groups: groups,
+            footer: footerFor(snap),
+            ticketsUnavailable: false,
+            filter: filter,
+          }
+        }
+        // END VIEW MODEL
 
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
@@ -286,10 +623,6 @@
           return button
         }
 
-        function textOr(value, fallback) {
-          return isText(value) ? value : fallback
-        }
-
         function listOrNull(snapshot, key) {
           if (!snapshot || !Array.isArray(snapshot[key])) return null
           return snapshot[key]
@@ -309,9 +642,14 @@
         var statusLine = document.getElementById('status-line')
         var refreshButton = document.getElementById('refresh')
         var demoBanner = document.getElementById('demo-banner')
+        var filterRow = document.getElementById('filter-row')
+        var repoFilterSelect = document.getElementById('repo-filter')
         var content = document.getElementById('content')
 
         var busy = false
+        var repoFilter = ''
+        var currentSnapshot = null
+        var currentStaleReadAt = null
 
         function setStatus(message, state) {
           statusLine.textContent = message
@@ -326,24 +664,100 @@
 
         function showStateMessage(message, reason) {
           clear(content)
+          currentSnapshot = null
+          currentStaleReadAt = null
+          if (filterRow) filterRow.hidden = true
           var box = el('div', 'state-message')
           box.appendChild(el('p', null, message))
           if (isText(reason)) box.appendChild(el('p', 'muted small', reason))
           content.appendChild(box)
         }
 
-        function section(title) {
-          var node = el('section')
-          node.appendChild(el('h2', null, title))
-          content.appendChild(node)
-          return node
+        function populateFilter(snapshot, normalizedFilter) {
+          var repositories = snapshot && Array.isArray(snapshot.repositories) ? snapshot.repositories : []
+          var choices = []
+          repositories.forEach(function (repo) {
+            if (!repo || !isText(repo.slug)) return
+            var exists = choices.some(function (choice) {
+              return choice.value === repo.slug
+            })
+            if (exists) return
+            choices.push({ value: repo.slug, label: textOr(repo.name, repo.slug) })
+          })
+          clear(repoFilterSelect)
+          if (choices.length === 0) {
+            filterRow.hidden = true
+            repoFilterSelect.value = ''
+            return
+          }
+          filterRow.hidden = false
+          var all = document.createElement('option')
+          all.value = ''
+          all.textContent = 'All repositories'
+          repoFilterSelect.appendChild(all)
+          choices.forEach(function (choice) {
+            var option = document.createElement('option')
+            option.value = choice.value
+            option.textContent = choice.label
+            repoFilterSelect.appendChild(option)
+          })
+          repoFilterSelect.value = normalizedFilter
         }
 
-        function formatTime(value) {
-          return isText(value) ? value : 'unknown time'
+        function renderFooter(footer) {
+          var parts = []
+          if (footer && isText(footer.generatedAt)) {
+            parts.push('Generated at ' + footer.generatedAt + '.')
+          } else {
+            parts.push('Generated time unknown.')
+          }
+          if (footer && footer.sourcesUnavailable) {
+            parts.push('Some data is unavailable.')
+          }
+          content.appendChild(el('p', 'muted small footer', parts.join(' ')))
+        }
+
+        function renderTicketList(group, prAllowedHosts) {
+          var list = el('ul', 'tickets')
+          group.tickets.forEach(function (ticket) {
+            list.appendChild(renderTicket(ticket, group, prAllowedHosts))
+          })
+          return list
+        }
+
+        function renderTicket(ticket, group, prAllowedHosts) {
+          var card = el('li', 'card card-' + group.key)
+          var top = el('div', 'card-top')
+          top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+          var wordClass = 'status-word'
+          if (group.tone === 'owner') wordClass += ' tone-owner'
+          if (group.tone === 'alert') wordClass += ' tone-alert'
+          top.appendChild(el('span', wordClass, ticket.word))
+          card.appendChild(top)
+
+          var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
+          card.appendChild(el('p', titleClass, ticket.title))
+
+          var metaParts = []
+          if (isText(ticket.repository)) metaParts.push(ticket.repository)
+          if (isText(ticket.step)) metaParts.push(ticket.step)
+          if (metaParts.length > 0) {
+            card.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
+          }
+
+          card.appendChild(el('p', 'role-line', ticket.roleLine))
+
+          if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
+            card.appendChild(linkButton('PR #' + ticket.prNumber, ticket.prUrl, prAllowedHosts))
+          } else if (isText(ticket.prUrl)) {
+            card.appendChild(linkButton('Pull request', ticket.prUrl, ALLOWED_HOSTS.pr))
+          }
+          return card
         }
 
         function renderSnapshot(snapshot, staleReadAt) {
+          currentSnapshot = snapshot
+          currentStaleReadAt = staleReadAt
           clear(content)
           var prAllowedHosts = configuredForgeHosts(snapshot)
 
@@ -351,187 +765,54 @@
             content.appendChild(el('p', 'stale', 'Last good read at ' + staleReadAt + '.'))
           }
 
-          var limits = snapshot && snapshot.limits ? snapshot.limits : {}
-          var queue = listOrNull(snapshot, 'ownerQueue')
-          var slotsUsed = limits.slotsUsed === null || limits.slotsUsed === undefined ? '?' : limits.slotsUsed
-          var slots = limits.slots === null || limits.slots === undefined ? '?' : limits.slots
-          var held = limits.held === null || limits.held === undefined ? '?' : limits.held
-          var summary = el('p', 'summary')
-          summary.textContent =
-            'Slots: ' +
-            slotsUsed +
-            ' of ' +
-            slots +
-            ' used. Held: ' +
-            held +
-            '. Owner queue: ' +
-            (queue === null ? 'unavailable' : queue.length) +
-            '.'
-          content.appendChild(summary)
+          var model = buildViewModel(snapshot, repoFilter)
+          repoFilter = model.filter
+          populateFilter(snapshot, model.filter)
 
-          var queueSection = section('Owner queue')
-          if (queue === null) {
-            queueSection.appendChild(el('p', 'muted', 'Owner queue unavailable.'))
-          } else if (queue.length === 0) {
-            queueSection.appendChild(el('p', 'muted', 'Nothing is waiting on you.'))
-          } else {
-            var queueList = el('ul')
-            queue.forEach(function (item) {
-              var entry = el('li')
-              entry.appendChild(el('span', 'badge', textOr(item.type, 'item')))
-              entry.appendChild(el('strong', null, textOr(item.issue, 'Unknown')))
-              if (isText(item.title)) entry.appendChild(el('span', null, ' ' + item.title))
-              entry.appendChild(el('div', 'muted small', 'Since ' + formatTime(item.since)))
-              queueList.appendChild(entry)
-            })
-            queueSection.appendChild(queueList)
+          if (model.ticketsUnavailable) {
+            var unavailable = el('div', 'state-message')
+            unavailable.appendChild(el('p', null, 'Tickets unavailable'))
+            content.appendChild(unavailable)
+            renderFooter(model.footer)
+            return
           }
 
-          var claimsSection = section('Claims')
-          var claims = listOrNull(snapshot, 'claims')
-          if (claims === null) {
-            claimsSection.appendChild(el('p', 'muted', 'Claims unavailable.'))
-          } else if (claims.length === 0) {
-            claimsSection.appendChild(el('p', 'muted', 'No active claims.'))
-          } else {
-            var wrap = el('div', 'table-wrap')
-            wrap.setAttribute('tabindex', '0')
-            wrap.setAttribute('role', 'region')
-            wrap.setAttribute('aria-label', 'Claims table, scroll horizontally')
-            var table = el('table')
-            var head = el('thead')
-            var headRow = el('tr')
-            ;['Ticket', 'Title', 'Repo', 'Stage', 'Status', 'Worker', 'Pull request'].forEach(function (label) {
-              var header = el('th', null, label)
-              header.setAttribute('scope', 'col')
-              headRow.appendChild(header)
-            })
-            head.appendChild(headRow)
-            table.appendChild(head)
-            var body = el('tbody')
-            claims.forEach(function (claim) {
-              var row = el('tr')
+          var nav = el('nav', 'line')
+          nav.setAttribute('aria-label', 'Factory line')
+          var stepList = el('ol', 'steps')
+          model.steps.forEach(function (step) {
+            var item = el('li', 'step' + (step.count > 0 ? ' step-active' : ''))
+            item.setAttribute('data-step', step.name)
+            item.appendChild(el('span', 'step-name', step.name))
+            item.appendChild(el('span', 'step-count', String(step.count)))
+            if (step.keys.length > 0) {
+              item.appendChild(el('span', 'step-keys', step.keys.join(', ')))
+            }
+            stepList.appendChild(item)
+          })
+          nav.appendChild(stepList)
+          content.appendChild(nav)
 
-              var ticketCell = el('td')
-              ticketCell.appendChild(
-                linkButton(textOr(claim.issue, 'Unknown'), claim.issueUrl, ALLOWED_HOSTS.issue),
-              )
-              row.appendChild(ticketCell)
+          model.groups.forEach(function (group) {
+            if (group.collapsed) {
+              var details = document.createElement('details')
+              details.className = 'group group-' + group.key
+              details.appendChild(el('summary', null, group.title + ' (' + group.tickets.length + ')'))
+              details.appendChild(renderTicketList(group, prAllowedHosts))
+              content.appendChild(details)
+              return
+            }
+            var section = document.createElement('section')
+            section.className = 'group group-' + group.key
+            var headingClass = 'group-heading'
+            if (group.tone === 'owner') headingClass += ' tone-owner'
+            if (group.tone === 'alert') headingClass += ' tone-alert'
+            section.appendChild(el('h2', headingClass, group.title))
+            section.appendChild(renderTicketList(group, prAllowedHosts))
+            content.appendChild(section)
+          })
 
-              var titleCell = el('td')
-              titleCell.textContent = textOr(claim.title, 'No title')
-              if (!isText(claim.title)) titleCell.className = 'muted'
-              row.appendChild(titleCell)
-
-              row.appendChild(el('td', null, textOr(claim.repository, '')))
-
-              var stageCell = el('td')
-              stageCell.appendChild(el('div', null, textOr(claim.stage, '')))
-              if (isText(claim.workspace && claim.workspace.name)) {
-                stageCell.appendChild(el('div', 'muted small', claim.workspace.name))
-              }
-              row.appendChild(stageCell)
-
-              var statusCell = el('td')
-              statusCell.appendChild(el('div', null, textOr(claim.status, 'unknown')))
-              if (isText(claim.statusReason)) {
-                statusCell.appendChild(el('div', 'muted small', claim.statusReason))
-              }
-              if (claim.needsOwner === true) {
-                statusCell.appendChild(el('div', 'small', 'Needs you'))
-              }
-              row.appendChild(statusCell)
-
-              var workerCell = el('td')
-              if (claim.worker) {
-                workerCell.appendChild(el('div', null, textOr(claim.worker.role, '')))
-                if (isText(claim.worker.model)) {
-                  workerCell.appendChild(el('div', 'muted small', claim.worker.model))
-                }
-                if (claim.worker.live === true) {
-                  workerCell.appendChild(el('div', 'small', 'live'))
-                }
-              }
-              row.appendChild(workerCell)
-
-              var prCell = el('td')
-              var pr = claim.pr || {}
-              if (pr.number !== null && pr.number !== undefined) {
-                prCell.appendChild(
-                  linkButton('PR #' + pr.number, pr.url, prAllowedHosts),
-                )
-              } else if (isText(pr.url)) {
-                prCell.appendChild(linkButton('Pull request', pr.url, ALLOWED_HOSTS.pr))
-              } else {
-                prCell.appendChild(el('span', 'muted', '-'))
-              }
-              row.appendChild(prCell)
-
-              body.appendChild(row)
-            })
-            table.appendChild(body)
-            wrap.appendChild(table)
-            claimsSection.appendChild(wrap)
-          }
-
-          var sweepsSection = section('Sweeps')
-          var sweeps = listOrNull(snapshot, 'sweeps')
-          if (sweeps === null) {
-            sweepsSection.appendChild(el('p', 'muted', 'Sweep data unavailable.'))
-          } else if (sweeps.length === 0) {
-            sweepsSection.appendChild(el('p', 'muted', 'No sweep data.'))
-          } else {
-            var sweepList = el('ul')
-            sweeps.forEach(function (sweep) {
-              var entry = el('li')
-              entry.appendChild(el('strong', null, textOr(sweep.name, 'Sweep')))
-              entry.appendChild(
-                el(
-                  'span',
-                  'muted small',
-                  ' ' +
-                    (sweep.enabled === true ? 'enabled' : sweep.enabled === false ? 'disabled' : 'unknown') +
-                    ', ' +
-                    textOr(sweep.lastStatus, 'no status') +
-                    ', last run ' +
-                    formatTime(sweep.lastRunAt),
-                ),
-              )
-              sweepList.appendChild(entry)
-            })
-            sweepsSection.appendChild(sweepList)
-          }
-
-          var sourcesSection = section('Sources')
-          var sources = listOrNull(snapshot, 'sources')
-          if (sources === null) {
-            sourcesSection.appendChild(el('p', 'muted', 'Source data unavailable.'))
-          } else if (sources.length === 0) {
-            sourcesSection.appendChild(el('p', 'muted', 'No source data.'))
-          } else {
-            var sourceList = el('ul')
-            sources.forEach(function (source) {
-              var entry = el('li')
-              entry.appendChild(el('strong', null, textOr(source.name, 'Source')))
-              entry.appendChild(
-                el(
-                  'span',
-                  'muted small',
-                  ' ' +
-                    textOr(source.state, 'unknown') +
-                    ', read ' +
-                    formatTime(source.readAt) +
-                    (isText(source.message) ? ', ' + source.message : ''),
-                ),
-              )
-              sourceList.appendChild(entry)
-            })
-            sourcesSection.appendChild(sourceList)
-          }
-
-          if (snapshot && isText(snapshot.generatedAt)) {
-            content.appendChild(el('p', 'muted small', 'Generated at ' + snapshot.generatedAt + '.'))
-          }
+          renderFooter(model.footer)
         }
 
         function failureMessage(state) {
@@ -577,6 +858,11 @@
           showStateMessage(message, detail)
         }
 
+        repoFilterSelect.addEventListener('change', function () {
+          repoFilter = repoFilterSelect.value
+          if (currentSnapshot !== null) renderSnapshot(currentSnapshot, currentStaleReadAt)
+        })
+
         function requestStatus() {
           if (busy) return
           setBusy(true)
@@ -608,6 +894,11 @@
 
         function isDemoRequested() {
           try {
+            if (window.location && window.location.protocol === 'file:') return true
+          } catch (error) {
+            // Ignore a missing location object.
+          }
+          try {
             return new URLSearchParams(window.location.search).get('demo') === '1'
           } catch (error) {
             return false
@@ -621,7 +912,7 @@
           factory: { enabled: true, templateCommit: 'abc123def456' },
           limits: {
             slots: 4,
-            slotsUsed: 2,
+            slotsUsed: 3,
             held: 0,
             maxHeld: 2,
             stageTimeoutMinutes: 240,
@@ -703,6 +994,228 @@
               worker: { role: null, live: false, model: null },
               workspace: { name: 'zz-102-footer-link', branch: 'factory/ZZ-102' },
             },
+            {
+              issue: 'ZZ-103',
+              title: 'Draft the import outline',
+              issueUrl: 'https://linear.app/example/issue/ZZ-103',
+              kind: 'impl',
+              repository: 'example-app',
+              stage: 'triage',
+              status: 'working',
+              statusReason: 'architect is triaging',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-15T09:10:00Z',
+              stageStartedAt: '2026-01-15T09:10:00Z',
+              lastProgressAt: '2026-01-15T09:50:00Z',
+              waitingSince: null,
+              timeoutAt: '2026-01-15T13:10:00Z',
+              blockedBy: { pr: null, issue: null },
+              review: { route: null, verdict: null, approved: null, waitUntil: null },
+              pr: { number: null, url: null, state: null, checks: null },
+              worker: { role: 'architect', live: true, model: 'example-provider/example-model' },
+              workspace: { name: 'zz-103-import-outline', branch: 'factory/ZZ-103' },
+            },
+            {
+              issue: 'ZZ-104',
+              title: 'Write the criteria notes',
+              issueUrl: 'https://linear.app/example/issue/ZZ-104',
+              kind: 'idea',
+              repository: 'example-site',
+              stage: 'spec',
+              status: 'waiting-other-work',
+              statusReason: 'waiting on another ticket',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-15T09:05:00Z',
+              stageStartedAt: '2026-01-15T09:05:00Z',
+              lastProgressAt: '2026-01-15T09:20:00Z',
+              waitingSince: '2026-01-15T09:20:00Z',
+              timeoutAt: null,
+              blockedBy: { pr: null, issue: 'ZZ-103' },
+              review: { route: null, verdict: null, approved: null, waitUntil: null },
+              pr: { number: null, url: null, state: null, checks: null },
+              worker: { role: 'spec', live: false, model: null },
+              workspace: { name: 'zz-104-criteria-notes', branch: 'factory/ZZ-104' },
+            },
+            {
+              issue: 'ZZ-105',
+              title: 'Repair the date parser',
+              issueUrl: 'https://linear.app/example/issue/ZZ-105',
+              kind: 'impl',
+              repository: 'example-app',
+              stage: 'fix',
+              status: 'working',
+              statusReason: 'fixing review comments',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 2,
+              skipped: [],
+              startedAt: '2026-01-14T14:00:00Z',
+              stageStartedAt: '2026-01-15T09:35:00Z',
+              lastProgressAt: '2026-01-15T09:58:00Z',
+              waitingSince: null,
+              timeoutAt: '2026-01-15T13:35:00Z',
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'bot', verdict: 'changes-requested', approved: false, waitUntil: null },
+              pr: {
+                number: 44,
+                url: 'https://github.com/example-org/example-app/pull/44',
+                state: 'open',
+                checks: 'failing',
+              },
+              worker: { role: 'dev', live: true, model: 'example-provider/example-model' },
+              workspace: { name: 'zz-105-date-parser', branch: 'factory/ZZ-105' },
+            },
+            {
+              issue: 'ZZ-106',
+              title: 'Check the invoice totals',
+              issueUrl: 'https://linear.app/example/issue/ZZ-106',
+              kind: 'impl',
+              repository: 'example-site',
+              stage: 'qa',
+              status: 'stuck',
+              statusReason: 'qa worker stopped',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 3,
+              skipped: [],
+              startedAt: '2026-01-14T11:00:00Z',
+              stageStartedAt: '2026-01-15T08:40:00Z',
+              lastProgressAt: '2026-01-15T09:05:00Z',
+              waitingSince: null,
+              timeoutAt: null,
+              blockedBy: { pr: null, issue: null },
+              review: { route: null, verdict: null, approved: null, waitUntil: null },
+              pr: {
+                number: 45,
+                url: 'https://github.com/example-org/example-site/pull/45',
+                state: 'open',
+                checks: 'failing',
+              },
+              worker: { role: 'qa', live: false, model: null },
+              workspace: { name: 'zz-106-invoice-totals', branch: 'factory/ZZ-106' },
+            },
+            {
+              issue: 'ZZ-107',
+              title: 'Tidy the settings panel',
+              issueUrl: 'https://linear.app/example/issue/ZZ-107',
+              kind: 'impl',
+              repository: 'example-app',
+              stage: 'review',
+              status: 'at-risk',
+              statusReason: 'review is running long',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-15T07:00:00Z',
+              stageStartedAt: '2026-01-15T08:15:00Z',
+              lastProgressAt: '2026-01-15T08:55:00Z',
+              waitingSince: null,
+              timeoutAt: '2026-01-15T12:15:00Z',
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'bot', verdict: null, approved: null, waitUntil: null },
+              pr: {
+                number: 46,
+                url: 'https://github.com/example-org/example-app/pull/46',
+                state: 'open',
+                checks: 'pending',
+              },
+              worker: { role: 'reviewer', live: true, model: 'example-provider/example-model' },
+              workspace: { name: 'zz-107-settings-panel', branch: 'factory/ZZ-107' },
+            },
+            {
+              issue: 'ZZ-108',
+              title: 'Simplify the export screen',
+              issueUrl: 'https://linear.app/example/issue/ZZ-108',
+              kind: 'impl',
+              repository: 'example-site',
+              stage: 'ci-wait',
+              status: 'waiting-reviews',
+              statusReason: 'waiting for checks',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-15T08:00:00Z',
+              stageStartedAt: '2026-01-15T09:00:00Z',
+              lastProgressAt: '2026-01-15T09:45:00Z',
+              waitingSince: '2026-01-15T09:45:00Z',
+              timeoutAt: null,
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+              pr: {
+                number: 47,
+                url: 'https://github.com/example-org/example-site/pull/47',
+                state: 'open',
+                checks: 'pending',
+              },
+              worker: { role: 'review', live: false, model: null },
+              workspace: { name: 'zz-108-export-screen', branch: 'factory/ZZ-108' },
+            },
+            {
+              issue: 'ZZ-109',
+              title: 'Queue the release note',
+              issueUrl: 'https://linear.app/example/issue/ZZ-109',
+              kind: 'impl',
+              repository: 'example-app',
+              stage: 'merge-queue',
+              status: 'merging',
+              statusReason: 'merge is queued',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-15T06:00:00Z',
+              stageStartedAt: '2026-01-15T09:40:00Z',
+              lastProgressAt: '2026-01-15T09:56:00Z',
+              waitingSince: null,
+              timeoutAt: null,
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+              pr: {
+                number: 48,
+                url: 'https://github.com/example-org/example-app/pull/48',
+                state: 'open',
+                checks: 'passing',
+              },
+              worker: { role: 'developer', live: true, model: 'example-provider/example-model' },
+              workspace: { name: 'zz-109-release-note', branch: 'factory/ZZ-109' },
+            },
+            {
+              issue: 'ZZ-110',
+              title: 'Ship the first welcome card',
+              issueUrl: 'https://linear.app/example/issue/ZZ-110',
+              kind: 'impl',
+              repository: 'example-app',
+              stage: 'done',
+              status: 'done',
+              statusReason: 'merged',
+              needsOwner: false,
+              ownerAction: null,
+              attempts: 1,
+              skipped: [],
+              startedAt: '2026-01-13T10:00:00Z',
+              stageStartedAt: '2026-01-14T16:00:00Z',
+              lastProgressAt: '2026-01-14T16:05:00Z',
+              waitingSince: null,
+              timeoutAt: null,
+              blockedBy: { pr: null, issue: null },
+              review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+              pr: {
+                number: 41,
+                url: 'https://github.com/example-org/example-app/pull/41',
+                state: 'merged',
+                checks: 'passing',
+              },
+              worker: { role: null, live: false, model: null },
+              workspace: { name: 'zz-110-welcome-card', branch: 'factory/ZZ-110' },
+            },
           ],
           ownerQueue: [
             {
@@ -711,6 +1224,13 @@
               title: 'Fix the footer link',
               since: '2026-01-15T08:00:00Z',
               url: 'https://linear.app/example/issue/ZZ-102',
+            },
+            {
+              type: 'decision',
+              issue: 'ZZ-111',
+              title: 'Choose the launch date',
+              since: '2026-01-15T07:30:00Z',
+              url: 'https://linear.app/example/issue/ZZ-111',
             },
           ],
           sweeps: [
