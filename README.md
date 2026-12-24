@@ -2,16 +2,18 @@
 
 A read-only, desktop-only Orca plugin that shows Software Factory tickets, the stage each one is in and who is working on it.
 
-The plugin contributes one HTML panel and a small background worker. The worker runs the factory's own read-only status command, `~/.orca/software-factory/bin/status.sh --json`, by full path with fixed arguments, and passes an allow-listed snapshot to the panel. The panel shows a six step factory line at the top and the ticket list below it, grouped as Needs you, Stuck or at risk, Working, Waiting and a collapsed Done group, with a repository filter and the Refresh button. It never approves, merges, retries, labels or releases anything.
+The plugin contributes one HTML panel, one custom editor for the wide tab that reuses the same page file, and a small background worker. The worker runs the factory's own read-only status command, `~/.orca/software-factory/bin/status.sh --json`, by full path with fixed arguments, and passes an allow-listed snapshot to the page. The page shows a six step factory line at the top and the ticket list below it, grouped as Needs you, Stuck or at risk, Working, Waiting and a collapsed Done group, with a repository filter and the Refresh button. Choosing a ticket title shows its details: what the owner needs to do, safe links, the roles in factory order with current and estimated times, workspace and branch. In the side panel the details replace the list and a Back button returns to it; in the wide tab the list and details sit side by side. The side panel also has an Open wide tab button that asks the worker to run one fixed Orca command. It never approves, merges, retries, labels or releases anything.
 
 ## What the worker does
 
-- It runs only `status.sh`, resolved from `os.homedir()` as `<home>/.orca/software-factory/bin/status.sh`, with the fixed argument `--json`, no shell, a 20 second time limit and a 1 MB output limit.
+- For status reads it runs only `status.sh`, resolved from `os.homedir()` as `<home>/.orca/software-factory/bin/status.sh`, with the fixed argument `--json`, no shell, a 20 second time limit and a 1 MB output limit.
+- For the wide tab button it runs only the Orca command at `/Applications/Orca.app/Contents/Resources/bin/orca` or `<home>/Applications/Orca.app/Contents/Resources/bin/orca`, with the frozen arguments `plugin open pstonesudol.software-factory --editor <plugin folder>/view/software-factory.factoryboard --json`, no shell, no page input, ignored output, a 10 second time limit and the same clean environment as the status read. Two presses at once run one command. It returns only `opened`, `refused`, `missing-command` or `timed-out`, never a path or command output.
+- It serves `surface.read` so the page knows from Orca's request context whether it is in the side panel or the wide tab, instead of guessing from `window.orca.document`.
 - It builds the child environment from scratch: `HOME`, `TMPDIR` and a `PATH` made from fixed folders that exist, including `/opt/homebrew/bin`, `/usr/local/bin`, `/Applications/Orca.app/Contents/Resources/bin`, `<home>/Applications/Orca.app/Contents/Resources/bin` and the usual system folders. This keeps `jq`, `gh` and `orca` findable even when a plugin worker does not inherit a shell search path.
 - It never runs two reads at once. A second read joins the open run instead of starting another child, and a timed-out or oversized read holds that run until the child has closed, with a bounded fallback. The child runs in its own process group so a kill reaches its children too. The last good snapshot stays in memory, and a failed or incomplete read keeps it so the panel can mark it stale or show unreadable sections as unavailable.
 - Each failure has its own state: `missing-command`, `bad-output`, `timed-out` and `unsupported-version`.
 - The result goes through an allow-list. Prompts, agent messages, tool input, terminal text, worker specs, raw log text, merge logs, tokens and full file paths are never copied to the panel.
-- The page renders every string as text, blocks outside content with a Content-Security-Policy meta, and opens only `https` links to Linear and the configured code hosts through Orca's external link host call.
+- The page renders every string as text, blocks outside content with a Content-Security-Policy meta, and opens only `https` links to Linear and the configured code hosts through Orca's external link host call. Any other link shows as plain text. For the wide tab, the side panel button shows fixed refusal messages for a refused or failed open, a missing Orca command, or no answer in time, and in the wide tab the page asks Orca for its document once so `orca plugin shot --editor` can capture it.
 - It uses no third-party package, makes no network call, requests no Orca capability and writes nothing.
 
 A `trusted-worker` runs as a plain Node process with the owner's own account access on the machine, not inside a restricted sandbox. Keep that in mind when reviewing changes to `worker/`.
@@ -26,16 +28,19 @@ To look at the item while developing on a machine with Orca, with the plugin loa
 
 | Path | Purpose |
 | --- | --- |
-| `orca-plugin.json` | Plugin manifest: id `software-factory`, execution profile `trusted-worker`, worker entry `worker/index.mjs`, one HTML panel, one declarative command, one status bar item, no capabilities. |
-| `worker/index.mjs` | Small worker entry: single-flight reads, in-memory last good snapshot, panel request handlers, one `status.changed` post, the timer and status bar updates. |
+| `orca-plugin.json` | Plugin manifest: id `software-factory`, execution profile `trusted-worker`, worker entry `worker/index.mjs`, one HTML panel, one custom editor for the wide tab, one declarative command, one status bar item, no capabilities. |
+| `worker/index.mjs` | Small worker entry: single-flight reads and wide tab opens, in-memory last good snapshot, panel request handlers (`status.read`, `status.refresh`, `surface.read`, `tab.open`), one `status.changed` post, the timer and status bar updates. |
+| `worker/open-tab.mjs` | Fixed Orca command, arguments, search locations and timeout for opening the wide tab, with an injectable runner and injectable clock. |
 | `worker/status-bar.mjs` | Pure status bar wording from the payload and a passed-in clock, with no I/O. |
 | `worker/run-status.mjs` | Resolves the status command, builds the clean environment, runs `status.sh --json` with limits and classifies the outcome. |
 | `worker/shape.mjs` | Output allow-list that rebuilds the status snapshot field by field. |
-| `panel/index.html` | Read-only panel with a strict Content-Security-Policy and text-only rendering: factory line, grouped ticket list, repository filter, Refresh, and demo snapshot. |
-| `scripts/validate-manifest.mjs` | Dependency-free manifest checker used by CI. |
+| `panel/index.html` | Read-only side panel and wide tab page with a strict Content-Security-Policy and text-only rendering: factory line, grouped ticket list, ticket details, repository filter, Refresh, wide tab button, and demo snapshot. |
+| `view/software-factory.factoryboard` | Small file opened in the custom editor so the same page renders as the wide tab. |
+| `scripts/validate-manifest.mjs` | Dependency-free manifest checker used by CI, including the custom editor contribution. |
 | `tests/fake-dom.mjs` | Small dependency-free DOM stub so the panel script runs under `node --test`. |
-| `tests/manifest.test.mjs` | Node test that checks the manifest, worker imports and panel constraints. |
-| `tests/panel.test.mjs` | Node tests for the panel view model and rendered states on invented status data. |
+| `tests/manifest.test.mjs` | Node test that checks the manifest, custom editor, worker imports and panel constraints. |
+| `tests/panel.test.mjs` | Node tests for the panel view model, details, roles, times, links, surface layouts and rendered states on invented status data. |
+| `tests/open-tab.test.mjs` | Node tests for the fixed wide tab command, its failures, `surface.read` and single-flight `tab.open`. |
 | `tests/run-status.test.mjs` | Node tests with a fake child process, file stat and clock. |
 | `tests/shape.test.mjs` | Node tests for the output allow-list, using invented fixture data. |
 | `tests/status-bar.test.mjs` | Node tests for the status bar wording, tone, clamping and stale or missing states. |
@@ -62,7 +67,7 @@ node scripts/validate-manifest.mjs
 node --test tests/
 ```
 
-The `validate` job uses `scripts/validate-manifest.mjs` instead of the official `orca plugin validate` because GitHub runners do not have the Orca app installed. The script checks the manifest shape and limits, the plugin id and execution profile, the worker `main` entry and that each panel entry exists and is a plain HTML file. It is a useful check but not the official validator, so run `orca plugin validate .` on a machine with Orca before pushing.
+The `validate` job uses `scripts/validate-manifest.mjs` instead of the official `orca plugin validate` because GitHub runners do not have the Orca app installed. The script checks the manifest shape and limits, the plugin id and execution profile, the worker `main` entry, custom editor fields and file names, and that each panel or editor entry exists. It is a useful check but not the official validator, so run `orca plugin validate .` on a machine with Orca before pushing.
 
 There is no linter and no type check in this repository: there is no TypeScript, no `package.json` and no dependency to run them with, and this plugin keeps it that way.
 
@@ -78,7 +83,7 @@ orca plugin logs local.software-factory
 
 The request answers with a state such as `ok`, `missing-command`, `timed-out`, `bad-output` or `unsupported-version`, and leaks no path or command output. The log shows only the state, the reason and the duration in milliseconds. Re-run `orca plugin dev load .` with `--approve <fingerprint>` when Orca asks for approval.
 
-To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca; opening `panel/index.html` directly over `file://` also enters demo mode because a local file cannot reach a worker. The demo snapshot covers all five groups and every step of the factory line, and the repository filter works in demo mode while Refresh stays disabled. The panel tests in `tests/panel.test.mjs` run against invented status data with the small DOM stub in `tests/fake-dom.mjs`, with no dependency or `package.json`.
+To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca; opening `panel/index.html` directly over `file://` also enters demo mode because a local file cannot reach a worker. Add `&surface=editor` to show the wide tab layout in demo mode; the surface parameter is ignored outside demo mode, where the worker reports the real surface. The demo snapshot covers all five groups and every step of the factory line, and the repository filter works in demo mode while Refresh stays disabled. For screenshots, `panel/index.html?demo=1` at 320 pixels and `panel/index.html?demo=1&surface=editor` at 1280 pixels can each be taken in light and dark, where dark means the class `dark` on the `html` element. The panel tests in `tests/panel.test.mjs` run against invented status data with the small DOM stub in `tests/fake-dom.mjs`, with no dependency or `package.json`.
 
 ## License
 
