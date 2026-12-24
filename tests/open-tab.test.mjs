@@ -64,7 +64,7 @@ function makeClock() {
 }
 
 function makeStat(options = {}) {
-  const { orcaExists = true, dirs = EXISTING_DIRS } = options
+  const { orcaExists = true, orcaExecutable = true, dirs = EXISTING_DIRS } = options
   return async (target) => {
     if (target === ORCA_PATH) {
       if (!orcaExists) {
@@ -72,7 +72,11 @@ function makeStat(options = {}) {
         error.code = 'ENOENT'
         throw error
       }
-      return { isFile: () => true, isDirectory: () => false }
+      return {
+        isFile: () => true,
+        isDirectory: () => false,
+        mode: orcaExecutable ? 0o755 : 0o644,
+      }
     }
     if (dirs.includes(target)) {
       return { isFile: () => false, isDirectory: () => true }
@@ -164,7 +168,9 @@ test('open tab falls back to the home Applications Orca path and reports missing
   const homeOrca = path.join(HOME, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin', 'orca')
   assert.deepEqual(orcaCandidates(HOME), [ORCA_PATH, homeOrca])
   const stat = async (target) => {
-    if (target === homeOrca) return { isFile: () => true, isDirectory: () => false }
+    if (target === homeOrca) {
+      return { isFile: () => true, isDirectory: () => false, mode: 0o755 }
+    }
     if (EXISTING_DIRS.includes(target)) return { isFile: () => false, isDirectory: () => true }
     const error = new Error('ENOENT')
     error.code = 'ENOENT'
@@ -218,6 +224,47 @@ test('open tab classifies refused, missing-command and spawn errors without leak
     },
   })
   assert.deepEqual(await runOpenTab(throwing.deps), { state: 'refused' })
+})
+
+test('open tab requires an executable Orca file and treats spawn EACCES as missing-command', async () => {
+  const notExecutable = await runOpenTab(baseDeps({ stat: makeStat({ orcaExecutable: false }) }).deps)
+  assert.deepEqual(notExecutable, { state: 'missing-command' })
+  assert.equal(await resolveOrcaPath(HOME, makeStat({ orcaExecutable: false })), null)
+
+  const homeOrca = path.join(HOME, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin', 'orca')
+  const stat = async (target) => {
+    if (target === ORCA_PATH) {
+      return { isFile: () => true, isDirectory: () => false, mode: 0o644 }
+    }
+    if (target === homeOrca) {
+      return { isFile: () => true, isDirectory: () => false, mode: 0o755 }
+    }
+    if (EXISTING_DIRS.includes(target)) {
+      return { isFile: () => false, isDirectory: () => true, mode: 0o755 }
+    }
+    const error = new Error('ENOENT')
+    error.code = 'ENOENT'
+    throw error
+  }
+  assert.equal(await resolveOrcaPath(HOME, stat), homeOrca)
+
+  const spawnEventEacces = baseDeps({
+    behaviors: (child) => {
+      const error = new Error('permission denied')
+      error.code = 'EACCES'
+      child.emit('error', error)
+    },
+  })
+  assert.deepEqual(await runOpenTab(spawnEventEacces.deps), { state: 'missing-command' })
+
+  const spawnThrowEacces = baseDeps({
+    spawn: () => {
+      const error = new Error('spawn EACCES')
+      error.code = 'EACCES'
+      throw error
+    },
+  })
+  assert.deepEqual(await runOpenTab(spawnThrowEacces.deps), { state: 'missing-command' })
 })
 
 test('open tab times out after 10 seconds, sends SIGTERM then SIGKILL and resolves timed-out', async () => {

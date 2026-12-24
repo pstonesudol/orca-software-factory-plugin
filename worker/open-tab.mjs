@@ -42,7 +42,9 @@ export async function resolveOrcaPath(home, stat) {
   for (const candidate of orcaCandidates(home)) {
     try {
       const info = await stat(candidate)
-      if (typeof info.isFile === 'function' && info.isFile()) return candidate
+      const regular = typeof info.isFile === 'function' && info.isFile()
+      const executable = typeof info.mode === 'number' && (info.mode & 0o100) !== 0
+      if (regular && executable) return candidate
     } catch {
       // Try the next fixed location.
     }
