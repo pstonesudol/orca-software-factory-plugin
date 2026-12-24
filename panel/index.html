@@ -474,6 +474,7 @@
               groups: [],
               footer: footerFor(snap),
               ticketsUnavailable: true,
+              ownerQueueHidden: 0,
               filter: filter,
             }
           }
@@ -520,14 +521,19 @@
 
           var ownerQueue = Array.isArray(snap.ownerQueue) ? snap.ownerQueue : []
           var queuedKeys = {}
+          var ownerQueueHidden = 0
           ownerQueue.forEach(function (item) {
             if (!item || typeof item !== 'object') return
             var issue = vmTextOr(item.issue, null)
             if (issue && claimIssueKeys[issue]) return
-            if (filter) return
-            var dedupe = issue || '__item'
-            if (queuedKeys[dedupe]) return
-            queuedKeys[dedupe] = true
+            if (filter) {
+              ownerQueueHidden += 1
+              return
+            }
+            if (issue) {
+              if (queuedKeys[issue]) return
+              queuedKeys[issue] = true
+            }
             buckets['needs-you'].push({
               key: issue || 'Unknown',
               title: vmTextOr(item.title, 'No title'),
@@ -565,6 +571,7 @@
             groups: groups,
             footer: footerFor(snap),
             ticketsUnavailable: false,
+            ownerQueueHidden: ownerQueueHidden,
             filter: filter,
           }
         }
@@ -825,6 +832,20 @@
             section.appendChild(renderTicketList(group, prAllowedHosts))
             content.appendChild(section)
           })
+
+          if (model.ownerQueueHidden > 0) {
+            var count = model.ownerQueueHidden
+            content.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                count +
+                  ' owner queue ' +
+                  (count === 1 ? 'item is' : 'items are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
 
           renderFooter(model.footer)
         }

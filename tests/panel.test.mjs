@@ -383,6 +383,10 @@ test('repository filter narrows the line and the list and falls back to all', as
   )
   assert.doesNotMatch(panel.dom.content.textContent, /AA-1/)
   assert.doesNotMatch(panel.dom.content.textContent, /QQ-1/)
+  assert.match(
+    panel.dom.content.textContent,
+    /1 owner queue item is hidden by the repository filter\./,
+  )
   assert.equal(navSteps(panel.dom.content).find((step) => step.name === 'QA Validator').keys, 'BB-1')
   assert.equal(navSteps(panel.dom.content).find((step) => step.name === 'Developer').keys, '')
 
@@ -391,6 +395,7 @@ test('repository filter narrows the line and the list and falls back to all', as
   assert.match(panel.dom.content.textContent, /AA-1/)
   assert.match(panel.dom.content.textContent, /BB-1/)
   assert.match(panel.dom.content.textContent, /QQ-1/)
+  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
 
   select.value = 'vanished-repo'
   select.dispatchEvent('change')
@@ -872,6 +877,32 @@ test('unavailable claims, stale last good snapshots, and failed first reads rend
   assert.match(failed.dom.content.textContent, /spawn-failed/)
   assert.equal(elements(failed.dom.content).some((node) => node.tagName === 'NAV'), false)
   assert.equal(cardsIn(failed.dom.content).length, 0)
+})
+
+test('owner queue items with a null issue key are not collapsed into one', async () => {
+  const snapshot = baseSnapshot({
+    claims: [],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: null,
+        title: 'First invented queue item',
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+      {
+        type: 'decision',
+        issue: null,
+        title: 'Second invented queue item',
+        since: '2026-02-01T11:05:00Z',
+        url: null,
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  assert.equal(cardsIn(panel.dom.content).length, 2)
+  assert.match(panel.dom.content.textContent, /First invented queue item/)
+  assert.match(panel.dom.content.textContent, /Second invented queue item/)
 })
 
 test('owner queue entries without a claim appear in Needs you with a word and no step', async () => {
