@@ -709,8 +709,7 @@
           var generatedMs = vmTimeMs(snapshot && snapshot.generatedAt)
           var stageStartMs = vmTimeMs(t.stageStartedAt)
           entries.forEach(function (entry, index) {
-            var isLast = index === entries.length - 1
-            if (entry.current && isLast) {
+            if (entry.current) {
               var hasWaiting = t.waitingSince !== null && t.waitingSince !== undefined
               var startMs = hasWaiting ? vmTimeMs(t.waitingSince) : stageStartMs
               if (generatedMs !== null && startMs !== null && generatedMs >= startMs) {

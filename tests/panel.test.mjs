@@ -1825,7 +1825,7 @@ test('an approved ci-wait ticket with no worker keeps the earlier Code Reviewer 
   assert.equal(roles.note, 'Each role is listed once. Repeated rounds are not shown.')
 })
 
-test('times for a current worker role moved in place use the next listed role start', () => {
+test('times for a current worker role moved in place show so far and keep earlier role times', () => {
   const roles = rolesForClaim(
     {
       stage: 'merge-queue',
@@ -1850,15 +1850,79 @@ test('times for a current worker role moved in place use the next listed role st
     [
       ['Architect', false, null],
       ['Spec Validator', false, 'estimated 1 h'],
-      ['Developer', true, 'estimated 1 h'],
+      ['Developer', true, '1 h so far'],
       ['QA Validator', false, 'estimated 1 h'],
       ['Code Reviewer', false, null],
     ],
   )
   const current = roles.entries.find((entry) => entry.current)
   assert.equal(current.role, 'Developer')
-  assert.equal(current.time.includes('so far'), false)
+  assert.equal(current.time.includes('estimated'), false)
+  assert.match(current.time, /so far$/)
   assert.equal(roles.earlierTotal, 'Earlier steps: estimated 9 h')
+})
+
+test('a middle current worker role uses waitingSince for so far and earlier roles use listed starts', () => {
+  const waitingRoles = rolesForClaim(
+    {
+      stage: 'ci-wait',
+      kind: 'impl',
+      review: { route: 'bot', verdict: null, approved: false, waitUntil: null },
+      startedAt: '2026-02-01T10:00:00Z',
+      stageStartedAt: '2026-02-01T19:00:00Z',
+      waitingSince: '2026-02-01T19:30:00Z',
+      worker: { role: 'developer', live: true, model: null },
+    },
+    {
+      generatedAt: '2026-02-01T20:00:00Z',
+      recent: [
+        { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'spec' },
+        { time: '2026-02-01T12:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'dev' },
+        { time: '2026-02-01T13:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'qa' },
+      ],
+    },
+  )
+  assert.deepEqual(
+    waitingRoles.entries.map((entry) => [entry.role, entry.current, entry.time]),
+    [
+      ['Architect', false, null],
+      ['Spec Validator', false, 'estimated 1 h'],
+      ['Developer', true, '30 m so far'],
+      ['QA Validator', false, null],
+    ],
+  )
+  assert.equal(waitingRoles.earlierTotal, 'Earlier steps: estimated 9 h')
+
+  const qaRoles = rolesForClaim(
+    {
+      stage: 'ci-wait',
+      kind: 'impl',
+      review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      startedAt: '2026-02-01T10:00:00Z',
+      stageStartedAt: '2026-02-01T19:00:00Z',
+      waitingSince: null,
+      worker: { role: 'qa', live: false, model: null },
+    },
+    {
+      generatedAt: '2026-02-01T20:00:00Z',
+      recent: [
+        { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'spec' },
+        { time: '2026-02-01T12:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'dev' },
+        { time: '2026-02-01T13:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'qa' },
+        { time: '2026-02-01T14:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'review' },
+      ],
+    },
+  )
+  assert.deepEqual(
+    qaRoles.entries.map((entry) => [entry.role, entry.current, entry.time]),
+    [
+      ['Architect', false, null],
+      ['Spec Validator', false, 'estimated 1 h'],
+      ['Developer', false, 'estimated 1 h'],
+      ['QA Validator', true, '1 h so far'],
+      ['Code Reviewer', false, null],
+    ],
+  )
 })
 
 test('current duration uses recorded starts and earlier durations are always estimated', () => {
