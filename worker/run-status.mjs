@@ -76,6 +76,7 @@ export async function runStatus(deps = {}) {
   const platform = deps.platform ?? process.platform
   const processKill = deps.killProcess ?? ((pid, signal) => process.kill(pid, signal))
   const detached = platform !== 'win32'
+  const signal = deps.signal
   const startedAt = clock.now()
   const remote = deps.remote === true
   const statusArgs = remote ? REMOTE_ARGS : STATUS_ARGS
@@ -89,6 +90,9 @@ export async function runStatus(deps = {}) {
     durationMs: Math.max(0, clock.now() - startedAt),
   })
 
+  const abortedResult = () => makeResult('aborted', 'aborted')
+  if (signal && signal.aborted) return abortedResult()
+
   const statusPath = resolveStatusPath(home)
   try {
     const info = await stat(statusPath)
@@ -99,7 +103,10 @@ export async function runStatus(deps = {}) {
     return makeResult('missing-command', 'missing-command')
   }
 
+  if (signal && signal.aborted) return abortedResult()
+
   const childEnv = await buildCleanEnv({ home, env: sourceEnv, stat })
+  if (signal && signal.aborted) return abortedResult()
 
   let child
   try {
@@ -124,6 +131,7 @@ export async function runStatus(deps = {}) {
   return await new Promise((resolve) => {
     let settled = false
     let timeoutTimer = null
+    let abortListener = null
     let killTimer = null
     let fallbackTimer = null
     let termSent = false
@@ -152,6 +160,14 @@ export async function runStatus(deps = {}) {
       if (settled) return
       settled = true
       clearTimers()
+      if (abortListener && signal && typeof signal.removeEventListener === 'function') {
+        try {
+          signal.removeEventListener('abort', abortListener)
+        } catch {
+          // Removing an abort listener must never break settling.
+        }
+      }
+      abortListener = null
       resolve(result)
     }
 
@@ -202,6 +218,10 @@ export async function runStatus(deps = {}) {
     const terminate = (result) => {
       if (settled || terminationResult !== null) return
       terminationResult = result
+      if (timeoutTimer !== null) {
+        clock.clearTimeout(timeoutTimer)
+        timeoutTimer = null
+      }
       stopReading()
       stdoutChunks.length = 0
       // The leader may already have exited while its process group still has children.
@@ -307,5 +327,17 @@ export async function runStatus(deps = {}) {
       if (settled || terminationResult !== null) return
       terminate(makeResult('timed-out', 'timeout'))
     }, timeoutMs)
+
+    if (signal) {
+      abortListener = () => {
+        if (settled || terminationResult !== null) return
+        terminate(abortedResult())
+      }
+      if (signal.aborted) {
+        abortListener()
+      } else if (typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', abortListener, { once: true })
+      }
+    }
   })
 }

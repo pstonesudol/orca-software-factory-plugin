@@ -481,3 +481,52 @@ test('a new ticket without a title triggers one attempt after the gap and then w
     deactivate()
   }
 })
+
+test('deactivate aborts an in-flight remote read and posts nothing after shutdown', async () => {
+  const fastShaped = shaped(rawStatus())
+  const remoteShaped = shaped(
+    rawStatus({
+      claims: [
+        rawClaim({
+          issue: 'AA-1',
+          title: 'Too late to show',
+          issueUrl: 'https://linear.app/example/issue/AA-1',
+        }),
+      ],
+    }),
+  )
+  let capturedSignal = null
+  let resolveRemote
+  const remotePromise = new Promise((resolve) => {
+    resolveRemote = resolve
+  })
+  const harness = makeHarness({
+    fast: [ok(fastShaped)],
+    remote: [
+      (callDeps) => {
+        capturedSignal = callDeps.signal
+        return remotePromise
+      },
+    ],
+  })
+  try {
+    await flush()
+    assert.equal(harness.remoteCalls.length, 1)
+    assert.ok(capturedSignal)
+    assert.equal(capturedSignal.aborted, false)
+    assert.equal(harness.posts.length, 1)
+
+    deactivate()
+    assert.equal(capturedSignal.aborted, true)
+
+    resolveRemote(ok(remoteShaped))
+    await flush()
+    assert.equal(harness.posts.length, 1, 'no status.changed post after shutdown')
+    assert.equal(
+      harness.logs.some((line) => line.startsWith('titles ')),
+      false,
+    )
+  } finally {
+    deactivate()
+  }
+})

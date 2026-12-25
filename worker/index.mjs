@@ -12,6 +12,7 @@ export const POLL_MS = 60_000
 let activeTimer
 let clearTimer = null
 let timerSet = false
+let shutdownActive = null
 
 function isCompleteSnapshot(snapshot) {
   return LIST_FIELDS.every((key) => Array.isArray(snapshot[key]))
@@ -31,6 +32,12 @@ export default function activate(orca, deps = {}) {
   const titles = createTitleStore({ now })
   let hasPosted = false
   let remoteInFlight = null
+  let shutDown = false
+  const remoteAbort = typeof AbortController === 'function' ? new AbortController() : null
+  shutdownActive = () => {
+    shutDown = true
+    if (remoteAbort) remoteAbort.abort()
+  }
 
   function buildPayload() {
     return {
@@ -45,6 +52,7 @@ export default function activate(orca, deps = {}) {
   }
 
   function maybeRefreshTitles() {
+    if (shutDown) return null
     if (remoteInFlight) return remoteInFlight
     if (!state.shaped) return null
     if (!titles.shouldAttempt(state.shaped, { inFlight: remoteInFlight !== null })) return null
@@ -52,31 +60,35 @@ export default function activate(orca, deps = {}) {
     titles.startAttempt()
     remoteInFlight = (async () => {
       let raw
+      const remoteDeps = { ...deps, remote: true }
+      if (remoteAbort) remoteDeps.signal = remoteAbort.signal
       try {
-        raw = await read({ ...deps, remote: true })
+        raw = await read(remoteDeps)
       } catch {
         raw = { state: 'bad-output', reason: 'spawn-failed', shaped: null, schemaVersion: null }
       }
-      if (raw && raw.state === 'ok' && raw.shaped) {
-        titles.remember(raw.shaped)
-        if (hasPosted) {
+      if (!shutDown) {
+        if (raw && raw.state === 'ok' && raw.shaped) {
+          titles.remember(raw.shaped)
+          if (hasPosted) {
+            try {
+              orca.panels.post('status.changed', buildPayload())
+            } catch {
+              // A panel may close while the read settles.
+            }
+          }
+        } else {
+          const outcome = raw && typeof raw === 'object' ? raw : {}
+          const outcomeState = typeof outcome.state === 'string' ? outcome.state : 'bad-output'
+          const outcomeReason = typeof outcome.reason === 'string' ? outcome.reason : 'none'
           try {
-            orca.panels.post('status.changed', buildPayload())
+            orca.log(`titles ${outcomeState} reason ${outcomeReason}`)
           } catch {
-            // A panel may close while the read settles.
+            // Logging must never break a read.
           }
         }
-      } else {
-        const outcome = raw && typeof raw === 'object' ? raw : {}
-        const outcomeState = typeof outcome.state === 'string' ? outcome.state : 'bad-output'
-        const outcomeReason = typeof outcome.reason === 'string' ? outcome.reason : 'none'
-        try {
-          orca.log(`titles ${outcomeState} reason ${outcomeReason}`)
-        } catch {
-          // Logging must never break a read.
-        }
+        titles.completeAttempt(attemptSnapshot)
       }
-      titles.completeAttempt(attemptSnapshot)
       return raw
     })()
       .catch(() => null)
@@ -112,6 +124,7 @@ export default function activate(orca, deps = {}) {
       }
 
       const payload = buildPayload()
+      if (shutDown) return payload
 
       try {
         orca.log(
@@ -186,6 +199,15 @@ export default function activate(orca, deps = {}) {
 }
 
 export function deactivate() {
+  if (shutdownActive) {
+    const stop = shutdownActive
+    shutdownActive = null
+    try {
+      stop()
+    } catch {
+      // Stopping an aborted read must never break shutdown.
+    }
+  }
   if (!timerSet) return
   timerSet = false
   try {
