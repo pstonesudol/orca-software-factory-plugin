@@ -14,7 +14,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
 
   assert.equal(manifest.manifestVersion, 2)
   assert.equal(manifest.id, 'software-factory')
-  assert.equal(manifest.version, '0.7.0')
+  assert.equal(manifest.version, '0.1.0')
   assert.equal(manifest.engines.orca, '>=1.4.248')
   assert.equal(manifest.execution, 'trusted-worker')
   assert.equal(manifest.main, 'worker/index.mjs')
