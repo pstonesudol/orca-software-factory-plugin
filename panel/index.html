@@ -504,7 +504,15 @@
         }
 
         // BEGIN VIEW MODEL
-        var STEP_NAMES = ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer', 'You']
+        var STEP_NAMES = [
+          'Architect',
+          'Spec Validator',
+          'Developer',
+          'QA Validator',
+          'Code Reviewer',
+          'Merging',
+          'You',
+        ]
 
         var STAGE_TO_STEP = {
           claimed: 'Architect',
@@ -519,9 +527,9 @@
           qa: 'QA Validator',
           review: 'Code Reviewer',
           'ci-wait': 'Code Reviewer',
-          'awaiting-approval': 'You',
-          'merge-queue': 'You',
-          merging: 'You',
+          'awaiting-approval': 'Merging',
+          'merge-queue': 'Merging',
+          merging: 'Merging',
         }
 
         var GROUP_DEFS = [
@@ -573,6 +581,28 @@
           if (!vmIsText(stage)) return null
           if (!Object.prototype.hasOwnProperty.call(STAGE_TO_STEP, stage)) return null
           return STAGE_TO_STEP[stage]
+        }
+
+        // Matches needsOwnerCount in worker/status-bar.mjs whenever the status bar
+        // shows a number: the status bar renders "Factory status incomplete" instead
+        // of a count when any live claim has a non-boolean needsOwner.
+        function claimNeedsOwner(claim) {
+          if (!claim || typeof claim !== 'object') return false
+          if (typeof claim.needsOwner === 'boolean') return claim.needsOwner === true
+          var status = claim.status
+          return (
+            status === 'needs-you-approve-merge' ||
+            status === 'needs-you-decision' ||
+            status === 'needs-you-gave-up'
+          )
+        }
+
+        function stepForClaim(claim) {
+          var stage = claim && typeof claim === 'object' ? claim.stage : null
+          var stageStep = stepForStage(stage)
+          if (stageStep === null) return null
+          if (claimNeedsOwner(claim)) return 'You'
+          return stageStep
         }
 
         function groupForClaim(claim) {
@@ -747,15 +777,21 @@
           } else {
             var currentRole = null
             var currentLabel = 'You'
-            if (stage !== 'awaiting-approval') {
+            var ownerStageWithoutWorker =
+              !vmIsText(t.workerRole) && (stage === 'merge-queue' || stage === 'merging')
+            if (stage === 'awaiting-approval') {
+              currentRole = 'You'
+            } else if (ownerStageWithoutWorker) {
+              var ownerStageRole = t.needsOwner === true ? 'You' : 'Merging'
+              currentRole = ownerStageRole
+              currentLabel = ownerStageRole
+            } else {
               currentRole = vmIsText(t.workerRole)
                 ? t.workerRole
                 : Object.prototype.hasOwnProperty.call(STAGE_CURRENT_ROLE, stage)
                   ? STAGE_CURRENT_ROLE[stage]
                   : null
               currentLabel = vmTextOr(t.roleLine, 'No one is working on it')
-            } else {
-              currentRole = 'You'
             }
             var currentEntry = null
             var dedupeWithWorker = t.hasWorker === true || vmIsText(t.workerRole)
@@ -916,7 +952,7 @@
             if (!claim || typeof claim !== 'object') return
             if (filter && claim.repository !== filter) return
             var groupKey = groupForClaim(claim)
-            var step = stepForStage(claim.stage)
+            var step = stepForClaim(claim)
             var key = vmTextOr(claim.issue, 'Unknown')
             var pr = claim.pr && typeof claim.pr === 'object' ? claim.pr : {}
             var ticket = {
@@ -2430,7 +2466,7 @@
                 state: 'open',
                 checks: 'passing',
               },
-              worker: { role: 'developer', live: true, model: 'example-provider/example-model' },
+              worker: { role: null, live: false, model: null },
               workspace: { name: 'zz-109-release-note', branch: 'factory/ZZ-109' },
             },
             {
