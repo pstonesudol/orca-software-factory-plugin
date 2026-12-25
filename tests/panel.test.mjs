@@ -3081,6 +3081,69 @@ test('a failed request to the worker keeps the last snapshot marked old and bare
   assert.equal(hasClass(bare.dom.document.body, 'stale-data'), false)
 })
 
+test('a failed read with no lastGood keeps the snapshot already on screen marked old with the reason', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    generatedAt: '2026-02-01T11:58:00Z',
+    claims: [claim({ issue: 'AA-1', title: 'Kept on screen' })],
+  })
+  const panel = await startPanel({
+    payloads: [
+      okPayload(snapshot),
+      {
+        state: 'timed-out',
+        reason: 'timeout',
+        readAt: '2026-02-01T12:05:00Z',
+        snapshot: null,
+        lastGood: null,
+      },
+    ],
+    now,
+  })
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
+  assert.match(panel.dom.content.textContent, /AA-1/)
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.match(panel.dom.content.textContent, /Kept on screen/)
+  assert.notEqual(panel.dom.content.textContent.trim(), 'The factory status read timed out.')
+  assert.equal(
+    panel.dom.lastUpdated.textContent,
+    freshnessKit.lastUpdateText('2026-02-01T11:58:00Z', now),
+  )
+  assert.match(
+    panel.dom.notices.textContent,
+    /Out of date\. The factory status read timed out\. Showing data from /,
+  )
+
+  const notInstalled = await startPanel({
+    payloads: [
+      okPayload(snapshot),
+      {
+        state: 'missing-command',
+        reason: 'missing',
+        readAt: '2026-02-01T12:05:00Z',
+        snapshot: null,
+        lastGood: null,
+      },
+    ],
+    now,
+  })
+  notInstalled.dom.refresh.click()
+  await flush()
+  assert.match(notInstalled.dom.content.textContent, /Kept on screen/)
+  assert.equal(hasClass(notInstalled.dom.document.body, 'stale-data'), true)
+  assert.match(
+    notInstalled.dom.notices.textContent,
+    /Out of date\. The factory's status command was not found\./,
+  )
+  assert.equal(
+    elements(notInstalled.dom.notices).some((node) => hasClass(node, 'notice-not-installed')),
+    false,
+  )
+})
+
 test('first load shows only Reading factory status and a refresh keeps the old marking until the answer arrives', async () => {
   const now = Date.parse('2026-02-01T12:00:00Z')
   const first = await startPanel({ payload: 'PENDING', now })

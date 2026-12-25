@@ -2019,6 +2019,22 @@
             renderSnapshotWithFreshness(lastGood.snapshot, lastGoodFreshness)
             return
           }
+          if (currentSnapshot !== null) {
+            var keptPayload = {
+              state: isText(state) ? state : 'unknown',
+              reason: payload.reason,
+              readAt: payload.readAt,
+              snapshot: null,
+              lastGood: {
+                snapshot: currentSnapshot,
+                readAt: currentDisplayedReadAt,
+              },
+            }
+            currentPayload = keptPayload
+            var keptFreshness = freshnessFor(keptPayload, nowMs(), currentOptions)
+            renderSnapshotWithFreshness(currentSnapshot, keptFreshness)
+            return
+          }
           currentSnapshot = null
           currentModel = null
           currentDisplayedReadAt = null
