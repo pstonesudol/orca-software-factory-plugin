@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { shapeStatus } from '../worker/shape.mjs'
-import { STALE_AFTER_MS } from '../worker/status-bar.mjs'
+import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
 import { createPanelDocument, walk } from './fake-dom.mjs'
 
 const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
@@ -26,7 +26,7 @@ function loadViewModel() {
   const region = scriptSource.match(/\/\/ BEGIN VIEW MODEL([\s\S]*?)\/\/ END VIEW MODEL/)
   assert.ok(region, 'view model markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, groupForClaim, statusWord, roleLine, buildViewModel, buildTicketRoles, vmRolesBefore }`,
+    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, statusWord, roleLine, buildViewModel, buildTicketRoles, vmRolesBefore }`,
   )
   return factory()
 }
@@ -321,7 +321,7 @@ function parseTokens(block) {
   return tokens
 }
 
-test('every shaper stage maps to one of the six factory line steps or to none', () => {
+test('every shaper stage maps to one of the seven factory line steps or to none', () => {
   const stages = [
     'claimed',
     'triage',
@@ -354,9 +354,9 @@ test('every shaper stage maps to one of the six factory line steps or to none', 
     qa: 'QA Validator',
     review: 'Code Reviewer',
     'ci-wait': 'Code Reviewer',
-    'awaiting-approval': 'You',
-    'merge-queue': 'You',
-    merging: 'You',
+    'awaiting-approval': 'Merging',
+    'merge-queue': 'Merging',
+    merging: 'Merging',
     done: null,
     released: null,
   }
@@ -367,20 +367,42 @@ test('every shaper stage maps to one of the six factory line steps or to none', 
     'Developer',
     'QA Validator',
     'Code Reviewer',
+    'Merging',
     'You',
   ])
   for (const stage of stages) {
     const step = viewModel.stepForStage(stage)
     assert.equal(step, expected[stage], `stage ${stage}`)
     assert.ok(step === null || viewModel.STEP_NAMES.includes(step))
+    const ownerStep = viewModel.stepForClaim(claim({ stage, needsOwner: true }))
+    assert.equal(ownerStep, 'You', `owner step for ${stage}`)
   }
   assert.equal(viewModel.stepForStage('fix'), 'Developer')
-  assert.equal(viewModel.stepForStage('merging'), 'You')
+  assert.equal(viewModel.stepForStage('merging'), 'Merging')
   assert.equal(viewModel.stepForStage('ci-wait'), 'Code Reviewer')
   assert.equal(viewModel.stepForStage('triage'), 'Architect')
   assert.equal(viewModel.stepForStage('mystery'), null)
   assert.equal(viewModel.stepForStage(undefined), null)
   assert.equal(viewModel.stepForStage(null), null)
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'dev', needsOwner: false })), 'Developer')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'merging', needsOwner: false })), 'Merging')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'done', needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'released', needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'mystery', needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: null, needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'released', needsOwner: false })), null)
+  assert.equal(viewModel.claimNeedsOwner(claim({ needsOwner: true })), true)
+  assert.equal(viewModel.claimNeedsOwner(claim({ needsOwner: false })), false)
+  assert.equal(
+    viewModel.claimNeedsOwner(
+      claim({ needsOwner: null, status: 'needs-you-approve-merge', stage: 'merge-queue' }),
+    ),
+    true,
+  )
+  assert.equal(
+    viewModel.claimNeedsOwner(claim({ needsOwner: null, status: 'working', stage: 'dev' })),
+    false,
+  )
 })
 
 test('groups render in the fixed order, hide empty groups, and collapse Done', async () => {
@@ -789,7 +811,7 @@ test('an unreadable owner queue says so while readable claims still show tickets
   assert.equal(unreadable.dom.statusLine.textContent, 'Factory status is incomplete.')
 })
 
-test('factory line has six steps with keys and counts, and finished or unknown stages sit nowhere', async () => {
+test('factory line has seven steps with keys and counts, and finished or unknown stages sit nowhere', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', stage: 'dev', status: 'working' }),
@@ -813,21 +835,275 @@ test('factory line has six steps with keys and counts, and finished or unknown s
   const steps = navSteps(panel.dom.content)
   assert.deepEqual(
     steps.map((step) => step.name),
-    ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer', 'You'],
+    ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer', 'Merging', 'You'],
   )
   assert.deepEqual(
     steps.map((step) => step.count),
-    [0, 0, 2, 0, 1, 1],
+    [0, 0, 2, 0, 1, 1, 0],
   )
   assert.deepEqual(
     steps.map((step) => step.keys),
-    ['', '', 'AA-1, AA-2', '', 'AA-4', 'AA-3'],
+    ['', '', 'AA-1, AA-2', '', 'AA-4', 'AA-3', ''],
   )
   const nav = elements(panel.dom.content).find((node) => node.tagName === 'NAV')
   assert.doesNotMatch(nav.textContent, /AA-5/)
   assert.doesNotMatch(nav.textContent, /AA-6/)
   assert.doesNotMatch(nav.textContent, /QQ-9/)
   assert.ok(cardByKey(panel.dom.content, 'QQ-9'))
+})
+
+test('approved tickets in the merge line count under Merging and never under You', async () => {
+  const approved = { route: 'bot', verdict: 'approved', approved: true, waitUntil: null }
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'MQ-1',
+        stage: 'merge-queue',
+        status: 'merging',
+        needsOwner: false,
+        review: approved,
+      }),
+      claim({
+        issue: 'MQ-2',
+        stage: 'merging',
+        status: 'merging',
+        needsOwner: false,
+        review: approved,
+      }),
+      claim({
+        issue: 'MQ-3',
+        stage: 'merge-queue',
+        status: 'merging',
+        needsOwner: false,
+        review: approved,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const steps = navSteps(panel.dom.content)
+  const youBox = steps.find((step) => step.name === 'You')
+  const mergingBox = steps.find((step) => step.name === 'Merging')
+  assert.equal(youBox.count, 0)
+  assert.equal(youBox.keys, '')
+  assert.equal(mergingBox.count, 3)
+  assert.equal(mergingBox.keys, 'MQ-1, MQ-2, MQ-3')
+  for (const key of ['MQ-1', 'MQ-2', 'MQ-3']) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card for ${key}`)
+    const meta = elements(card).find((node) => hasClass(node, 'meta'))
+    assert.ok(meta, `meta for ${key}`)
+    assert.doesNotMatch(meta.textContent, /You/)
+  }
+  const statusText = statusBarItemFor(okPayload(snapshot), now).text
+  const match = statusText.match(/(\d+) needs? you/)
+  assert.ok(match, `status bar count in ${statusText}`)
+  assert.equal(Number(match[1]), youBox.count)
+  assert.equal(youBox.count, 0)
+})
+
+test('owner claims count under You even in the merge queue or after the factory gave up', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const queuedOwner = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'OWN-1',
+        stage: 'merge-queue',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const queuedPanel = await startPanel({ payload: okPayload(queuedOwner) })
+  const queuedSteps = navSteps(queuedPanel.dom.content)
+  const queuedYou = queuedSteps.find((step) => step.name === 'You')
+  const queuedMerging = queuedSteps.find((step) => step.name === 'Merging')
+  assert.equal(queuedYou.count, 1)
+  assert.equal(queuedYou.keys, 'OWN-1')
+  assert.equal(queuedMerging.count, 0)
+  assert.equal(queuedMerging.keys, '')
+  const queuedStatus = statusBarItemFor(okPayload(queuedOwner), now).text
+  assert.equal(Number(queuedStatus.match(/(\d+) needs? you/)[1]), queuedYou.count)
+
+  const gaveUp = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'OWN-2',
+        stage: 'dev',
+        status: 'needs-you-gave-up',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const gaveUpPanel = await startPanel({ payload: okPayload(gaveUp) })
+  const gaveUpSteps = navSteps(gaveUpPanel.dom.content)
+  const gaveUpYou = gaveUpSteps.find((step) => step.name === 'You')
+  const gaveUpDeveloper = gaveUpSteps.find((step) => step.name === 'Developer')
+  assert.equal(gaveUpYou.count, 1)
+  assert.equal(gaveUpYou.keys, 'OWN-2')
+  assert.equal(gaveUpDeveloper.count, 0)
+  assert.equal(gaveUpDeveloper.keys, '')
+  const gaveUpStatus = statusBarItemFor(okPayload(gaveUp), now).text
+  assert.equal(Number(gaveUpStatus.match(/(\d+) needs? you/)[1]), gaveUpYou.count)
+})
+
+test('a released or stage-less claim that needs the owner counts under You and agrees with the status bar', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const releasedOwner = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'REL-1',
+        stage: 'released',
+        status: 'needs-you-gave-up',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const releasedPanel = await startPanel({ payload: okPayload(releasedOwner) })
+  const releasedSteps = navSteps(releasedPanel.dom.content)
+  const releasedYou = releasedSteps.find((step) => step.name === 'You')
+  assert.equal(releasedYou.count, 1)
+  assert.equal(releasedYou.keys, 'REL-1')
+  const releasedCard = cardByKey(releasedPanel.dom.content, 'REL-1')
+  assert.ok(releasedCard)
+  const releasedMeta = elements(releasedCard).find((node) => hasClass(node, 'meta'))
+  assert.match(releasedMeta.textContent, /You/)
+  const releasedStatus = statusBarItemFor(okPayload(releasedOwner), now).text
+  assert.equal(Number(releasedStatus.match(/(\d+) needs? you/)[1]), releasedYou.count)
+
+  const unknownOwner = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'UNK-OWN-1',
+        stage: 'mystery',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+      claim({
+        issue: 'NOSTAGE-OWN-1',
+        stage: null,
+        status: 'working',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const unknownPanel = await startPanel({ payload: okPayload(unknownOwner) })
+  const unknownSteps = navSteps(unknownPanel.dom.content)
+  const unknownYou = unknownSteps.find((step) => step.name === 'You')
+  assert.equal(unknownYou.count, 2)
+  assert.equal(unknownYou.keys, 'UNK-OWN-1, NOSTAGE-OWN-1')
+  const unknownStatus = statusBarItemFor(okPayload(unknownOwner), now).text
+  assert.equal(Number(unknownStatus.match(/(\d+) needs? you/)[1]), unknownYou.count)
+})
+
+test('details end an approved merging claim without a worker at Merging and an owner approval at You', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'MG-1',
+        stage: 'merging',
+        status: 'merging',
+        needsOwner: false,
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        worker: { role: null, live: false, model: null },
+      }),
+      claim({
+        issue: 'AW-1',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const currentRoleLabel = () => {
+    const details = detailsIn(panel.dom.content)
+    assert.ok(details)
+    const entries = elements(details).filter((node) => hasClass(node, 'role-entry'))
+    assert.ok(entries.length > 0)
+    const current = entries.filter((node) => hasClass(node, 'role-entry-current'))
+    assert.equal(current.length, 1)
+    return elements(current[0]).find((node) => hasClass(node, 'role-label')).textContent
+  }
+  titleButtonIn(panel.dom.content, 'MG-1').click()
+  assert.equal(currentRoleLabel(), 'Merging')
+  backButtonIn(panel.dom.content).click()
+  titleButtonIn(panel.dom.content, 'AW-1').click()
+  assert.equal(currentRoleLabel(), 'You')
+})
+
+test('an owner queue item that moves an approved claim keeps Merging on its card, line box and details', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'OM-1',
+        stage: 'merge-queue',
+        status: 'merging',
+        needsOwner: false,
+        worker: { role: null, live: false, model: null },
+      }),
+      claim({
+        issue: 'OM-2',
+        stage: 'merging',
+        status: 'merging',
+        needsOwner: false,
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'approve-merge',
+        issue: 'OM-1',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+      {
+        type: 'approve-merge',
+        issue: 'OM-2',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const steps = navSteps(panel.dom.content)
+  const youBox = steps.find((step) => step.name === 'You')
+  const mergingBox = steps.find((step) => step.name === 'Merging')
+  assert.equal(youBox.count, 0)
+  assert.equal(youBox.keys, '')
+  assert.equal(mergingBox.count, 2)
+  assert.equal(mergingBox.keys, 'OM-1, OM-2')
+  const statusText = statusBarItemFor(okPayload(snapshot), now).text
+  assert.equal(Number(statusText.match(/(\d+) needs? you/)[1]), youBox.count)
+  const currentRoleLabel = () => {
+    const details = detailsIn(panel.dom.content)
+    assert.ok(details)
+    const entries = elements(details).filter((node) => hasClass(node, 'role-entry'))
+    assert.ok(entries.length > 0)
+    const current = entries.filter((node) => hasClass(node, 'role-entry-current'))
+    assert.equal(current.length, 1)
+    return elements(current[0]).find((node) => hasClass(node, 'role-label')).textContent
+  }
+  for (const key of ['OM-1', 'OM-2']) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card for ${key}`)
+    const meta = elements(card).find((node) => hasClass(node, 'meta'))
+    assert.match(meta.textContent, /Merging/)
+    assert.doesNotMatch(meta.textContent, /You/)
+    titleButtonIn(panel.dom.content, key).click()
+    assert.equal(currentRoleLabel(), 'Merging')
+    backButtonIn(panel.dom.content).click()
+  }
 })
 
 test('role line names a live role, says when a role is not running, and says when no one is on it', async () => {
@@ -1611,7 +1887,7 @@ test('owner queue entries without a claim appear in Needs you with a word and no
   )
   assert.deepEqual(
     navSteps(panel.dom.content).map((step) => step.keys),
-    ['', '', '', '', '', ''],
+    ['', '', '', '', '', '', ''],
   )
 })
 
@@ -2019,6 +2295,7 @@ test('roles are listed in factory order for every impl stage and limited for rel
 
   const awaiting = rolesForClaim({
     stage: 'awaiting-approval',
+    needsOwner: true,
     worker: { role: null, live: false, model: null },
   })
   assert.deepEqual(
@@ -2045,6 +2322,7 @@ test('roles are listed in factory order for every impl stage and limited for rel
     stage: 'awaiting-approval',
     kind: 'impl',
     skipped: ['spec', 'triage'],
+    needsOwner: true,
     worker: { role: null, live: false, model: null },
   })
   assert.deepEqual(
@@ -2381,6 +2659,7 @@ test('current duration uses recorded starts and earlier durations are always est
       claim({
         issue: 'AA-2',
         stage: 'awaiting-approval',
+        needsOwner: true,
         startedAt: '2026-02-01T08:00:00Z',
         stageStartedAt: '2026-02-01T09:00:00Z',
         waitingSince: '2026-02-01T10:50:00Z',
