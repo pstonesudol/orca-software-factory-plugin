@@ -250,9 +250,17 @@ export function createPanelDocument() {
   refresh.type = 'button'
   refresh.textContent = 'Refresh'
 
+  const lastUpdated = document.createElement('p')
+  lastUpdated.id = 'last-updated'
+  lastUpdated.className = 'last-updated'
+
   const header = document.createElement('header')
+  header.appendChild(lastUpdated)
   header.appendChild(statusLine)
   header.appendChild(refresh)
+
+  const notices = document.createElement('div')
+  notices.id = 'notices'
 
   const demoBanner = document.createElement('div')
   demoBanner.id = 'demo-banner'
@@ -279,11 +287,23 @@ export function createPanelDocument() {
   content.id = 'content'
 
   document.body.appendChild(header)
+  document.body.appendChild(notices)
   document.body.appendChild(demoBanner)
   document.body.appendChild(filterRow)
   document.body.appendChild(content)
 
-  return { document, statusLine, refresh, demoBanner, filterRow, label, select, content }
+  return {
+    document,
+    statusLine,
+    lastUpdated,
+    refresh,
+    demoBanner,
+    filterRow,
+    label,
+    select,
+    notices,
+    content,
+  }
 }
 
 export function walk(root, visit) {

@@ -24,6 +24,16 @@ The plugin adds one small item to Orca's status bar, named `factory-status`. It 
 
 To look at the item while developing on a machine with Orca, with the plugin loaded as a development folder, run `orca plugin shot <plugin-key> --status-bar`.
 
+## Freshness and dashboard states
+
+The panel header is sticky and shows the last update time on every screen, in the side panel, in the wide tab and in the details view. It uses the shown snapshot's `generatedAt`, falling back to its matching `readAt`, and shows `Last update time unknown` when neither is usable. A failed attempt's own time is never shown as the last update. The time is local time plus age, with the date added when it is not today; demo mode shows the sample time with no age so screenshots stay stable.
+
+Data is marked out of date at once when a failed read shows the last good snapshot, when the snapshot is more than 10 minutes old or its time is unknown, or when the worker cannot be reached while a snapshot is still on screen. The 10 minutes matches `STALE_AFTER_MS` in `worker/status-bar.mjs` and is repeated in `panel/index.html` because the inline page cannot import it; a test checks the two match. Out of date reads `Out of date` in the warning color, adds a banner with the reason and the data time, mutes the line and ticket list, removes the active-step highlight, hides `so far` durations, and keeps links and buttons working. A 30 second timer updates the header, status line, notices and stale styling without rebuilding the list, so focus and open groups stay put. Demo mode skips only the age rule.
+
+Sources with state `failed` are named in the footer by label: `Factory files`, `Orca`, `Linear`, `GitHub or GitLab` or `Unknown source`. A `not-requested` source such as `linear` or `forge` without `--remote` is normal and never reported, raw messages are never shown, and a null `sources` list says `Source information is missing.` A failed source in an otherwise good read marks the status line `Factory status is incomplete` in the warning color without making the data old.
+
+The three distinct states are `Factory not installed` (state `missing-command`, a dashed empty box when there is no last good snapshot, otherwise its reason appears in the out-of-date banner above the muted list), `Factory is off` (`factory.enabled` false, a solid warning banner, with any claims still shown below), and `Nothing active` (the factory is on with readable claims and owner queue and no active work, a neutral box; the repository filter can narrow it to `Nothing active in this repository.`). A null `factory.enabled` says `Cannot tell whether the factory is on.` and is not treated as off. A failed read or an unreachable worker keeps the last snapshot marked old; the bare error only appears when there is no snapshot at all. A first load shows only `Reading factory status...`, and a refresh keeps the last update time and old marking until the answer arrives.
+
 ## What is here
 
 | Path | Purpose |
@@ -34,7 +44,7 @@ To look at the item while developing on a machine with Orca, with the plugin loa
 | `worker/status-bar.mjs` | Pure status bar wording from the payload and a passed-in clock, with no I/O. |
 | `worker/run-status.mjs` | Resolves the status command, builds the clean environment, runs `status.sh --json` with limits and classifies the outcome. |
 | `worker/shape.mjs` | Output allow-list that rebuilds the status snapshot field by field. |
-| `panel/index.html` | Read-only side panel and wide tab page with a strict Content-Security-Policy and text-only rendering: factory line, grouped ticket list, ticket details, repository filter, Refresh, wide tab button, and demo snapshot. |
+| `panel/index.html` | Read-only side panel and wide tab page with a strict Content-Security-Policy and text-only rendering: sticky header with the last update time, out-of-date and state notices, factory line, grouped ticket list, ticket details, repository filter, Refresh, wide tab button, and demo snapshot with state variants. |
 | `view/software-factory.factoryboard` | Small file opened in the custom editor so the same page renders as the wide tab. |
 | `scripts/validate-manifest.mjs` | Dependency-free manifest checker used by CI, including the custom editor contribution. |
 | `tests/fake-dom.mjs` | Small dependency-free DOM stub so the panel script runs under `node --test`. |
@@ -83,7 +93,26 @@ orca plugin logs local.software-factory
 
 The request answers with a state such as `ok`, `missing-command`, `timed-out`, `bad-output` or `unsupported-version`, and leaks no path or command output. The log shows only the state, the reason and the duration in milliseconds. Re-run `orca plugin dev load .` with `--approve <fingerprint>` when Orca asks for approval.
 
-To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca; opening `panel/index.html` directly over `file://` also enters demo mode because a local file cannot reach a worker. Add `&surface=editor` to show the wide tab layout in demo mode; the surface parameter is ignored outside demo mode, where the worker reports the real surface. The demo snapshot covers all five groups and every step of the factory line, and the repository filter works in demo mode while Refresh stays disabled. For screenshots, `panel/index.html?demo=1` at 320 pixels and `panel/index.html?demo=1&surface=editor` at 1280 pixels can each be taken in light and dark, where dark means the class `dark` on the `html` element. The panel tests in `tests/panel.test.mjs` run against invented status data with the small DOM stub in `tests/fake-dom.mjs`, with no dependency or `package.json`.
+To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca; opening `panel/index.html` directly over `file://` also enters demo mode because a local file cannot reach a worker. Add `&surface=editor` to show the wide tab layout in demo mode; the surface parameter is ignored outside demo mode, where the worker reports the real surface. The demo snapshot covers all five groups and every step of the factory line, and the repository filter works in demo mode while Refresh stays disabled. Add `&state=stale`, `&state=source-failed`, `&state=off`, `&state=not-installed` or `&state=nothing-active` to preview each dashboard state without touching a real factory: `stale` renders a timed-out payload with the sample as `lastGood`, `source-failed` fails `factory-files` and `orca`, `off` disables the factory, `not-installed` uses `missing-command` with no `lastGood`, and `nothing-active` keeps only done claims and an empty owner queue. Demo mode shows the sample's time with no age suffix and skips the 10 minute rule. The panel tests in `tests/panel.test.mjs` run against invented status data with the small DOM stub in `tests/fake-dom.mjs`, with no dependency or `package.json`.
+
+For screenshots, use these targets over a local `file://` URL, which enters demo mode on its own:
+
+```text
+panel/index.html?demo=1
+panel/index.html?demo=1&state=stale
+panel/index.html?demo=1&state=source-failed
+panel/index.html?demo=1&state=off
+panel/index.html?demo=1&state=not-installed
+panel/index.html?demo=1&state=nothing-active
+panel/index.html?demo=1&surface=editor
+panel/index.html?demo=1&surface=editor&state=stale
+panel/index.html?demo=1&surface=editor&state=source-failed
+panel/index.html?demo=1&surface=editor&state=off
+panel/index.html?demo=1&surface=editor&state=not-installed
+panel/index.html?demo=1&surface=editor&state=nothing-active
+```
+
+Take each target in light and dark: 320 pixels wide for side panel targets and 1280 pixels wide for `surface=editor`, where dark means the class `dark` on the `html` element. The `stale` and `nothing-active` side panel targets are also worth a 390 pixel phone shot in light and dark. The `stale` targets in both surfaces should also be taken scrolled to the bottom of the long list in light and dark, to show the sticky header and last update time still on screen.
 
 ## License
 

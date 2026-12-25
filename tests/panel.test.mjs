@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { shapeStatus } from '../worker/shape.mjs'
+import { STALE_AFTER_MS } from '../worker/status-bar.mjs'
 import { createPanelDocument, walk } from './fake-dom.mjs'
 
 const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
@@ -31,6 +32,17 @@ function loadViewModel() {
 }
 
 const viewModel = loadViewModel()
+
+function loadFreshness() {
+  const region = scriptSource.match(/\/\/ BEGIN FRESHNESS([\s\S]*?)\/\/ END FRESHNESS/)
+  assert.ok(region, 'freshness markers are present')
+  const factory = new Function(
+    `${region[1]}\nreturn { STALE_AFTER_MS, AGE_TICK_MS, SOURCE_LABELS, ageText, lastUpdateText, failedSourceLabels, freshnessFor }`,
+  )
+  return factory()
+}
+
+const freshnessKit = loadFreshness()
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve))
@@ -151,6 +163,8 @@ async function startPanel(options = {}) {
               return Promise.resolve(options.tabResponse ?? { state: 'opened' })
             }
             const next = payloads.length > 1 ? payloads.shift() : payloads[0]
+            if (next === 'PENDING') return new Promise(function () {})
+            if (next instanceof Error) return Promise.reject(next)
             return Promise.resolve(next)
           },
           on: function (name, handler) {
@@ -164,10 +178,19 @@ async function startPanel(options = {}) {
           },
         },
       }
+  const nowValue = Object.prototype.hasOwnProperty.call(options, 'now')
+    ? options.now
+    : Date.parse('2026-02-01T12:00:00Z')
   const windowObject = {
     location: options.location || { protocol: 'https:', search: '' },
     orca,
+    Date: options.Date || {
+      now: typeof nowValue === 'function' ? nowValue : function () {
+        return nowValue
+      },
+    },
   }
+  if (typeof options.setInterval === 'function') windowObject.setInterval = options.setInterval
   const run = new Function('window', 'document', scriptSource)
   run(windowObject, dom.document)
   await flush()
@@ -1065,8 +1088,10 @@ test('unavailable claims, stale last good snapshots, and failed first reads rend
       lastGood: { snapshot: good, readAt: '2026-02-01T12:00:00Z' },
     },
   })
-  assert.equal(stale.dom.statusLine.textContent, 'The factory status read timed out.')
-  assert.match(stale.dom.content.textContent, /Last good read at 2026-02-01T12:00:00Z\./)
+  assert.equal(stale.dom.statusLine.textContent, 'Out of date')
+  assert.equal(stale.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.match(stale.dom.lastUpdated.textContent, /^Last updated /)
+  assert.doesNotMatch(stale.dom.content.textContent, /Last good read at/)
   assert.match(stale.dom.content.textContent, /AA-1/)
   assert.ok(elements(stale.dom.content).some((node) => node.tagName === 'NAV'))
 
@@ -1080,8 +1105,11 @@ test('unavailable claims, stale last good snapshots, and failed first reads rend
     },
   })
   assert.equal(failed.dom.statusLine.textContent, "The factory's status command was not found.")
-  assert.match(failed.dom.content.textContent, /The factory's status command was not found\./)
-  assert.match(failed.dom.content.textContent, /spawn-failed/)
+  assert.match(failed.dom.notices.textContent, /Factory not installed/)
+  assert.match(
+    failed.dom.notices.textContent,
+    /Its status command was not found\. The factory may be missing or too old for this dashboard\./,
+  )
   assert.equal(elements(failed.dom.content).some((node) => node.tagName === 'NAV'), false)
   assert.equal(cardsIn(failed.dom.content).length, 0)
 })
@@ -1242,7 +1270,9 @@ test('a file URL falls back to the demo view without a worker', async () => {
   })
   assert.equal(panel.dom.demoBanner.hidden, false)
   assert.equal(panel.dom.refresh.disabled, true)
-  assert.equal(panel.dom.statusLine.textContent, 'Sample data')
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is current.')
+  assert.match(panel.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
+  assert.doesNotMatch(panel.dom.lastUpdated.textContent, /ago\)$/)
   assert.equal(panel.dom.filterRow.hidden, false)
   assert.match(panel.dom.content.textContent, /ZZ-101/)
   assert.match(panel.dom.content.textContent, /Stuck or at risk/)
@@ -2312,4 +2342,907 @@ test('details keep native controls without approve, merge, retry or label button
       assert.doesNotMatch(node.textContent, /\b(approve|merge|retry|label)\b/i)
     }
   }
+})
+
+test('freshnessFor picks the last update time from generatedAt, readAt or unknown and never a failed attempt time', () => {
+  const now = Date.parse('2026-02-05T12:05:00Z')
+  const snapshot = baseSnapshot({ generatedAt: '2026-02-05T12:00:00Z' })
+  const fresh = freshnessKit.freshnessFor(okPayload(snapshot), now)
+  assert.equal(fresh.lastUpdateIso, '2026-02-05T12:00:00Z')
+  assert.equal(fresh.lastUpdateText, freshnessKit.lastUpdateText('2026-02-05T12:00:00Z', now))
+
+  const readAtOnly = baseSnapshot({ generatedAt: null })
+  const fallback = freshnessKit.freshnessFor(
+    {
+      state: 'ok',
+      reason: null,
+      readAt: '2026-02-05T12:04:00Z',
+      snapshot: readAtOnly,
+      lastGood: { snapshot: readAtOnly, readAt: '2026-02-05T12:04:00Z' },
+    },
+    now,
+  )
+  assert.equal(fallback.lastUpdateIso, '2026-02-05T12:04:00Z')
+  assert.equal(fallback.lastUpdateText, freshnessKit.lastUpdateText('2026-02-05T12:04:00Z', now))
+
+  const unknown = freshnessKit.freshnessFor(
+    {
+      state: 'ok',
+      reason: null,
+      readAt: null,
+      snapshot: baseSnapshot({ generatedAt: null }),
+      lastGood: null,
+    },
+    now,
+  )
+  assert.equal(unknown.lastUpdateIso, null)
+  assert.equal(unknown.lastUpdateText, 'Last update time unknown')
+
+  const failedWithSnapshot = freshnessKit.freshnessFor(
+    {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-05T12:10:00Z',
+      snapshot: null,
+      lastGood: {
+        snapshot: baseSnapshot({ generatedAt: '2026-02-05T11:58:00Z' }),
+        readAt: '2026-02-05T12:11:00Z',
+      },
+    },
+    now,
+  )
+  assert.equal(failedWithSnapshot.lastUpdateIso, '2026-02-05T11:58:00Z')
+  assert.equal(
+    failedWithSnapshot.lastUpdateText,
+    freshnessKit.lastUpdateText('2026-02-05T11:58:00Z', now),
+  )
+
+  const failedReadAtFallback = freshnessKit.freshnessFor(
+    {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-05T12:10:00Z',
+      snapshot: null,
+      lastGood: {
+        snapshot: baseSnapshot({ generatedAt: null }),
+        readAt: '2026-02-05T11:59:00Z',
+      },
+    },
+    now,
+  )
+  assert.equal(failedReadAtFallback.lastUpdateIso, '2026-02-05T11:59:00Z')
+
+  const failedUnknown = freshnessKit.freshnessFor(
+    {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-05T12:10:00Z',
+      snapshot: null,
+      lastGood: {
+        snapshot: baseSnapshot({ generatedAt: null }),
+        readAt: null,
+      },
+    },
+    now,
+  )
+  assert.equal(failedUnknown.lastUpdateIso, null)
+  assert.equal(failedUnknown.lastUpdateText, 'Last update time unknown')
+})
+
+test('lastUpdateText and ageText show local time with age, a date when not today, just now for the future and no demo age', () => {
+  const age = freshnessKit.ageText
+  assert.equal(age(0), 'just now')
+  assert.equal(age(30000), 'just now')
+  assert.equal(age(-5000), 'just now')
+  assert.equal(age(60000), '1 min ago')
+  assert.equal(age(2 * 60000), '2 min ago')
+  assert.equal(age(60 * 60000), '1 h ago')
+  assert.equal(age(90 * 60000), '1 h 30 min ago')
+  assert.equal(age(24 * 60 * 60000), '1 day ago')
+  assert.equal(age(3 * 24 * 60 * 60000), '3 days ago')
+
+  const sameIso = new Date(2026, 1, 1, 20, 35, 0).toISOString()
+  const sameNow = new Date(2026, 1, 1, 20, 37, 0).getTime()
+  assert.equal(freshnessKit.lastUpdateText(sameIso, sameNow), 'Last updated 8:35 PM (2 min ago)')
+
+  const earlierIso = new Date(2026, 0, 15, 10, 0, 0).toISOString()
+  const laterNow = new Date(2026, 1, 1, 12, 0, 0).getTime()
+  assert.equal(
+    freshnessKit.lastUpdateText(earlierIso, laterNow),
+    'Last updated Jan 15, 10:00 AM (17 days ago)',
+  )
+  assert.equal(
+    freshnessKit.lastUpdateText(earlierIso, laterNow, { demo: true }),
+    'Last updated Jan 15, 10:00 AM',
+  )
+
+  const futureIso = new Date(sameNow + 5 * 60000).toISOString()
+  assert.equal(freshnessKit.lastUpdateText(futureIso, sameNow), 'Last updated 8:42 PM (just now)')
+  assert.equal(freshnessKit.lastUpdateText(null, sameNow), 'Last update time unknown')
+  assert.equal(freshnessKit.lastUpdateText('not-a-date', sameNow), 'Last update time unknown')
+})
+
+test('freshness marks stale for failed reads, old or unknown times and an unreachable worker; demo mode skips only age', () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const freshSnapshot = baseSnapshot({ generatedAt: '2026-02-01T12:00:00Z' })
+  const fresh = freshnessKit.freshnessFor(okPayload(freshSnapshot), now)
+  assert.deepEqual(
+    {
+      stale: fresh.stale,
+      reason: fresh.staleReason,
+      text: fresh.statusText,
+      tone: fresh.statusTone,
+    },
+    { stale: false, reason: null, text: 'Factory status is current.', tone: 'ok' },
+  )
+
+  const boundary = freshnessKit.freshnessFor(
+    okPayload(baseSnapshot({ generatedAt: '2026-02-01T11:50:00Z' })),
+    now,
+  )
+  assert.equal(boundary.stale, false)
+  const age = freshnessKit.freshnessFor(
+    okPayload(baseSnapshot({ generatedAt: '2026-02-01T11:49:59Z' })),
+    now,
+  )
+  assert.equal(age.stale, true)
+  assert.equal(age.staleReason, 'This data is more than 10 minutes old.')
+  assert.equal(age.statusText, 'Out of date')
+  assert.equal(age.statusTone, 'warning')
+
+  const unknown = freshnessKit.freshnessFor(
+    {
+      state: 'ok',
+      reason: null,
+      readAt: null,
+      snapshot: baseSnapshot({ generatedAt: null }),
+      lastGood: null,
+    },
+    now,
+  )
+  assert.equal(unknown.stale, true)
+  assert.equal(unknown.staleReason, 'This data is more than 10 minutes old.')
+
+  const failed = freshnessKit.freshnessFor(
+    {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot: freshSnapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now,
+  )
+  assert.equal(failed.stale, true)
+  assert.equal(failed.staleReason, 'The factory status read timed out.')
+  assert.equal(failed.statusText, 'Out of date')
+  assert.equal(failed.statusTone, 'warning')
+
+  const unreachable = freshnessKit.freshnessFor(
+    {
+      state: 'unreachable',
+      lastGood: { snapshot: freshSnapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now,
+    { unreachable: true },
+  )
+  assert.equal(unreachable.stale, true)
+  assert.equal(unreachable.staleReason, 'Cannot reach the plugin worker.')
+  assert.equal(unreachable.statusText, 'Out of date')
+  assert.equal(unreachable.statusTone, 'warning')
+
+  const demoOld = freshnessKit.freshnessFor(
+    okPayload(baseSnapshot({ generatedAt: '2026-01-15T10:00:00Z' })),
+    now,
+    { demo: true },
+  )
+  assert.equal(demoOld.stale, false)
+  const demoFailed = freshnessKit.freshnessFor(
+    {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot: freshSnapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now,
+    { demo: true },
+  )
+  assert.equal(demoFailed.stale, true)
+})
+
+test('the panel stale window matches STALE_AFTER_MS in the worker status bar and ticks every 30 seconds', () => {
+  assert.equal(freshnessKit.STALE_AFTER_MS, STALE_AFTER_MS)
+  assert.equal(freshnessKit.STALE_AFTER_MS, 600000)
+  assert.equal(freshnessKit.AGE_TICK_MS, 30000)
+})
+
+test('failed sources are named by label, not-requested sources are never reported, and raw messages never reach the page', async () => {
+  assert.deepEqual(Object.keys(freshnessKit.SOURCE_LABELS).sort(), [
+    'factory-files',
+    'forge',
+    'linear',
+    'orca',
+  ])
+  assert.equal(freshnessKit.SOURCE_LABELS['factory-files'], 'Factory files')
+  assert.equal(freshnessKit.SOURCE_LABELS.orca, 'Orca')
+  assert.equal(freshnessKit.SOURCE_LABELS.linear, 'Linear')
+  assert.equal(freshnessKit.SOURCE_LABELS.forge, 'GitHub or GitLab')
+
+  const all = freshnessKit.failedSourceLabels([
+    { name: 'factory-files', state: 'failed', message: 'RAW_FACTORY' },
+    { name: 'orca', state: 'failed', message: 'RAW_ORCA' },
+    { name: 'linear', state: 'not-requested', message: 'RAW_LINEAR' },
+    { name: 'forge', state: 'not-requested', message: 'RAW_FORGE' },
+    { name: 'mystery', state: 'failed', message: 'RAW_MYSTERY' },
+  ])
+  assert.deepEqual(all, { labels: ['Factory files', 'Orca', 'Unknown source'], missing: false })
+  assert.deepEqual(
+    freshnessKit.failedSourceLabels([
+      { name: 'linear', state: 'failed' },
+      { name: 'forge', state: 'failed' },
+    ]).labels,
+    ['Linear', 'GitHub or GitLab'],
+  )
+  assert.deepEqual(
+    freshnessKit.failedSourceLabels([
+      { name: 'linear', state: 'not-requested' },
+      { name: 'forge', state: 'not-requested' },
+    ]),
+    { labels: [], missing: false },
+  )
+  assert.deepEqual(freshnessKit.failedSourceLabels(null), { labels: [], missing: true })
+
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const failedSnapshot = baseSnapshot({
+    sources: [
+      {
+        name: 'factory-files',
+        state: 'failed',
+        readAt: '2026-02-01T12:00:00Z',
+        message: 'RAW_FACTORY_MESSAGE',
+      },
+      { name: 'orca', state: 'failed', readAt: '2026-02-01T12:00:00Z', message: 'RAW_ORCA_MESSAGE' },
+      { name: 'linear', state: 'not-requested', readAt: null, message: 'remote not requested' },
+      { name: 'forge', state: 'not-requested', readAt: null, message: 'remote not requested' },
+    ],
+  })
+  const failedFreshness = freshnessKit.freshnessFor(okPayload(failedSnapshot), now)
+  assert.deepEqual(failedFreshness.failedSources, ['Factory files', 'Orca'])
+  assert.equal(failedFreshness.sourcesMissing, false)
+  assert.equal(failedFreshness.stale, false)
+  assert.equal(failedFreshness.statusText, 'Factory status is incomplete.')
+  assert.equal(failedFreshness.statusTone, 'warning')
+
+  const missingFreshness = freshnessKit.freshnessFor(
+    okPayload(baseSnapshot({ sources: null })),
+    now,
+  )
+  assert.equal(missingFreshness.sourcesMissing, true)
+  assert.deepEqual(missingFreshness.failedSources, [])
+  assert.equal(missingFreshness.statusText, 'Factory status is incomplete.')
+
+  const panel = await startPanel({ payload: okPayload(failedSnapshot), now })
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.notEqual(panel.dom.statusLine.getAttribute('data-state'), 'ok')
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
+  assert.match(panel.dom.content.textContent, /Could not read: Factory files, Orca\./)
+  assert.doesNotMatch(panel.dom.document.body.textContent, /RAW_|remote not requested/)
+  assert.doesNotMatch(panel.dom.document.body.textContent, /Some data is unavailable\./)
+
+  const missingPanel = await startPanel({
+    payload: okPayload(baseSnapshot({ sources: null })),
+    now,
+  })
+  assert.equal(missingPanel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.match(missingPanel.dom.content.textContent, /Source information is missing\./)
+
+  const notRequested = baseSnapshot({
+    sources: [
+      { name: 'factory-files', state: 'ok', readAt: '2026-02-01T12:00:00Z', message: null },
+      { name: 'orca', state: 'ok', readAt: '2026-02-01T12:00:00Z', message: null },
+      { name: 'linear', state: 'not-requested', readAt: null, message: 'remote not requested' },
+      { name: 'forge', state: 'not-requested', readAt: null, message: 'remote not requested' },
+    ],
+  })
+  const cleanPanel = await startPanel({ payload: okPayload(notRequested), now })
+  assert.equal(cleanPanel.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(cleanPanel.dom.statusLine.getAttribute('data-state'), 'ok')
+  assert.doesNotMatch(cleanPanel.dom.document.body.textContent, /Could not read:|Some data is unavailable\./)
+  assert.equal(elements(cleanPanel.dom.content).some((node) => hasClass(node, 'footer')), false)
+})
+
+test('stale data is marked at once, mutes the line and list, drops the active step, hides so far times and keeps links working', async () => {
+  const now = Date.parse('2026-02-01T12:05:00Z')
+  const snapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:00:00Z',
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'Stale working ticket',
+        startedAt: '2026-02-01T10:00:00Z',
+        stageStartedAt: '2026-02-01T11:00:00Z',
+        waitingSince: null,
+        worker: { role: 'developer', live: true, model: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now,
+  })
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.notEqual(panel.dom.statusLine.getAttribute('data-state'), 'ok')
+  assert.equal(
+    panel.dom.lastUpdated.textContent,
+    freshnessKit.lastUpdateText('2026-02-01T12:00:00Z', now),
+  )
+  const staleNotice = elements(panel.dom.notices).find((node) => hasClass(node, 'notice-stale'))
+  assert.ok(staleNotice)
+  assert.match(
+    staleNotice.textContent,
+    /Out of date\. The factory status read timed out\. Showing data from /,
+  )
+  const nav = elements(panel.dom.content).find((node) => node.tagName === 'NAV')
+  assert.ok(nav)
+  assert.equal(hasClass(nav, 'muted'), true)
+  const list = elements(panel.dom.content).find(
+    (node) => node.tagName === 'UL' && hasClass(node, 'tickets'),
+  )
+  assert.ok(list)
+  assert.equal(hasClass(list, 'muted'), true)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'step-active')), false)
+  assert.doesNotMatch(panel.dom.content.textContent, /Last good read at|Generated at/)
+
+  const link = elements(panel.dom.content).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'AA-1',
+  )
+  assert.ok(link)
+  link.click()
+  assert.deepEqual(
+    panel.hostCalls.map((call) => [call.name, call.args.url]),
+    [['shell.openExternal', 'https://linear.app/example/issue/AA-1']],
+  )
+
+  const title = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.ok(title)
+  title.click()
+  const soFar = elements(panel.dom.content).find(
+    (node) => node.getAttribute('data-kind') === 'so-far',
+  )
+  assert.ok(soFar)
+  assert.match(soFar.textContent, /so far$/)
+  assert.ok(backButtonIn(panel.dom.content))
+  assert.equal(panel.dom.lastUpdated.textContent, freshnessKit.lastUpdateText('2026-02-01T12:00:00Z', now))
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+})
+
+test('sticky header, warning status, stale data styles and no opacity dimming are present', () => {
+  const headerBlock = tokenBlock(styleSource, 'header {')
+  assert.match(headerBlock, /position:\s*sticky/)
+  assert.match(headerBlock, /top:\s*0/)
+  assert.match(headerBlock, /background:\s*var\(--sf-bg\)/)
+  assert.match(headerBlock, /border-bottom:\s*1px solid var\(--sf-border\)/)
+  assert.match(styleSource, /\.status\[data-state='warning'\]\s*\{[^}]*color:\s*var\(--sf-warn\)/s)
+  assert.match(styleSource, /body\.stale-data\s+\.step-active\s*\{[^}]*border-color:\s*var\(--sf-border\)/s)
+  assert.match(
+    styleSource,
+    /body\.stale-data\s+\[data-kind='so-far'\]\s*\{[^}]*display:\s*none/s,
+  )
+  assert.match(styleSource, /body\.stale-data\s+\.line/s)
+  assert.match(styleSource, /body\.stale-data\s+\.tickets/s)
+  assert.doesNotMatch(styleSource, /opacity\s*:/)
+})
+
+test('notices respect the fixed order and the exclusions for not installed, old data, factory off and nothing active', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const offSnapshot = baseSnapshot({
+    factory: { enabled: false, templateCommit: 'abc123def456' },
+    claims: [claim({ issue: 'AA-1' })],
+  })
+  const offPanel = await startPanel({ payload: okPayload(offSnapshot), now })
+  const offNotices = offPanel.dom.notices.children
+  assert.equal(offNotices.length, 1)
+  assert.equal(hasClass(offNotices[0], 'notice-off'), true)
+  assert.match(offNotices[0].textContent, /Factory is off/)
+  assert.match(offNotices[0].textContent, /It will not start new work\./)
+  assert.match(offPanel.dom.content.textContent, /AA-1/)
+
+  const offEmpty = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        factory: { enabled: false, templateCommit: 'abc123def456' },
+        claims: [],
+        ownerQueue: [],
+      }),
+    ),
+    now,
+  })
+  const offEmptyNotices = offEmpty.dom.notices.children
+  assert.equal(offEmptyNotices.length, 1)
+  assert.equal(offEmptyNotices[0].textContent, 'Factory is off')
+
+  const unknownPanel = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        factory: { enabled: null, templateCommit: 'abc123def456' },
+        claims: [],
+      }),
+    ),
+    now,
+  })
+  assert.match(unknownPanel.dom.notices.textContent, /Cannot tell whether the factory is on\./)
+  assert.doesNotMatch(unknownPanel.dom.notices.textContent, /Factory is off|Nothing active/)
+
+  const staleOff = await startPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: {
+        snapshot: baseSnapshot({
+          factory: { enabled: false, templateCommit: 'abc123def456' },
+          claims: [],
+        }),
+        readAt: '2026-02-01T12:00:00Z',
+      },
+    },
+    now,
+  })
+  const staleOffNotices = staleOff.dom.notices.children
+  assert.equal(staleOffNotices.length, 2)
+  assert.equal(hasClass(staleOffNotices[0], 'notice-stale'), true)
+  assert.equal(hasClass(staleOffNotices[1], 'notice-off'), true)
+  assert.match(staleOffNotices[1].textContent, /The factory was off at the last update\./)
+  assert.doesNotMatch(staleOff.dom.notices.textContent, /Nothing active/)
+
+  const notInstalledWithGood = await startPanel({
+    payload: {
+      state: 'missing-command',
+      reason: 'spawn-failed',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: {
+        snapshot: baseSnapshot({ claims: [claim({ issue: 'AA-1' })] }),
+        readAt: '2026-02-01T12:00:00Z',
+      },
+    },
+    now,
+  })
+  const notInstalledNotices = notInstalledWithGood.dom.notices.children
+  assert.equal(notInstalledNotices.length, 1)
+  assert.equal(hasClass(notInstalledNotices[0], 'notice-stale'), true)
+  assert.match(
+    notInstalledNotices[0].textContent,
+    /Out of date\. The factory's status command was not found\. Showing data from /,
+  )
+  assert.equal(
+    elements(notInstalledWithGood.dom.content).some(
+      (node) => node.tagName === 'NAV' && hasClass(node, 'muted'),
+    ),
+    true,
+  )
+  assert.match(notInstalledWithGood.dom.content.textContent, /AA-1/)
+
+  const staleIdle = await startPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: {
+        snapshot: baseSnapshot({ claims: [] }),
+        readAt: '2026-02-01T12:00:00Z',
+      },
+    },
+    now,
+  })
+  assert.doesNotMatch(staleIdle.dom.notices.textContent, /Nothing active/)
+})
+
+test('not installed with no snapshot shows a dashed empty box with two lines and no factory line', async () => {
+  const now = Date.parse('2026-02-01T12:10:00Z')
+  const panel = await startPanel({
+    payload: {
+      state: 'missing-command',
+      reason: 'spawn-failed',
+      readAt: '2026-02-01T12:10:00Z',
+      snapshot: null,
+      lastGood: null,
+    },
+    now,
+  })
+  assert.equal(panel.dom.lastUpdated.textContent, 'Last update time unknown')
+  const boxes = elements(panel.dom.notices).filter((node) =>
+    hasClass(node, 'notice-not-installed'),
+  )
+  assert.equal(boxes.length, 1)
+  const lines = boxes[0].children.map((node) => node.textContent)
+  assert.deepEqual(lines, [
+    'Factory not installed',
+    'Its status command was not found. The factory may be missing or too old for this dashboard.',
+  ])
+  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(cardsIn(panel.dom.content).length, 0)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
+  assert.match(styleSource, /\.notice-not-installed\s*\{[^}]*border:\s*1px dashed var\(--sf-border\)/s)
+})
+
+test('nothing active is neutral, needs readable lists, ignores done work, counts the owner queue and respects the filter', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const idle = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: [], ownerQueue: [] })),
+    now,
+  })
+  const idleNotices = idle.dom.notices.children
+  assert.equal(idleNotices.length, 1)
+  assert.equal(hasClass(idleNotices[0], 'notice-neutral'), true)
+  assert.match(idleNotices[0].textContent, /Nothing active/)
+  assert.match(idleNotices[0].textContent, /The factory is on and has no work in progress\./)
+  assert.equal(hasClass(idle.dom.document.body, 'stale-data'), false)
+  assert.equal(idle.dom.statusLine.textContent, 'Factory status is current.')
+
+  const doneOnly = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'D-1',
+        status: 'done',
+        stage: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+      claim({
+        issue: 'R-1',
+        stage: 'released',
+        status: null,
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const donePanel = await startPanel({ payload: okPayload(doneOnly), now })
+  assert.match(donePanel.dom.notices.textContent, /Nothing active/)
+  assert.doesNotMatch(donePanel.dom.notices.textContent, /Nothing active in this repository/)
+
+  const nullClaims = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: [] })),
+    now,
+  })
+  assert.match(nullClaims.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(nullClaims.dom.notices.textContent, /Nothing active/)
+  assert.equal(nullClaims.dom.statusLine.textContent, 'Factory status is incomplete.')
+
+  const queueOnly = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [],
+        ownerQueue: [
+          {
+            type: 'decision',
+            issue: 'QQ-1',
+            title: 'Queue item',
+            since: '2026-02-01T11:00:00Z',
+            url: 'https://linear.app/example/issue/QQ-1',
+          },
+        ],
+      }),
+    ),
+    now,
+  })
+  assert.doesNotMatch(queueOnly.dom.notices.textContent, /Nothing active/)
+  assert.ok(cardByKey(queueOnly.dom.content, 'QQ-1'))
+
+  const active = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', status: 'working', stage: 'dev' }),
+      claim({ issue: 'BB-1', repository: 'beta', status: 'working', stage: 'dev' }),
+    ],
+    ownerQueue: [],
+  })
+  const model = viewModel.buildViewModel(active, 'alpha')
+  assert.equal(model.activeBeforeFilter, 2)
+  assert.equal(model.activeAfterFilter, 1)
+  for (const activeClaim of [
+    claim({ status: 'waiting-reviews', stage: 'review' }),
+    claim({ status: 'stuck', stage: 'qa' }),
+    claim({ status: 'needs-you-decision', stage: 'awaiting-approval', needsOwner: true }),
+  ]) {
+    const single = viewModel.buildViewModel(
+      baseSnapshot({ claims: [activeClaim], ownerQueue: [] }),
+      '',
+    )
+    assert.equal(single.activeBeforeFilter, 1)
+    assert.equal(single.activeAfterFilter, 1)
+  }
+
+  const onlyAlphaActive = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', repository: 'alpha', status: 'working', stage: 'dev' })],
+    ownerQueue: [],
+  })
+  const hidden = await startPanel({ payload: okPayload(onlyAlphaActive), now })
+  hidden.dom.select.value = 'beta'
+  hidden.dom.select.dispatchEvent('change')
+  assert.match(hidden.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.doesNotMatch(
+    hidden.dom.notices.textContent,
+    /The factory is on and has no work in progress\./,
+  )
+  hidden.dom.select.value = ''
+  hidden.dom.select.dispatchEvent('change')
+  assert.doesNotMatch(hidden.dom.notices.textContent, /Nothing active/)
+})
+
+test('a failed request to the worker keeps the last snapshot marked old and bare errors show only without a snapshot', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: 'Kept ticket' })],
+  })
+  const panel = await startPanel({
+    payloads: [okPayload(snapshot), new Error('worker down')],
+    now,
+  })
+  assert.match(panel.dom.content.textContent, /AA-1/)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
+  const lastUpdatedBefore = panel.dom.lastUpdated.textContent
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.match(
+    panel.dom.notices.textContent,
+    /Out of date\. Cannot reach the plugin worker\. Showing data from /,
+  )
+  assert.equal(panel.dom.lastUpdated.textContent, lastUpdatedBefore)
+  assert.match(panel.dom.content.textContent, /AA-1/)
+  assert.equal(
+    elements(panel.dom.content).some(
+      (node) => node.tagName === 'NAV' && hasClass(node, 'muted'),
+    ),
+    true,
+  )
+
+  const bare = await startPanel({ payload: new Error('worker down'), now })
+  assert.equal(bare.dom.lastUpdated.textContent, 'Last update time unknown')
+  assert.equal(bare.dom.statusLine.textContent, 'Cannot reach the plugin worker.')
+  assert.match(bare.dom.content.textContent, /Cannot reach the plugin worker\./)
+  assert.equal(elements(bare.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(hasClass(bare.dom.document.body, 'stale-data'), false)
+})
+
+test('first load shows only Reading factory status and a refresh keeps the old marking until the answer arrives', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const first = await startPanel({ payload: 'PENDING', now })
+  assert.equal(first.dom.content.textContent, 'Reading factory status...')
+  assert.equal(first.dom.content.children.length, 1)
+  assert.equal(first.dom.lastUpdated.textContent, '')
+  assert.equal(first.dom.statusLine.textContent, 'Reading factory status...')
+  assert.equal(first.dom.notices.textContent, '')
+
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
+  const panel = await startPanel({
+    payloads: [
+      {
+        state: 'timed-out',
+        reason: 'timeout',
+        readAt: '2026-02-01T12:05:00Z',
+        snapshot: null,
+        lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+      },
+      'PENDING',
+    ],
+    now,
+  })
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  const headerBefore = panel.dom.lastUpdated.textContent
+  const noticeBefore = panel.dom.notices.textContent
+  assert.match(headerBefore, /^Last updated /)
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(panel.dom.refresh.disabled, true)
+  assert.equal(panel.dom.lastUpdated.textContent, headerBefore)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  assert.equal(panel.dom.notices.textContent, noticeBefore)
+  assert.doesNotMatch(panel.dom.content.textContent, /Reading factory status\.\.\./)
+  assert.match(panel.dom.content.textContent, /AA-1/)
+})
+
+test('the age timer updates only header, status, notices and stale marking while keeping content nodes, open groups and focus', async () => {
+  let now = Date.parse('2026-02-01T12:00:00Z')
+  const intervals = []
+  const snapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:00:00Z',
+    claims: [
+      claim({ issue: 'AA-1', title: 'Working ticket', status: 'working', stage: 'dev' }),
+      claim({
+        issue: 'D-1',
+        title: 'Done ticket',
+        status: 'done',
+        stage: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    now: function () {
+      return now
+    },
+    setInterval: function (fn, ms) {
+      intervals.push({ fn, ms })
+      return 1
+    },
+  })
+  assert.equal(intervals.length, 1)
+  assert.equal(intervals[0].ms, 30000)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  doneDetails.open = true
+  const workingTitle = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.ok(workingTitle)
+  workingTitle.focus()
+  assert.equal(panel.dom.document.activeElement, workingTitle)
+  const contentChildrenBefore = panel.dom.content.children.slice()
+  const headerBefore = panel.dom.lastUpdated.textContent
+  assert.doesNotMatch(headerBefore, /11 min ago/)
+
+  now += 11 * 60 * 1000
+  intervals[0].fn()
+  assert.notEqual(panel.dom.lastUpdated.textContent, headerBefore)
+  assert.match(panel.dom.lastUpdated.textContent, /11 min ago/)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.match(
+    panel.dom.notices.textContent,
+    /Out of date\. This data is more than 10 minutes old\./,
+  )
+  const contentChildrenAfter = panel.dom.content.children
+  assert.equal(contentChildrenAfter.length, contentChildrenBefore.length)
+  contentChildrenBefore.forEach((node, index) => {
+    assert.equal(contentChildrenAfter[index], node)
+  })
+  assert.equal(doneDetails.open, true)
+  assert.equal(panel.dom.document.activeElement, workingTitle)
+  assert.match(panel.dom.content.textContent, /AA-1/)
+})
+
+test('both side panel and wide tab show the same header, notices and stale marking', async () => {
+  const now = Date.parse('2026-02-01T12:05:00Z')
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
+  const payload = {
+    state: 'timed-out',
+    reason: 'timeout',
+    readAt: '2026-02-01T12:05:00Z',
+    snapshot: null,
+    lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+  }
+  for (const surface of ['panel', 'editor']) {
+    const panel = await startPanel({ payload, surface, now })
+    assert.match(panel.dom.lastUpdated.textContent, /^Last updated /)
+    assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+    assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
+    assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+    assert.match(
+      panel.dom.notices.textContent,
+      /Out of date\. The factory status read timed out\. Showing data from /,
+    )
+    assert.match(panel.dom.content.textContent, /AA-1/)
+    const nav = elements(panel.dom.content).find((node) => node.tagName === 'NAV')
+    assert.ok(nav)
+    assert.equal(hasClass(nav, 'muted'), true)
+    assert.equal(
+      elements(panel.dom.content).some((node) => hasClass(node, 'wide-layout')),
+      surface === 'editor',
+    )
+  }
+})
+
+test('demo variants show stale, source failed, off, not installed, nothing active and the default sample without the age rule', async () => {
+  const stale = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=stale' },
+  })
+  assert.equal(stale.dom.demoBanner.hidden, false)
+  assert.equal(stale.dom.refresh.disabled, true)
+  assert.equal(stale.dom.statusLine.textContent, 'Out of date')
+  assert.equal(stale.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.equal(hasClass(stale.dom.document.body, 'stale-data'), true)
+  assert.match(stale.dom.notices.textContent, /The factory status read timed out\./)
+  assert.match(stale.dom.notices.textContent, /Showing data from Jan 15, /)
+  assert.match(stale.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
+  assert.doesNotMatch(stale.dom.lastUpdated.textContent, /ago\)$/)
+  assert.match(stale.dom.content.textContent, /ZZ-101/)
+
+  const sourceFailed = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=source-failed' },
+  })
+  assert.equal(sourceFailed.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(sourceFailed.dom.statusLine.getAttribute('data-state'), 'warning')
+  assert.equal(hasClass(sourceFailed.dom.document.body, 'stale-data'), false)
+  assert.match(sourceFailed.dom.content.textContent, /Could not read: Factory files, Orca\./)
+  assert.doesNotMatch(sourceFailed.dom.document.body.textContent, /sample source failure/)
+  assert.match(sourceFailed.dom.content.textContent, /ZZ-101/)
+
+  const off = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=off' },
+  })
+  assert.equal(off.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(elements(off.dom.notices).some((node) => hasClass(node, 'notice-off')), true)
+  assert.match(off.dom.notices.textContent, /Factory is off/)
+  assert.match(off.dom.notices.textContent, /It will not start new work\./)
+  assert.match(off.dom.content.textContent, /ZZ-101/)
+  assert.equal(hasClass(off.dom.document.body, 'stale-data'), false)
+
+  const notInstalled = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=not-installed' },
+  })
+  assert.equal(notInstalled.dom.lastUpdated.textContent, 'Last update time unknown')
+  assert.equal(
+    elements(notInstalled.dom.notices).some((node) =>
+      hasClass(node, 'notice-not-installed'),
+    ),
+    true,
+  )
+  assert.match(notInstalled.dom.notices.textContent, /Factory not installed/)
+  assert.match(
+    notInstalled.dom.notices.textContent,
+    /Its status command was not found\. The factory may be missing or too old for this dashboard\./,
+  )
+  assert.equal(elements(notInstalled.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(cardsIn(notInstalled.dom.content).length, 0)
+  assert.equal(hasClass(notInstalled.dom.document.body, 'stale-data'), false)
+
+  const nothingActive = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=nothing-active' },
+  })
+  assert.equal(
+    elements(nothingActive.dom.notices).some((node) => hasClass(node, 'notice-neutral')),
+    true,
+  )
+  assert.match(nothingActive.dom.notices.textContent, /Nothing active/)
+  assert.match(
+    nothingActive.dom.notices.textContent,
+    /The factory is on and has no work in progress\./,
+  )
+  assert.doesNotMatch(nothingActive.dom.content.textContent, /ZZ-101/)
+  assert.equal(hasClass(nothingActive.dom.document.body, 'stale-data'), false)
+
+  const demo = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1' },
+  })
+  assert.equal(demo.dom.statusLine.textContent, 'Factory status is current.')
+  assert.match(demo.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
+  assert.doesNotMatch(demo.dom.lastUpdated.textContent, /ago\)$/)
+  assert.equal(hasClass(demo.dom.document.body, 'stale-data'), false)
+  assert.match(demo.dom.content.textContent, /ZZ-101/)
+
+  const wideStale = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&state=stale' },
+  })
+  assert.equal(
+    elements(wideStale.dom.content).some((node) => hasClass(node, 'wide-layout')),
+    true,
+  )
+  assert.equal(hasClass(wideStale.dom.document.body, 'stale-data'), true)
+  assert.match(wideStale.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
 })
