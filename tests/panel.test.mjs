@@ -3182,6 +3182,50 @@ test('the age timer updates only header, status, notices and stale marking while
   assert.match(panel.dom.content.textContent, /AA-1/)
 })
 
+test('the role=status line is written only when its text or state changes across a timer tick', async () => {
+  let now = Date.parse('2026-02-01T12:00:00Z')
+  const intervals = []
+  const panel = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })),
+    now: function () {
+      return now
+    },
+    setInterval: function (fn, ms) {
+      intervals.push({ fn, ms })
+      return 1
+    },
+  })
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'ok')
+  const descriptor = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(panel.dom.statusLine),
+    'textContent',
+  )
+  let writes = 0
+  Object.defineProperty(panel.dom.statusLine, 'textContent', {
+    configurable: true,
+    get: function () {
+      return descriptor.get.call(this)
+    },
+    set: function (value) {
+      writes += 1
+      descriptor.set.call(this, value)
+    },
+  })
+  now += 30 * 1000
+  intervals[0].fn()
+  assert.equal(writes, 0)
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is current.')
+  now += 11 * 60 * 1000
+  intervals[0].fn()
+  assert.equal(writes, 1)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
+  now += 30 * 1000
+  intervals[0].fn()
+  assert.equal(writes, 1)
+})
+
 test('both side panel and wide tab show the same header, notices and stale marking', async () => {
   const now = Date.parse('2026-02-01T12:05:00Z')
   const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })

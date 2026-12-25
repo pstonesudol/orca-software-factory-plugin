@@ -1418,9 +1418,12 @@
         }
 
         function setStatus(message, state) {
-          statusLine.textContent = message
-          if (state) statusLine.setAttribute('data-state', state)
-          else statusLine.removeAttribute('data-state')
+          if (statusLine.textContent !== message) statusLine.textContent = message
+          var nextState = state ? String(state) : null
+          if (statusLine.getAttribute('data-state') !== nextState) {
+            if (nextState) statusLine.setAttribute('data-state', nextState)
+            else statusLine.removeAttribute('data-state')
+          }
         }
 
         function setBusy(value) {
@@ -1552,7 +1555,9 @@
 
         function applyFreshnessView(freshness, model) {
           currentFreshness = freshness
-          if (lastUpdatedLine) lastUpdatedLine.textContent = freshness.lastUpdateText
+          if (lastUpdatedLine && lastUpdatedLine.textContent !== freshness.lastUpdateText) {
+            lastUpdatedLine.textContent = freshness.lastUpdateText
+          }
           setStatus(freshness.statusText, freshness.statusTone)
           renderNotices(freshness, model)
           document.body.classList.toggle('stale-data', freshness.stale === true)
