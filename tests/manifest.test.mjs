@@ -14,7 +14,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
 
   assert.equal(manifest.manifestVersion, 2)
   assert.equal(manifest.id, 'software-factory')
-  assert.equal(manifest.version, '0.6.0')
+  assert.equal(manifest.version, '0.7.0')
   assert.equal(manifest.engines.orca, '>=1.4.248')
   assert.equal(manifest.execution, 'trusted-worker')
   assert.equal(manifest.main, 'worker/index.mjs')
@@ -113,6 +113,7 @@ test('worker files import only Node built-ins from the allowed list and their ow
     'worker/run-status.mjs',
     'worker/shape.mjs',
     'worker/status-bar.mjs',
+    'worker/titles.mjs',
   ]) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     const specifiers = [
@@ -123,6 +124,9 @@ test('worker files import only Node built-ins from the allowed list and their ow
         specifier.startsWith('./') || allowed.has(specifier),
         `${file} imports a disallowed package: ${specifier}`,
       )
+    }
+    if (file === 'worker/titles.mjs') {
+      assert.deepEqual(specifiers, [], 'worker/titles.mjs imports no Node built-in at all')
     }
     assert.doesNotMatch(source, /\bimport\s*\(/)
     assert.doesNotMatch(source, /\brequire\s*\(/)
