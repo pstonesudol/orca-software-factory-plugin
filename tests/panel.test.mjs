@@ -1052,9 +1052,10 @@ test('disabled button text meets 4.5 to 1 contrast after its opacity in light an
 })
 
 test('narrow layout rules prevent sideways scrolling at 320 pixels', () => {
-  assert.match(styleSource, /html,\s*body\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*hidden/s)
+  assert.match(styleSource, /html,\s*body\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*visible/s)
   assert.doesNotMatch(styleSource, /white-space:\s*nowrap/i)
   assert.doesNotMatch(styleSource, /overflow-x:\s*auto/i)
+  assert.doesNotMatch(styleSource, /overflow-x:\s*hidden/i)
   assert.doesNotMatch(html, /<table\b/i)
   const minWidths = Array.from(styleSource.matchAll(/min-width:\s*(\d+)px/g)).map((match) =>
     Number(match[1]),
@@ -1069,6 +1070,16 @@ test('narrow layout rules prevent sideways scrolling at 320 pixels', () => {
     styleSource,
     /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(92px,\s*1fr\)\)/,
   )
+})
+
+test('html and body keep visible overflow so the sticky header stays pinned while the page scrolls', () => {
+  const rootRule = styleSource.match(/html,\s*body\s*\{([^}]*)\}/s)
+  assert.ok(rootRule, 'html and body rule is present')
+  assert.match(rootRule[1], /overflow-x:\s*visible/)
+  assert.doesNotMatch(rootRule[1], /overflow-x:\s*(?:hidden|auto|scroll)/)
+  const headerRule = tokenBlock(styleSource, 'header {')
+  assert.match(headerRule, /position:\s*sticky/)
+  assert.match(headerRule, /top:\s*0/)
 })
 
 test('unavailable claims, stale last good snapshots, and failed first reads render their states', async () => {
