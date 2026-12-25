@@ -606,6 +606,188 @@ test('a matched claim in another repository counts as hidden under a repository 
   assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
 })
 
+test('an owner queue item whose only claim is done or released in another repository counts once as hidden', async () => {
+  for (const terminalClaim of [
+    claim({
+      issue: 'BB-1',
+      repository: 'beta',
+      stage: 'done',
+      status: 'done',
+      needsOwner: false,
+    }),
+    claim({
+      issue: 'BB-1',
+      repository: 'beta',
+      stage: 'released',
+      status: null,
+      needsOwner: false,
+    }),
+  ]) {
+    const snapshot = baseSnapshot({
+      claims: [
+        claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
+        terminalClaim,
+      ],
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: 'BB-1',
+          title: 'Beta decision',
+          since: '2026-02-01T11:00:00Z',
+          url: 'https://linear.app/example/issue/BB-1',
+        },
+      ],
+    })
+    const panel = await startPanel({ payload: okPayload(snapshot) })
+    const select = panel.dom.select
+    select.value = 'alpha'
+    select.dispatchEvent('change')
+    assert.ok(cardByKey(panel.dom.content, 'AA-1'))
+    assert.equal(cardByKey(panel.dom.content, 'BB-1'), undefined)
+    assert.doesNotMatch(panel.dom.content.textContent, /Beta decision/)
+    assert.match(
+      panel.dom.content.textContent,
+      /1 owner queue item is hidden by the repository filter\./,
+    )
+    assert.doesNotMatch(panel.dom.content.textContent, /2 owner queue items/)
+  }
+})
+
+test('two owner queue entries for one issue with a claim in another repository count as one hidden item', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BB-1', repository: 'beta', stage: 'qa', status: 'working' }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'BB-1',
+        title: 'Beta decision',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/BB-1',
+      },
+      {
+        type: 'approve-merge',
+        issue: 'BB-1',
+        title: 'Beta approval',
+        since: '2026-02-01T11:05:00Z',
+        url: 'https://linear.app/example/issue/BB-1',
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const select = panel.dom.select
+  select.value = 'alpha'
+  select.dispatchEvent('change')
+  assert.ok(cardByKey(panel.dom.content, 'AA-1'))
+  assert.equal(cardByKey(panel.dom.content, 'BB-1'), undefined)
+  assert.doesNotMatch(panel.dom.content.textContent, /Beta decision|Beta approval/)
+  assert.match(
+    panel.dom.content.textContent,
+    /1 owner queue item is hidden by the repository filter\./,
+  )
+  assert.doesNotMatch(panel.dom.content.textContent, /2 owner queue items are hidden/)
+})
+
+test('an owner queue item without a usable issue is hidden under a filter and shown as a card without one', async () => {
+  for (const unusableIssue of [null, '', 73]) {
+    const snapshot = baseSnapshot({
+      claims: [],
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: unusableIssue,
+          title: 'Unkeyed queue item',
+          since: '2026-02-01T11:00:00Z',
+          url: null,
+        },
+      ],
+    })
+    const panel = await startPanel({ payload: okPayload(snapshot) })
+    const select = panel.dom.select
+    assert.equal(cardsIn(panel.dom.content).length, 1)
+    assert.match(panel.dom.content.textContent, /Unkeyed queue item/)
+    assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+
+    select.value = 'beta'
+    select.dispatchEvent('change')
+    assert.equal(cardsIn(panel.dom.content).length, 0)
+    assert.doesNotMatch(panel.dom.content.textContent, /Unkeyed queue item/)
+    assert.match(
+      panel.dom.content.textContent,
+      /1 owner queue item is hidden by the repository filter\./,
+    )
+  }
+})
+
+test('hidden items note and Nothing active in this repository appear together', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'AA-1',
+        title: 'Alpha decision',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/AA-1',
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const select = panel.dom.select
+  select.value = 'beta'
+  select.dispatchEvent('change')
+  assert.match(panel.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(
+    panel.dom.content.textContent,
+    /1 owner queue item is hidden by the repository filter\./,
+  )
+  assert.equal(cardsIn(panel.dom.content).length, 0)
+  assert.doesNotMatch(panel.dom.content.textContent, /AA-1/)
+})
+
+test('an unreadable owner queue says so while readable claims still show tickets', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+      }),
+    ],
+    ownerQueue: null,
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.match(panel.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(panel.dom.content.textContent, /Tickets unavailable/)
+  assert.ok(cardByKey(panel.dom.content, 'AA-1'))
+  assert.equal(cardsIn(panel.dom.content).length, 1)
+
+  const empty = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })],
+        ownerQueue: [],
+      }),
+    ),
+  })
+  assert.doesNotMatch(empty.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(empty.dom.content.textContent, /Tickets unavailable/)
+  assert.ok(cardByKey(empty.dom.content, 'AA-1'))
+
+  const unreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: null })),
+  })
+  assert.match(unreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(unreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.equal(unreadable.dom.statusLine.textContent, 'Factory status is incomplete.')
+})
+
 test('factory line has six steps with keys and counts, and finished or unknown stages sit nowhere', async () => {
   const snapshot = baseSnapshot({
     claims: [

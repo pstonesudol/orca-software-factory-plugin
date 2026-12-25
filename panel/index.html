@@ -1661,6 +1661,10 @@
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
+          } else if (model.ownerQueueReadable === false) {
+            var ownerQueueUnavailable = el('div', 'state-message')
+            ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
+            target.appendChild(ownerQueueUnavailable)
           }
 
           model.groups.forEach(function (group) {
