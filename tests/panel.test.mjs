@@ -749,6 +749,45 @@ test('hidden items note and Nothing active in this repository appear together', 
   assert.doesNotMatch(panel.dom.content.textContent, /AA-1/)
 })
 
+test('an unreadable owner queue says so while readable claims still show tickets', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+      }),
+    ],
+    ownerQueue: null,
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.match(panel.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(panel.dom.content.textContent, /Tickets unavailable/)
+  assert.ok(cardByKey(panel.dom.content, 'AA-1'))
+  assert.equal(cardsIn(panel.dom.content).length, 1)
+
+  const empty = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })],
+        ownerQueue: [],
+      }),
+    ),
+  })
+  assert.doesNotMatch(empty.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(empty.dom.content.textContent, /Tickets unavailable/)
+  assert.ok(cardByKey(empty.dom.content, 'AA-1'))
+
+  const unreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: null })),
+  })
+  assert.match(unreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(unreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.equal(unreadable.dom.statusLine.textContent, 'Factory status is incomplete.')
+})
+
 test('factory line has six steps with keys and counts, and finished or unknown stages sit nowhere', async () => {
   const snapshot = baseSnapshot({
     claims: [
