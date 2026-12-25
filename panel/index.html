@@ -131,7 +131,7 @@
         cursor: pointer;
       }
       button:disabled {
-        opacity: 0.55;
+        color: var(--sf-muted);
         cursor: default;
       }
       button.link {
@@ -222,6 +222,125 @@
         font-weight: 500;
         overflow-wrap: anywhere;
       }
+      button.title {
+        display: block;
+        width: 100%;
+        padding: 0;
+        border: 0;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .wide-tab-row {
+        margin: 0 0 10px;
+      }
+      .wide-tab-message {
+        margin-top: 4px;
+        color: var(--sf-muted);
+        font-size: 11px;
+      }
+      .wide-tab-message[data-state='error'] {
+        color: var(--sf-warn);
+      }
+      .wide-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 12px;
+        align-items: start;
+      }
+      .list-pane,
+      .details-pane,
+      .details {
+        min-width: 0;
+      }
+      .details-back-row {
+        margin-bottom: 8px;
+      }
+      .details {
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+      .details-meta {
+        margin-bottom: 2px;
+        color: var(--sf-muted);
+        font-size: 11px;
+      }
+      .details-title {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .owner-box {
+        margin: 8px 0 12px;
+        padding: 10px;
+        border: 1px solid var(--sf-border);
+        border-radius: 8px;
+        background: var(--sf-surface);
+      }
+      .owner-box.needs-owner {
+        border-color: var(--sf-accent);
+      }
+      .owner-action {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .detail-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        margin-top: 8px;
+      }
+      .roles {
+        margin: 8px 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+      }
+      .role-entry {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
+      }
+      .role-entry-current .role-label {
+        font-weight: 600;
+      }
+      .role-label {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .role-time {
+        flex: 0 0 auto;
+        max-width: 50%;
+        text-align: right;
+        color: var(--sf-muted);
+        font-size: 11px;
+      }
+      .earlier-total {
+        margin-top: 6px;
+        color: var(--sf-muted);
+        font-size: 12px;
+      }
+      .role-note {
+        margin-top: 6px;
+      }
+      .workspace-info {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+        display: grid;
+        gap: 2px;
+        font-size: 12px;
+      }
+      .details-placeholder {
+        padding: 10px;
+        border: 1px dashed var(--sf-border);
+        border-radius: 8px;
+      }
       .meta,
       .role-line {
         font-size: 11px;
@@ -262,6 +381,11 @@
         border: 1px solid var(--sf-border);
         border-radius: 6px;
         background: var(--sf-surface);
+      }
+      @media (max-width: 720px) {
+        .wide-layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
       }
       @media (max-width: 420px) {
         body {
@@ -430,6 +554,210 @@
           return role + ' has it, not running'
         }
 
+        var ROLE_ORDER = ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer']
+
+        var ROLE_STAGE_KEYS = {
+          architect: 'Architect',
+          triage: 'Architect',
+          claimed: 'Architect',
+          spec: 'Spec Validator',
+          dev: 'Developer',
+          fix: 'Developer',
+          'pr-maintenance': 'Developer',
+          qa: 'QA Validator',
+          review: 'Code Reviewer',
+        }
+
+        var STAGE_CURRENT_ROLE = {
+          claimed: 'Architect',
+          triage: 'Architect',
+          architect: 'Architect',
+          spec: 'Spec Validator',
+          dev: 'Developer',
+          fix: 'Developer',
+          'pr-maintenance': 'Developer',
+          qa: 'QA Validator',
+          review: 'Code Reviewer',
+          'ci-wait': 'Code Reviewer',
+          'awaiting-approval': 'You',
+          'merge-queue': 'You',
+          merging: 'You',
+          done: null,
+        }
+
+        function vmTimeMs(value) {
+          if (!vmIsText(value)) return null
+          var ms = Date.parse(value)
+          return isFinite(ms) ? ms : null
+        }
+
+        function vmDuration(ms) {
+          if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) return null
+          var totalMinutes = Math.floor(ms / 60000)
+          if (totalMinutes < 60) return totalMinutes + ' m'
+          var hours = Math.floor(totalMinutes / 60)
+          var minutes = totalMinutes % 60
+          if (minutes === 0) return hours + ' h'
+          return hours + ' h ' + minutes + ' m'
+        }
+
+        function vmRoleStarts(snapshot, key) {
+          var starts = {}
+          if (!vmIsText(key)) return starts
+          var recent = snapshot && Array.isArray(snapshot.recent) ? snapshot.recent : []
+          recent.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            if (item.type !== 'worker_start' || item.issue !== key) return
+            if (!vmIsText(item.stage) || !Object.prototype.hasOwnProperty.call(ROLE_STAGE_KEYS, item.stage)) {
+              return
+            }
+            var role = ROLE_STAGE_KEYS[item.stage]
+            var ms = vmTimeMs(item.time)
+            if (ms === null) return
+            if (!Object.prototype.hasOwnProperty.call(starts, role) || ms < starts[role]) {
+              starts[role] = ms
+            }
+          })
+          return starts
+        }
+
+        function vmRolesBefore(stage, approved) {
+          if (stage === 'claimed' || stage === 'triage' || stage === 'architect') return []
+          if (stage === 'spec') return ['Architect']
+          if (stage === 'dev' || stage === 'fix' || stage === 'pr-maintenance') {
+            return ['Architect', 'Spec Validator']
+          }
+          if (stage === 'qa') return ['Architect', 'Spec Validator', 'Developer']
+          if (stage === 'review') return ['Architect', 'Spec Validator', 'Developer', 'QA Validator']
+          if (stage === 'ci-wait') {
+            var waitRoles = ['Architect', 'Spec Validator', 'Developer', 'QA Validator']
+            if (approved === true) waitRoles.push('Code Reviewer')
+            return waitRoles
+          }
+          if (
+            stage === 'awaiting-approval' ||
+            stage === 'merge-queue' ||
+            stage === 'merging' ||
+            stage === 'done'
+          ) {
+            return ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer']
+          }
+          return null
+        }
+
+        function buildTicketRoles(snapshot, ticket) {
+          var t = ticket && typeof ticket === 'object' ? ticket : {}
+          var stage = vmIsText(t.stage) ? t.stage : null
+          var kind = vmIsText(t.kind) ? t.kind : null
+          var skipped = Array.isArray(t.skipped) ? t.skipped : []
+          var skipSpec = skipped.indexOf('spec') !== -1
+          var order = ROLE_ORDER.filter(function (role) {
+            return !(role === 'Spec Validator' && skipSpec)
+          })
+          var earlier = null
+          var limitedHistory = false
+          if (kind !== 'impl' || stage === null || stage === 'released') {
+            limitedHistory = true
+          } else {
+            earlier = vmRolesBefore(stage, t.reviewApproved === true)
+            if (earlier === null) limitedHistory = true
+          }
+          var entries = []
+          if (limitedHistory) {
+            if (t.hasWorker === true) {
+              entries.push({
+                role: vmIsText(t.workerRole) ? t.workerRole : null,
+                label: vmTextOr(t.roleLine, 'No one is working on it'),
+                current: true,
+                time: null,
+              })
+            }
+          } else {
+            var currentRole = null
+            var currentLabel = 'You'
+            if (stage !== 'awaiting-approval') {
+              currentRole = vmIsText(t.workerRole)
+                ? t.workerRole
+                : Object.prototype.hasOwnProperty.call(STAGE_CURRENT_ROLE, stage)
+                  ? STAGE_CURRENT_ROLE[stage]
+                  : null
+              currentLabel = vmTextOr(t.roleLine, 'No one is working on it')
+            } else {
+              currentRole = 'You'
+            }
+            var currentEntry = null
+            var dedupeWithWorker = t.hasWorker === true || vmIsText(t.workerRole)
+            order.forEach(function (role) {
+              if (earlier.indexOf(role) === -1) return
+              if (dedupeWithWorker && currentRole !== null && role === currentRole) {
+                currentEntry = { role: role, label: currentLabel, current: true, time: null }
+                entries.push(currentEntry)
+                return
+              }
+              entries.push({ role: role, label: role, current: false, time: null })
+            })
+            if (!currentEntry) {
+              entries.push({
+                role: currentRole,
+                label: currentLabel,
+                current: true,
+                time: null,
+              })
+            }
+          }
+          var starts = vmRoleStarts(snapshot, t.key)
+          var generatedMs = vmTimeMs(snapshot && snapshot.generatedAt)
+          var stageStartMs = vmTimeMs(t.stageStartedAt)
+          entries.forEach(function (entry, index) {
+            if (entry.current) {
+              var hasWaiting = t.waitingSince !== null && t.waitingSince !== undefined
+              var startMs = hasWaiting ? vmTimeMs(t.waitingSince) : stageStartMs
+              if (generatedMs !== null && startMs !== null && generatedMs >= startMs) {
+                var duration = vmDuration(generatedMs - startMs)
+                if (duration !== null) entry.time = duration + ' so far'
+              }
+              return
+            }
+            var next = entries[index + 1]
+            if (!next) return
+            if (!Object.prototype.hasOwnProperty.call(starts, entry.role)) return
+            var ownStartMs = starts[entry.role]
+            var nextStartMs = null
+            if (next.current) {
+              var nextIsLast = index + 1 === entries.length - 1
+              if (nextIsLast) {
+                nextStartMs = stageStartMs
+              } else if (Object.prototype.hasOwnProperty.call(starts, next.role)) {
+                nextStartMs = starts[next.role]
+              }
+            } else if (Object.prototype.hasOwnProperty.call(starts, next.role)) {
+              nextStartMs = starts[next.role]
+            }
+            if (nextStartMs === null || nextStartMs < ownStartMs) return
+            var span = vmDuration(nextStartMs - ownStartMs)
+            if (span !== null) entry.time = 'estimated ' + span
+          })
+          var total = null
+          if (
+            !limitedHistory &&
+            entries.some(function (entry) {
+              return !entry.current
+            })
+          ) {
+            var startedMs = vmTimeMs(t.startedAt)
+            if (startedMs !== null && stageStartMs !== null && stageStartMs >= startedMs) {
+              var earlierSpan = vmDuration(stageStartMs - startedMs)
+              if (earlierSpan !== null) total = 'Earlier steps: estimated ' + earlierSpan
+            }
+          }
+          return {
+            entries: entries,
+            earlierTotal: total,
+            earlierStepsNote: limitedHistory ? 'Earlier steps are not recorded.' : null,
+            note: 'Each role is listed once. Repeated rounds are not shown.',
+          }
+        }
+
         function queueWord(type) {
           if (type === 'approve-merge') return 'Approve the merge'
           if (type === 'decision') return 'Needs a decision'
@@ -505,12 +833,26 @@
               status: vmIsText(claim.status) ? claim.status : null,
               word: wordForClaim(claim),
               roleLine: roleLine(claim),
-              needsOwner: claim.needsOwner === true,
+              needsOwner: groupKey === 'needs-you',
               issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
               prNumber:
                 pr.number !== null && pr.number !== undefined ? pr.number : null,
               prUrl: vmIsText(pr.url) ? pr.url : null,
               fromOwnerQueue: false,
+              selectable: vmIsText(claim.issue),
+              kind: vmIsText(claim.kind) ? claim.kind : null,
+              ownerAction: vmIsText(claim.ownerAction) ? claim.ownerAction : null,
+              skipped: Array.isArray(claim.skipped) ? claim.skipped.slice() : [],
+              startedAt: vmIsText(claim.startedAt) ? claim.startedAt : null,
+              stageStartedAt: vmIsText(claim.stageStartedAt) ? claim.stageStartedAt : null,
+              waitingSince: vmIsText(claim.waitingSince) ? claim.waitingSince : null,
+              reviewApproved: !!(claim.review && claim.review.approved === true),
+              workspaceName:
+                claim.workspace && vmIsText(claim.workspace.name) ? claim.workspace.name : null,
+              branch: claim.workspace && vmIsText(claim.workspace.branch) ? claim.workspace.branch : null,
+              workerRole:
+                claim.worker && vmIsText(claim.worker.role) ? roleDisplayName(claim.worker.role) : null,
+              hasWorker: !!(claim.worker && vmIsText(claim.worker.role)),
             }
             buckets[groupKey].push(ticket)
             if (vmIsText(claim.issue)) claimTickets[claim.issue] = ticket
@@ -571,6 +913,18 @@
               prNumber: null,
               prUrl: null,
               fromOwnerQueue: true,
+              selectable: vmIsText(item.issue),
+              kind: null,
+              ownerAction: null,
+              skipped: [],
+              startedAt: null,
+              stageStartedAt: null,
+              waitingSince: null,
+              reviewApproved: false,
+              workspaceName: null,
+              branch: null,
+              workerRole: null,
+              hasWorker: false,
             })
           })
 
@@ -693,6 +1047,16 @@
         var repoFilter = ''
         var currentSnapshot = null
         var currentStaleReadAt = null
+        var currentSurface = 'panel'
+        var selectedKey = null
+        var savedOpenGroups = {}
+        var pendingFocus = null
+        var tabBusy = false
+        var tabMessage = ''
+        var tabMessageState = null
+        var tabMessageNode = null
+        var tabButtonNode = null
+        var editorDocumentRequested = false
 
         function setStatus(message, state) {
           statusLine.textContent = message
@@ -709,6 +1073,8 @@
           clear(content)
           currentSnapshot = null
           currentStaleReadAt = null
+          tabMessageNode = null
+          tabButtonNode = null
           if (filterRow) filterRow.hidden = true
           var box = el('div', 'state-message')
           box.appendChild(el('p', null, message))
@@ -779,7 +1145,17 @@
           card.appendChild(top)
 
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
-          card.appendChild(el('p', titleClass, ticket.title))
+          if (ticket.selectable === true) {
+            var titleButton = el('button', titleClass, ticket.title)
+            titleButton.type = 'button'
+            titleButton.setAttribute('data-focus-id', 'title|' + ticket.key)
+            titleButton.addEventListener('click', function () {
+              chooseTicket(ticket.key)
+            })
+            card.appendChild(titleButton)
+          } else {
+            card.appendChild(el('p', titleClass, ticket.title))
+          }
 
           var metaParts = []
           if (isText(ticket.repository)) metaParts.push(ticket.repository)
@@ -793,9 +1169,245 @@
           if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
             card.appendChild(linkButton('PR #' + ticket.prNumber, ticket.prUrl, prAllowedHosts))
           } else if (isText(ticket.prUrl)) {
-            card.appendChild(linkButton('Pull request', ticket.prUrl, ALLOWED_HOSTS.pr))
+            card.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
           }
           return card
+        }
+
+        function findModelTicket(model, key) {
+          if (!isText(key) || !model || !Array.isArray(model.groups)) return null
+          for (var g = 0; g < model.groups.length; g += 1) {
+            var tickets = model.groups[g].tickets || []
+            for (var t = 0; t < tickets.length; t += 1) {
+              if (tickets[t] && tickets[t].selectable === true && tickets[t].key === key) {
+                return tickets[t]
+              }
+            }
+          }
+          return null
+        }
+
+        function renderNav(target, model) {
+          var nav = el('nav', 'line')
+          nav.setAttribute('aria-label', 'Factory line')
+          var stepList = el('ol', 'steps')
+          model.steps.forEach(function (step) {
+            var item = el('li', 'step' + (step.count > 0 ? ' step-active' : ''))
+            item.setAttribute('data-step', step.name)
+            item.appendChild(el('span', 'step-name', step.name))
+            item.appendChild(el('span', 'step-count', String(step.count)))
+            if (step.keys.length > 0) {
+              item.appendChild(el('span', 'step-keys', step.keys.join(', ')))
+            }
+            stepList.appendChild(item)
+          })
+          nav.appendChild(stepList)
+          target.appendChild(nav)
+        }
+
+        function renderListInto(target, model, prAllowedHosts, openGroups) {
+          if (model.ticketsUnavailable) {
+            var unavailable = el('div', 'state-message')
+            unavailable.appendChild(el('p', null, 'Tickets unavailable'))
+            target.appendChild(unavailable)
+          }
+
+          model.groups.forEach(function (group) {
+            if (group.collapsed) {
+              var details = document.createElement('details')
+              details.className = 'group group-' + group.key
+              details.setAttribute('data-group', group.key)
+              if (openGroups[group.key]) details.open = true
+              var summary = el('summary', null, group.title + ' (' + group.tickets.length + ')')
+              summary.setAttribute('data-focus-id', 'summary|' + group.key)
+              details.appendChild(summary)
+              details.appendChild(renderTicketList(group, prAllowedHosts))
+              target.appendChild(details)
+              return
+            }
+            var section = document.createElement('section')
+            section.className = 'group group-' + group.key
+            var headingClass = 'group-heading'
+            if (group.tone === 'owner') headingClass += ' tone-owner'
+            if (group.tone === 'alert') headingClass += ' tone-alert'
+            section.appendChild(el('h2', headingClass, group.title))
+            section.appendChild(renderTicketList(group, prAllowedHosts))
+            target.appendChild(section)
+          })
+
+          if (model.ownerQueueHidden > 0) {
+            var count = model.ownerQueueHidden
+            target.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                count +
+                  ' owner queue ' +
+                  (count === 1 ? 'item is' : 'items are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
+        }
+
+        function wideTabMessageFor(state) {
+          if (state === 'missing-command') {
+            return "The wide tab could not open because Orca's command was not found."
+          }
+          if (state === 'timed-out') {
+            return 'Orca did not answer in time. Try again.'
+          }
+          if (state === 'opened') return 'Opened the wide tab.'
+          return 'Orca did not open the wide tab. Show a workspace in Orca, then try again.'
+        }
+
+        function updateTabMessage() {
+          if (tabMessageNode) {
+            tabMessageNode.textContent = tabMessage
+            if (tabMessageState) tabMessageNode.setAttribute('data-state', tabMessageState)
+            else tabMessageNode.removeAttribute('data-state')
+          }
+          if (tabButtonNode) tabButtonNode.disabled = tabBusy
+        }
+
+        function requestOpenTab() {
+          if (tabBusy) return
+          tabBusy = true
+          tabMessage = 'Opening the wide tab...'
+          tabMessageState = null
+          updateTabMessage()
+          function finish(state) {
+            tabBusy = false
+            tabMessage = wideTabMessageFor(state)
+            tabMessageState = state === 'opened' ? null : 'error'
+            updateTabMessage()
+          }
+          var request
+          try {
+            if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+              finish('refused')
+              return
+            }
+            request = window.orca.plugin.request('tab.open', null, { timeoutMs: 15000 })
+          } catch (error) {
+            finish('refused')
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              var state =
+                result && typeof result === 'object'
+                  ? result.state
+                  : typeof result === 'string'
+                    ? result
+                    : 'refused'
+              finish(isText(state) ? state : 'refused')
+            })
+            .catch(function () {
+              finish('refused')
+            })
+        }
+
+        function renderWideTabRow() {
+          var row = el('div', 'wide-tab-row')
+          var button = el('button', 'wide-tab-button', 'Open the wide tab')
+          button.type = 'button'
+          button.setAttribute('data-focus-id', 'wide-tab-button')
+          if (tabBusy) button.disabled = true
+          button.addEventListener('click', function () {
+            requestOpenTab()
+          })
+          row.appendChild(button)
+          var message = el('p', 'wide-tab-message', tabMessage)
+          message.setAttribute('role', 'status')
+          if (tabMessageState) message.setAttribute('data-state', tabMessageState)
+          row.appendChild(message)
+          content.appendChild(row)
+          tabButtonNode = button
+          tabMessageNode = message
+        }
+
+        function renderBackButton(key) {
+          var row = el('div', 'details-back-row')
+          var back = el('button', 'back-button', 'Back to the list')
+          back.type = 'button'
+          back.setAttribute('data-focus-id', 'back|' + key)
+          back.addEventListener('click', function () {
+            returnToList()
+          })
+          row.appendChild(back)
+          return row
+        }
+
+        function renderDetails(ticket, prAllowedHosts, snapshot) {
+          var container = el('div', 'details')
+          container.setAttribute('data-ticket', ticket.key)
+          var meta = isText(ticket.repository) ? ticket.key + ', ' + ticket.repository : ticket.key
+          container.appendChild(el('p', 'details-meta', meta))
+          var titleClass = 'details-title' + (ticket.titleMuted ? ' muted' : '')
+          container.appendChild(el('h2', titleClass, ticket.title))
+
+          var box = el('div', 'owner-box' + (ticket.needsOwner ? ' needs-owner' : ' nothing-needed'))
+          var ownerText = ticket.needsOwner
+            ? isText(ticket.ownerAction)
+              ? ticket.ownerAction
+              : 'Needs you'
+            : 'Nothing needs you'
+          box.appendChild(el('p', 'owner-action', ownerText))
+          var links = el('div', 'detail-links')
+          if (isText(ticket.issueUrl)) {
+            links.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+          }
+          if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
+            links.appendChild(
+              linkButton('Open pull request #' + ticket.prNumber, ticket.prUrl, prAllowedHosts),
+            )
+          } else if (isText(ticket.prUrl)) {
+            links.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
+          }
+          if (links.childNodes.length > 0) box.appendChild(links)
+          container.appendChild(box)
+
+          var roles = buildTicketRoles(snapshot, ticket)
+          if (roles.entries.length > 0) {
+            var roleList = el('ol', 'roles')
+            roles.entries.forEach(function (entry) {
+              var item = el('li', 'role-entry' + (entry.current ? ' role-entry-current' : ''))
+              item.appendChild(el('span', 'role-label', entry.label))
+              if (isText(entry.time)) item.appendChild(el('span', 'role-time', entry.time))
+              roleList.appendChild(item)
+            })
+            container.appendChild(roleList)
+          }
+          if (isText(roles.earlierTotal)) {
+            container.appendChild(el('p', 'earlier-total', roles.earlierTotal))
+          }
+          if (isText(roles.earlierStepsNote)) {
+            container.appendChild(el('p', 'muted small role-note', roles.earlierStepsNote))
+          }
+          container.appendChild(el('p', 'muted small role-note', roles.note))
+
+          if (isText(ticket.workspaceName) || isText(ticket.branch)) {
+            var info = el('div', 'workspace-info')
+            info.appendChild(el('p', null, 'Workspace ' + textOr(ticket.workspaceName, 'Not recorded')))
+            info.appendChild(el('p', null, 'Branch ' + textOr(ticket.branch, 'Not recorded')))
+            container.appendChild(info)
+          }
+          return container
+        }
+
+        function chooseTicket(key) {
+          if (!isText(key)) return
+          selectedKey = key
+          if (currentSurface === 'panel') pendingFocus = 'back|' + key
+          if (currentSnapshot !== null) renderSnapshot(currentSnapshot, currentStaleReadAt)
+        }
+
+        function returnToList() {
+          var key = selectedKey
+          selectedKey = null
+          pendingFocus = isText(key) ? 'title|' + key : null
+          if (currentSnapshot !== null) renderSnapshot(currentSnapshot, currentStaleReadAt)
         }
 
         function focusedLinkId() {
@@ -821,24 +1433,45 @@
           return null
         }
 
+        function collectOpenGroups(node, open) {
+          var children = node && node.childNodes ? node.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var child = children[index]
+            if (child && child.tagName === 'DETAILS') {
+              var key = child.getAttribute('data-group')
+              if (key) open[key] = child.open === true || child.hasAttribute('open')
+            }
+            collectOpenGroups(child, open)
+          }
+        }
+
+        function containsClass(node, name) {
+          if (!node) return false
+          if (node.nodeType === 1 && typeof node.classList === 'object' && node.classList.contains(name)) {
+            return true
+          }
+          var children = node.childNodes ? node.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            if (containsClass(children[index], name)) return true
+          }
+          return false
+        }
+
         function captureOpenGroups() {
           var open = {}
-          var children = content.childNodes || []
-          for (var index = 0; index < children.length; index += 1) {
-            var node = children[index]
-            if (!node || node.tagName !== 'DETAILS') continue
-            var key = node.getAttribute('data-group')
-            if (!key) continue
-            open[key] = node.open === true || node.hasAttribute('open')
-          }
+          collectOpenGroups(content, open)
           return open
         }
 
         function renderSnapshot(snapshot, staleReadAt) {
           var savedFocusId = focusedLinkId()
-          var openGroups = captureOpenGroups()
+          var detailsViewShown = containsClass(content, 'details-view')
+          var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
+          if (!detailsViewShown) savedOpenGroups = openGroups
           currentSnapshot = snapshot
           currentStaleReadAt = staleReadAt
+          tabMessageNode = null
+          tabButtonNode = null
           clear(content)
           var prAllowedHosts = configuredForgeHosts(snapshot)
 
@@ -850,67 +1483,52 @@
           repoFilter = model.filter
           populateFilter(snapshot, model.filter)
 
-          if (model.ticketsUnavailable) {
-            var unavailable = el('div', 'state-message')
-            unavailable.appendChild(el('p', null, 'Tickets unavailable'))
-            content.appendChild(unavailable)
+          var selectedTicket = findModelTicket(model, selectedKey)
+          if (!selectedTicket) selectedKey = null
+          var surface = currentSurface === 'editor' ? 'editor' : 'panel'
+
+          if (surface === 'panel') {
+            renderWideTabRow()
+            renderNav(content, model)
+            if (selectedTicket) {
+              var detailsView = el('div', 'details-view')
+              detailsView.appendChild(renderBackButton(selectedTicket.key))
+              detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
+              content.appendChild(detailsView)
+            } else {
+              renderListInto(content, model, prAllowedHosts, openGroups)
+            }
+            renderFooter(model.footer)
+          } else {
+            renderNav(content, model)
+            var layout = el('div', 'wide-layout')
+            var listPane = el('div', 'list-pane')
+            renderListInto(listPane, model, prAllowedHosts, openGroups)
+            var detailPane = el('div', 'details-pane')
+            if (selectedTicket) {
+              detailPane.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
+            } else {
+              detailPane.appendChild(
+                el('p', 'details-placeholder muted', 'Choose a ticket to see its details.'),
+              )
+            }
+            layout.appendChild(listPane)
+            layout.appendChild(detailPane)
+            content.appendChild(layout)
+            renderFooter(model.footer)
           }
 
-          var nav = el('nav', 'line')
-          nav.setAttribute('aria-label', 'Factory line')
-          var stepList = el('ol', 'steps')
-          model.steps.forEach(function (step) {
-            var item = el('li', 'step' + (step.count > 0 ? ' step-active' : ''))
-            item.setAttribute('data-step', step.name)
-            item.appendChild(el('span', 'step-name', step.name))
-            item.appendChild(el('span', 'step-count', String(step.count)))
-            if (step.keys.length > 0) {
-              item.appendChild(el('span', 'step-keys', step.keys.join(', ')))
+          var focused = false
+          if (pendingFocus) {
+            var requested = pendingFocus
+            pendingFocus = null
+            var pendingTarget = findFocusTarget(content, requested)
+            if (pendingTarget && typeof pendingTarget.focus === 'function') {
+              pendingTarget.focus()
+              focused = true
             }
-            stepList.appendChild(item)
-          })
-          nav.appendChild(stepList)
-          content.appendChild(nav)
-
-          model.groups.forEach(function (group) {
-            if (group.collapsed) {
-              var details = document.createElement('details')
-              details.className = 'group group-' + group.key
-              details.setAttribute('data-group', group.key)
-              if (openGroups[group.key]) details.open = true
-              var summary = el('summary', null, group.title + ' (' + group.tickets.length + ')')
-              summary.setAttribute('data-focus-id', 'summary|' + group.key)
-              details.appendChild(summary)
-              details.appendChild(renderTicketList(group, prAllowedHosts))
-              content.appendChild(details)
-              return
-            }
-            var section = document.createElement('section')
-            section.className = 'group group-' + group.key
-            var headingClass = 'group-heading'
-            if (group.tone === 'owner') headingClass += ' tone-owner'
-            if (group.tone === 'alert') headingClass += ' tone-alert'
-            section.appendChild(el('h2', headingClass, group.title))
-            section.appendChild(renderTicketList(group, prAllowedHosts))
-            content.appendChild(section)
-          })
-
-          if (model.ownerQueueHidden > 0) {
-            var count = model.ownerQueueHidden
-            content.appendChild(
-              el(
-                'p',
-                'muted small filter-note',
-                count +
-                  ' owner queue ' +
-                  (count === 1 ? 'item is' : 'items are') +
-                  ' hidden by the repository filter.',
-              ),
-            )
           }
-
-          renderFooter(model.footer)
-          if (savedFocusId) {
+          if (!focused && savedFocusId) {
             var focusTarget = findFocusTarget(content, savedFocusId)
             if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
           }
@@ -1360,10 +1978,80 @@
           renderSnapshot(DEMO_SNAPSHOT, null)
         }
 
+        function requestedDemoSurface() {
+          try {
+            return new URLSearchParams(window.location.search).get('surface') === 'editor'
+              ? 'editor'
+              : 'panel'
+          } catch (error) {
+            return 'panel'
+          }
+        }
+
+        function explicitDemoRequested() {
+          try {
+            return new URLSearchParams(window.location.search).get('demo') === '1'
+          } catch (error) {
+            return false
+          }
+        }
+
+        function readSurface() {
+          if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+            return Promise.resolve('panel')
+          }
+          return new Promise(function (resolve) {
+            var settled = false
+            var timer = setTimeout(function () {
+              if (settled) return
+              settled = true
+              resolve('panel')
+            }, 5000)
+            function finish(surface) {
+              if (settled) return
+              settled = true
+              clearTimeout(timer)
+              resolve(surface)
+            }
+            var request
+            try {
+              request = window.orca.plugin.request('surface.read', null, { timeoutMs: 5000 })
+            } catch (error) {
+              finish('panel')
+              return
+            }
+            Promise.resolve(request)
+              .then(function (result) {
+                if (result === 'editor') finish('editor')
+                else if (result && result.surface === 'editor') finish('editor')
+                else finish('panel')
+              })
+              .catch(function () {
+                finish('panel')
+              })
+          })
+        }
+
+        function requestEditorDocumentOnce() {
+          if (editorDocumentRequested) return
+          editorDocumentRequested = true
+          try {
+            if (!window.orca || !window.orca.document || typeof window.orca.document.get !== 'function') {
+              return
+            }
+            var result = window.orca.document.get()
+            if (result && typeof result.catch === 'function') result.catch(function () {})
+          } catch (error) {
+            // The shot helper only needs the document to be asked for.
+          }
+        }
+
         if (!window.orca) {
           if (isDemoRequested()) {
+            currentSurface = requestedDemoSurface()
             renderDemo()
           } else {
+            currentSurface = 'panel'
             refreshButton.disabled = true
             setStatus('Cannot reach the plugin worker.', 'error')
             showStateMessage('Cannot reach the plugin worker.')
@@ -1371,14 +2059,23 @@
           return
         }
 
-        window.orca.plugin.on('status.changed', function (payload) {
-          if (busy) return
-          renderPayload(payload)
-        })
+        if (explicitDemoRequested()) {
+          currentSurface = requestedDemoSurface()
+          renderDemo()
+          return
+        }
 
-        setStatus('Reading factory status...', 'reading')
-        showStateMessage('Reading factory status...')
-        requestStatus()
+        readSurface().then(function (surface) {
+          currentSurface = surface === 'editor' ? 'editor' : 'panel'
+          if (currentSurface === 'editor') requestEditorDocumentOnce()
+          window.orca.plugin.on('status.changed', function (payload) {
+            if (busy) return
+            renderPayload(payload)
+          })
+          setStatus('Reading factory status...', 'reading')
+          showStateMessage('Reading factory status...')
+          requestStatus()
+        })
       })()
     </script>
   </body>

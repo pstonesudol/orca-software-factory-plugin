@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Read-only view of Software Factory status, read through the factory's own read-only status command.",
   "author": {
     "name": "Patrick Stone-Sudol"
@@ -41,6 +41,20 @@
         "tone": "neutral",
         "tooltip": "Software Factory status: not read yet",
         "command": "software-factory.showPanel"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "factory-board",
+        "title": "Software Factory board",
+        "entry": "panel/index.html",
+        "extensions": [],
+        "filenames": [
+          "software-factory.factoryboard"
+        ],
+        "contentKind": "text",
+        "priority": "default",
+        "frame": "isolated"
       }
     ]
   }

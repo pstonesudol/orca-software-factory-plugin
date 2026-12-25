@@ -57,6 +57,12 @@ const CONTRIBUTION_PROFILES = {
 const RESERVED_CONTRIBUTIONS = new Set(['agentHarnesses', 'skills', 'taskSources', 'connections', 'sidebarCards'])
 const PANEL_KEYS = new Set(['id', 'title', 'icon', 'entry', 'ui', 'whenHidden'])
 const COMMAND_KEYS = new Set(['id', 'title', 'when', 'action', 'replaces'])
+const CUSTOM_EDITOR_KEYS = new Set(['id', 'title', 'icon', 'extensions', 'filenames', 'entry', 'priority', 'contentKind', 'frame'])
+const CUSTOM_EDITOR_PRIORITIES = new Set(['default', 'option'])
+const CUSTOM_EDITOR_CONTENT_KINDS = new Set(['text', 'bytes'])
+const CUSTOM_EDITOR_FRAMES = new Set(['any', 'isolated'])
+const CUSTOM_EDITOR_FRAME_SINCE = '1.4.248'
+const EXTENSION = /^\.[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*$/
 const STATUS_BAR_ITEM_KEYS = new Set(['id', 'text', 'icon', 'tone', 'tooltip', 'alignment', 'command'])
 const COMMAND_WHEN = new Set(['global', 'workspace'])
 const BUILT_IN_ACTIONS = new Set([
@@ -306,6 +312,101 @@ export function validatePlugin(root) {
           const entry = checkRelativeEntry(root, panel.entry, `${label}.entry`, errors)
           if (entry && ui === 'html' && !/\.html?$/i.test(panel.entry)) {
             errors.push(`${label}.entry must be an HTML file for ui html: ${panel.entry}`)
+          }
+        })
+      }
+    }
+
+    const customEditors = contributes.customEditors
+    if (customEditors !== undefined) {
+      if (!Array.isArray(customEditors)) {
+        errors.push('contributes.customEditors must be an array')
+      } else {
+        const seen = new Set()
+        customEditors.forEach((editor, index) => {
+          const label = `contributes.customEditors[${index}]`
+          if (!isPlainObject(editor)) {
+            errors.push(`${label} must be an object`)
+            return
+          }
+          for (const key of Object.keys(editor)) {
+            if (!CUSTOM_EDITOR_KEYS.has(key)) errors.push(`${label} has an unknown key: ${key}`)
+          }
+          if (
+            typeof editor.id !== 'string' ||
+            !KEBAB_CASE.test(editor.id) ||
+            editor.id === 'constructor' ||
+            editor.id === 'prototype'
+          ) {
+            errors.push(`${label}.id must be a valid kebab-case id`)
+          } else if (seen.has(editor.id)) {
+            errors.push(`${label}.id is duplicated: ${editor.id}`)
+          } else {
+            seen.add(editor.id)
+          }
+          if (typeof editor.title !== 'string' || editor.title.trim().length === 0) {
+            errors.push(`${label}.title is required`)
+          } else if (editor.title.length > 64) {
+            errors.push(`${label}.title must be at most 64 characters`)
+          }
+          const extensions = editor.extensions === undefined ? [] : editor.extensions
+          if (!Array.isArray(extensions)) {
+            errors.push(`${label}.extensions must be an array`)
+          } else {
+            for (const extension of extensions) {
+              if (typeof extension !== 'string' || !EXTENSION.test(extension)) {
+                errors.push(`${label}.extensions entries must look like .ext`)
+              }
+            }
+          }
+          const filenames = editor.filenames === undefined ? [] : editor.filenames
+          if (!Array.isArray(filenames)) {
+            errors.push(`${label}.filenames must be an array`)
+          } else {
+            for (const filename of filenames) {
+              if (
+                typeof filename !== 'string' ||
+                filename.length === 0 ||
+                filename.length > 128 ||
+                filename === '.' ||
+                filename === '..' ||
+                /[<>:"/\\|?*]/.test(filename)
+              ) {
+                errors.push(`${label}.filenames entries must be portable file names`)
+              }
+            }
+          }
+          if (
+            Array.isArray(extensions) &&
+            Array.isArray(filenames) &&
+            extensions.length === 0 &&
+            filenames.length === 0
+          ) {
+            errors.push(`${label} must list at least one extension or file name`)
+          }
+          if (editor.entry === undefined) {
+            errors.push(`${label}.entry is required`)
+          } else {
+            const entry = checkRelativeEntry(root, editor.entry, `${label}.entry`, errors)
+            if (entry && !/\.html?$/i.test(editor.entry)) {
+              errors.push(`${label}.entry must be an HTML file: ${editor.entry}`)
+            }
+          }
+          if (editor.priority !== undefined && !CUSTOM_EDITOR_PRIORITIES.has(editor.priority)) {
+            errors.push(`${label}.priority must be default or option`)
+          }
+          if (editor.contentKind !== undefined && !CUSTOM_EDITOR_CONTENT_KINDS.has(editor.contentKind)) {
+            errors.push(`${label}.contentKind must be text or bytes`)
+          }
+          if (editor.frame !== undefined && !CUSTOM_EDITOR_FRAMES.has(editor.frame)) {
+            errors.push(`${label}.frame must be any or isolated`)
+          }
+          if (
+            editor.frame !== undefined &&
+            orcaVersion !== null &&
+            compareSemver(orcaVersion, CUSTOM_EDITOR_FRAME_SINCE) < 0
+          ) {
+            errors.push(`${label}.frame needs engines.orca >=${CUSTOM_EDITOR_FRAME_SINCE}`)
           }
         })
       }

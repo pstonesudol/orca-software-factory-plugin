@@ -25,6 +25,30 @@ export function resolveStatusPath(home = os.homedir()) {
   return path.join(home, '.orca', 'software-factory', 'bin', 'status.sh')
 }
 
+export async function buildCleanEnv({ home, env = process.env, stat = fsPromises.stat } = {}) {
+  const candidates = [
+    ...PATH_TAIL,
+    path.join(home, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin'),
+    ...PATH_SYSTEM,
+  ]
+  const existingDirs = []
+  for (const dir of candidates) {
+    try {
+      const info = await stat(dir)
+      if (typeof info.isDirectory === 'function' && info.isDirectory()) existingDirs.push(dir)
+    } catch {
+      // A missing search directory is simply left out of PATH.
+    }
+  }
+  const tmpdir =
+    typeof env.TMPDIR === 'string' && path.isAbsolute(env.TMPDIR) ? env.TMPDIR : '/tmp'
+  return Object.freeze({
+    PATH: existingDirs.join(path.delimiter),
+    HOME: home,
+    TMPDIR: tmpdir,
+  })
+}
+
 function defaultClock() {
   return {
     now: () => Date.now(),
@@ -70,28 +94,7 @@ export async function runStatus(deps = {}) {
     return makeResult('missing-command', 'missing-command')
   }
 
-  const candidates = [
-    ...PATH_TAIL,
-    path.join(home, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin'),
-    ...PATH_SYSTEM,
-  ]
-  const existingDirs = []
-  for (const dir of candidates) {
-    try {
-      const info = await stat(dir)
-      if (typeof info.isDirectory === 'function' && info.isDirectory()) existingDirs.push(dir)
-    } catch {
-      // A missing search directory is simply left out of PATH.
-    }
-  }
-
-  const tmpdir =
-    typeof sourceEnv.TMPDIR === 'string' && path.isAbsolute(sourceEnv.TMPDIR) ? sourceEnv.TMPDIR : '/tmp'
-  const childEnv = Object.freeze({
-    PATH: existingDirs.join(path.delimiter),
-    HOME: home,
-    TMPDIR: tmpdir,
-  })
+  const childEnv = await buildCleanEnv({ home, env: sourceEnv, stat })
 
   let child
   try {
