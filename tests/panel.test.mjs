@@ -1053,7 +1053,8 @@ test('disabled button text meets 4.5 to 1 contrast after its opacity in light an
 
 test('narrow layout rules prevent sideways scrolling at 320 pixels', () => {
   assert.match(styleSource, /html,\s*body\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*visible/s)
-  assert.doesNotMatch(styleSource, /white-space:\s*nowrap/i)
+  const withoutHeaderButton = styleSource.replace(/header button\s*\{[^}]*\}/s, '')
+  assert.doesNotMatch(withoutHeaderButton, /white-space:\s*nowrap/i)
   assert.doesNotMatch(styleSource, /overflow-x:\s*auto/i)
   assert.doesNotMatch(styleSource, /overflow-x:\s*hidden/i)
   assert.doesNotMatch(html, /<table\b/i)
@@ -1080,6 +1081,17 @@ test('html and body keep visible overflow so the sticky header stays pinned whil
   const headerRule = tokenBlock(styleSource, 'header {')
   assert.match(headerRule, /position:\s*sticky/)
   assert.match(headerRule, /top:\s*0/)
+})
+
+test('header keeps the Refresh button at its natural width on one line and lets the status text wrap', () => {
+  const headerRule = tokenBlock(styleSource, 'header {')
+  assert.match(headerRule, /display:\s*flex/)
+  const textColumn = styleSource.match(/header\s*>\s*div\s*\{([^}]*)\}/s)
+  assert.ok(textColumn, 'header text column rule is present')
+  assert.match(textColumn[1], /min-width:\s*0/)
+  const buttonRule = tokenBlock(styleSource, 'header button {')
+  assert.match(buttonRule, /flex:\s*0\s+0\s+auto/)
+  assert.match(buttonRule, /white-space:\s*nowrap/)
 })
 
 test('unavailable claims, stale last good snapshots, and failed first reads render their states', async () => {
