@@ -242,7 +242,8 @@ function cardsIn(content) {
 function cardByKey(content, key) {
   return cardsIn(content).find((card) => {
     const top = elements(card).find((node) => hasClass(node, 'card-top'))
-    return top && top.firstChild && top.firstChild.textContent === key
+    if (top && top.firstChild && top.firstChild.textContent === key) return true
+    return elements(card).some((node) => hasClass(node, 'title') && node.textContent === key)
   })
 }
 
@@ -937,6 +938,75 @@ test('a ticket title with HTML renders as plain text and a long title stays one 
     assert.equal(labels.includes('IMG'), false)
     assert.equal(labels.includes('B'), false)
   }
+})
+
+test('an untitled card shows its key once, keeps its link reachable and titled cards stay unchanged', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: null,
+        issueUrl: 'https://linear.app/example/issue/AA-1',
+      }),
+      claim({
+        issue: 'AA-2',
+        title: 'A titled card',
+        issueUrl: 'https://linear.app/example/issue/AA-2',
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'QQ-1',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/QQ-1',
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+
+  for (const [key, url] of [
+    ['AA-1', 'https://linear.app/example/issue/AA-1'],
+    ['QQ-1', 'https://linear.app/example/issue/QQ-1'],
+  ]) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card for ${key}`)
+    assert.equal(card.textContent.split(key).length - 1, 1, `${key} appears once on the card`)
+    const top = elements(card).find((node) => hasClass(node, 'card-top'))
+    assert.ok(top, `card top for ${key}`)
+    assert.equal(
+      elements(top).some((node) => node.tagName === 'BUTTON' && node.textContent === key),
+      false,
+      `${key} is not repeated as a plain key link at the top`,
+    )
+    const titleNode = titleButtonIn(panel.dom.content, key)
+    assert.equal(titleNode.textContent, key)
+    titleNode.click()
+    const details = detailsIn(panel.dom.content)
+    assert.ok(details, `details for ${key}`)
+    const openTicket = elements(details).find(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'Open ticket',
+    )
+    assert.ok(openTicket, `link for ${key} is reachable in the details`)
+    const hostCallsBefore = panel.hostCalls.length
+    openTicket.click()
+    assert.deepEqual(panel.hostCalls.slice(hostCallsBefore).map((call) => [call.name, call.args.url]), [
+      ['shell.openExternal', url],
+    ])
+    backButtonIn(panel.dom.content).click()
+  }
+
+  const titledCard = cardByKey(panel.dom.content, 'AA-2')
+  assert.ok(titledCard)
+  const titledTop = elements(titledCard).find((node) => hasClass(node, 'card-top'))
+  assert.ok(titledTop)
+  assert.ok(
+    elements(titledTop).some((node) => node.tagName === 'BUTTON' && node.textContent === 'AA-2'),
+    'a titled card keeps its top key link',
+  )
+  const titledButton = titleButtonIn(panel.dom.content, 'AA-2')
+  assert.equal(titledButton.textContent, 'A titled card')
 })
 
 test('a missing ticket title renders its key muted and stays selectable', async () => {

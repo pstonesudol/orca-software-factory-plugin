@@ -1591,7 +1591,9 @@
         function renderTicket(ticket, group, prAllowedHosts) {
           var card = el('li', 'card card-' + group.key)
           var top = el('div', 'card-top')
-          top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+          if (!ticket.titleMuted) {
+            top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+          }
           var wordClass = 'status-word'
           if (group.tone === 'owner') wordClass += ' tone-owner'
           if (group.tone === 'alert') wordClass += ' tone-alert'
@@ -1609,6 +1611,9 @@
             card.appendChild(titleButton)
           } else {
             card.appendChild(el('p', titleClass, ticket.titleLabel))
+            if (ticket.titleMuted && isText(ticket.issueUrl)) {
+              card.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+            }
           }
 
           var metaParts = []
