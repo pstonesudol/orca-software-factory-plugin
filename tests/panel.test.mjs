@@ -375,7 +375,7 @@ test('every shaper stage maps to one of the seven factory line steps or to none'
     assert.equal(step, expected[stage], `stage ${stage}`)
     assert.ok(step === null || viewModel.STEP_NAMES.includes(step))
     const ownerStep = viewModel.stepForClaim(claim({ stage, needsOwner: true }))
-    assert.equal(ownerStep, expected[stage] === null ? null : 'You', `owner step for ${stage}`)
+    assert.equal(ownerStep, 'You', `owner step for ${stage}`)
   }
   assert.equal(viewModel.stepForStage('fix'), 'Developer')
   assert.equal(viewModel.stepForStage('merging'), 'Merging')
@@ -386,8 +386,11 @@ test('every shaper stage maps to one of the seven factory line steps or to none'
   assert.equal(viewModel.stepForStage(null), null)
   assert.equal(viewModel.stepForClaim(claim({ stage: 'dev', needsOwner: false })), 'Developer')
   assert.equal(viewModel.stepForClaim(claim({ stage: 'merging', needsOwner: false })), 'Merging')
-  assert.equal(viewModel.stepForClaim(claim({ stage: 'done', needsOwner: true })), null)
-  assert.equal(viewModel.stepForClaim(claim({ stage: 'released', needsOwner: true })), null)
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'done', needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'released', needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'mystery', needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: null, needsOwner: true })), 'You')
+  assert.equal(viewModel.stepForClaim(claim({ stage: 'released', needsOwner: false })), null)
   assert.equal(viewModel.claimNeedsOwner(claim({ needsOwner: true })), true)
   assert.equal(viewModel.claimNeedsOwner(claim({ needsOwner: false })), false)
   assert.equal(
@@ -945,6 +948,57 @@ test('owner claims count under You even in the merge queue or after the factory 
   assert.equal(gaveUpDeveloper.keys, '')
   const gaveUpStatus = statusBarItemFor(okPayload(gaveUp), now).text
   assert.equal(Number(gaveUpStatus.match(/(\d+) needs? you/)[1]), gaveUpYou.count)
+})
+
+test('a released or stage-less claim that needs the owner counts under You and agrees with the status bar', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const releasedOwner = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'REL-1',
+        stage: 'released',
+        status: 'needs-you-gave-up',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const releasedPanel = await startPanel({ payload: okPayload(releasedOwner) })
+  const releasedSteps = navSteps(releasedPanel.dom.content)
+  const releasedYou = releasedSteps.find((step) => step.name === 'You')
+  assert.equal(releasedYou.count, 1)
+  assert.equal(releasedYou.keys, 'REL-1')
+  const releasedCard = cardByKey(releasedPanel.dom.content, 'REL-1')
+  assert.ok(releasedCard)
+  const releasedMeta = elements(releasedCard).find((node) => hasClass(node, 'meta'))
+  assert.match(releasedMeta.textContent, /You/)
+  const releasedStatus = statusBarItemFor(okPayload(releasedOwner), now).text
+  assert.equal(Number(releasedStatus.match(/(\d+) needs? you/)[1]), releasedYou.count)
+
+  const unknownOwner = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'UNK-OWN-1',
+        stage: 'mystery',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+      claim({
+        issue: 'NOSTAGE-OWN-1',
+        stage: null,
+        status: 'working',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const unknownPanel = await startPanel({ payload: okPayload(unknownOwner) })
+  const unknownSteps = navSteps(unknownPanel.dom.content)
+  const unknownYou = unknownSteps.find((step) => step.name === 'You')
+  assert.equal(unknownYou.count, 2)
+  assert.equal(unknownYou.keys, 'UNK-OWN-1, NOSTAGE-OWN-1')
+  const unknownStatus = statusBarItemFor(okPayload(unknownOwner), now).text
+  assert.equal(Number(unknownStatus.match(/(\d+) needs? you/)[1]), unknownYou.count)
 })
 
 test('details end an approved merging claim without a worker at Merging and an owner approval at You', async () => {

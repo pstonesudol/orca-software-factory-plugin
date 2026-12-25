@@ -590,11 +590,9 @@
         }
 
         function stepForClaim(claim) {
-          var stage = claim && typeof claim === 'object' ? claim.stage : null
-          var stageStep = stepForStage(stage)
-          if (stageStep === null) return null
           if (claimNeedsOwner(claim)) return 'You'
-          return stageStep
+          var stage = claim && typeof claim === 'object' ? claim.stage : null
+          return stepForStage(stage)
         }
 
         function groupForClaim(claim) {
