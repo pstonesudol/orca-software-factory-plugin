@@ -15,7 +15,7 @@ The plugin contributes one HTML panel, one custom editor for the wide tab that r
 - Each failure has its own state: `missing-command`, `bad-output`, `timed-out` and `unsupported-version`.
 - The result goes through an allow-list. Prompts, agent messages, tool input, terminal text, worker specs, raw log text, merge logs, tokens and full file paths are never copied to the panel.
 - The page renders every string as text, blocks outside content with a Content-Security-Policy meta, and opens only `https` links to Linear and the configured code hosts through Orca's external link host call. Any other link shows as plain text. For the wide tab, the side panel button shows fixed refusal messages for a refused or failed open, a missing Orca command, or no answer in time, and in the wide tab the page asks Orca for its document once so `orca plugin shot --editor` can capture it.
-- It uses no third-party package, makes no network call itself, requests no Orca capability and writes nothing. The status command it runs reads Linear and GitHub through the signed-in tools on the owner's machine, both in the fast read and in the background title read.
+- It uses no third-party package, makes no network call itself, requests no Orca capability and writes nothing. Only the background `--remote` title read reaches Linear and GitHub through the signed-in tools on the owner's machine; the fast read uses only local factory files and local Orca.
 
 A `trusted-worker` runs as a plain Node process with the owner's own account access on the machine, not inside a restricted sandbox. Keep that in mind when reviewing changes to `worker/`.
 
