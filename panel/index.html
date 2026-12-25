@@ -672,8 +672,8 @@
           review: 'Code Reviewer',
           'ci-wait': 'Code Reviewer',
           'awaiting-approval': 'You',
-          'merge-queue': 'You',
-          merging: 'You',
+          'merge-queue': 'Merging',
+          merging: 'Merging',
           done: null,
         }
 
@@ -767,12 +767,10 @@
           } else {
             var currentRole = null
             var currentLabel = 'You'
+            var ownerStageRole = t.step === 'You' ? 'You' : 'Merging'
             var ownerStageWithoutWorker =
               !vmIsText(t.workerRole) && (stage === 'merge-queue' || stage === 'merging')
-            if (stage === 'awaiting-approval') {
-              currentRole = 'You'
-            } else if (ownerStageWithoutWorker) {
-              var ownerStageRole = t.needsOwner === true ? 'You' : 'Merging'
+            if (stage === 'awaiting-approval' || ownerStageWithoutWorker) {
               currentRole = ownerStageRole
               currentLabel = ownerStageRole
             } else {

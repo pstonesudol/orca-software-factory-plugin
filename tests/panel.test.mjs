@@ -1039,6 +1039,73 @@ test('details end an approved merging claim without a worker at Merging and an o
   assert.equal(currentRoleLabel(), 'You')
 })
 
+test('an owner queue item that moves an approved claim keeps Merging on its card, line box and details', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'OM-1',
+        stage: 'merge-queue',
+        status: 'merging',
+        needsOwner: false,
+        worker: { role: null, live: false, model: null },
+      }),
+      claim({
+        issue: 'OM-2',
+        stage: 'merging',
+        status: 'merging',
+        needsOwner: false,
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'approve-merge',
+        issue: 'OM-1',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+      {
+        type: 'approve-merge',
+        issue: 'OM-2',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const steps = navSteps(panel.dom.content)
+  const youBox = steps.find((step) => step.name === 'You')
+  const mergingBox = steps.find((step) => step.name === 'Merging')
+  assert.equal(youBox.count, 0)
+  assert.equal(youBox.keys, '')
+  assert.equal(mergingBox.count, 2)
+  assert.equal(mergingBox.keys, 'OM-1, OM-2')
+  const statusText = statusBarItemFor(okPayload(snapshot), now).text
+  assert.equal(Number(statusText.match(/(\d+) needs? you/)[1]), youBox.count)
+  const currentRoleLabel = () => {
+    const details = detailsIn(panel.dom.content)
+    assert.ok(details)
+    const entries = elements(details).filter((node) => hasClass(node, 'role-entry'))
+    assert.ok(entries.length > 0)
+    const current = entries.filter((node) => hasClass(node, 'role-entry-current'))
+    assert.equal(current.length, 1)
+    return elements(current[0]).find((node) => hasClass(node, 'role-label')).textContent
+  }
+  for (const key of ['OM-1', 'OM-2']) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card for ${key}`)
+    const meta = elements(card).find((node) => hasClass(node, 'meta'))
+    assert.match(meta.textContent, /Merging/)
+    assert.doesNotMatch(meta.textContent, /You/)
+    titleButtonIn(panel.dom.content, key).click()
+    assert.equal(currentRoleLabel(), 'Merging')
+    backButtonIn(panel.dom.content).click()
+  }
+})
+
 test('role line names a live role, says when a role is not running, and says when no one is on it', async () => {
   assert.equal(
     viewModel.roleLine(claim({ worker: { role: 'developer', live: true, model: null } })),
@@ -2228,6 +2295,7 @@ test('roles are listed in factory order for every impl stage and limited for rel
 
   const awaiting = rolesForClaim({
     stage: 'awaiting-approval',
+    needsOwner: true,
     worker: { role: null, live: false, model: null },
   })
   assert.deepEqual(
@@ -2254,6 +2322,7 @@ test('roles are listed in factory order for every impl stage and limited for rel
     stage: 'awaiting-approval',
     kind: 'impl',
     skipped: ['spec', 'triage'],
+    needsOwner: true,
     worker: { role: null, live: false, model: null },
   })
   assert.deepEqual(
@@ -2590,6 +2659,7 @@ test('current duration uses recorded starts and earlier durations are always est
       claim({
         issue: 'AA-2',
         stage: 'awaiting-approval',
+        needsOwner: true,
         startedAt: '2026-02-01T08:00:00Z',
         stageStartedAt: '2026-02-01T09:00:00Z',
         waitingSince: '2026-02-01T10:50:00Z',
