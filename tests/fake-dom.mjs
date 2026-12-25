@@ -9,6 +9,9 @@ class FakeNode {
     this._text = ''
     this._attrs = new Map()
     this._listeners = new Map()
+    this._styles = new Map()
+    this.offsetHeight = 0
+    this.offsetWidth = 0
 
     if (tagName === null) {
       this.nodeType = 3
@@ -53,6 +56,35 @@ class FakeNode {
       textNode._text = text
       textNode.parentNode = this
       this.childNodes.push(textNode)
+    }
+  }
+
+  get style() {
+    const node = this
+    return {
+      setProperty: function (name, value) {
+        node._styles.set(String(name), String(value))
+      },
+      getPropertyValue: function (name) {
+        return node._styles.get(String(name)) || ''
+      },
+      removeProperty: function (name) {
+        const key = String(name)
+        const before = node._styles.get(key) || ''
+        node._styles.delete(key)
+        return before
+      },
+    }
+  }
+
+  getBoundingClientRect() {
+    return {
+      top: 0,
+      left: 0,
+      right: this.offsetWidth,
+      bottom: this.offsetHeight,
+      width: this.offsetWidth,
+      height: this.offsetHeight,
     }
   }
 
@@ -255,6 +287,7 @@ export function createPanelDocument() {
   lastUpdated.className = 'last-updated'
 
   const header = document.createElement('header')
+  header.id = 'app-header'
   header.appendChild(lastUpdated)
   header.appendChild(statusLine)
   header.appendChild(refresh)
@@ -294,6 +327,7 @@ export function createPanelDocument() {
 
   return {
     document,
+    header,
     statusLine,
     lastUpdated,
     refresh,

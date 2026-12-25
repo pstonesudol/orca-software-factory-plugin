@@ -43,6 +43,9 @@
         max-width: 100%;
         overflow-x: visible;
       }
+      html {
+        scroll-padding-top: var(--sf-header-height, 72px);
+      }
       body {
         padding: 12px;
         font: 13px/1.45 system-ui, sans-serif;
@@ -462,7 +465,7 @@
     </style>
   </head>
   <body>
-    <header>
+    <header id="app-header">
       <div>
         <h1>Software Factory</h1>
         <p id="last-updated" class="last-updated"></p>
@@ -1348,6 +1351,7 @@
           return button
         }
 
+        var appHeader = document.getElementById('app-header')
         var statusLine = document.getElementById('status-line')
         var lastUpdatedLine = document.getElementById('last-updated')
         var refreshButton = document.getElementById('refresh')
@@ -1383,6 +1387,34 @@
             // Fall back to the global clock.
           }
           return Date.now()
+        }
+
+        function headerOffsetPx() {
+          if (!appHeader) return null
+          var height = 0
+          if (typeof appHeader.getBoundingClientRect === 'function') {
+            var rect = appHeader.getBoundingClientRect()
+            if (rect && typeof rect.height === 'number' && isFinite(rect.height) && rect.height > 0) {
+              height = rect.height
+            }
+          }
+          if (
+            height <= 0 &&
+            typeof appHeader.offsetHeight === 'number' &&
+            isFinite(appHeader.offsetHeight) &&
+            appHeader.offsetHeight > 0
+          ) {
+            height = appHeader.offsetHeight
+          }
+          if (height <= 0) return null
+          return Math.ceil(height) + 8
+        }
+
+        function syncHeaderOffset() {
+          var root = document.documentElement
+          if (!root || !root.style || typeof root.style.setProperty !== 'function') return
+          var offset = headerOffsetPx()
+          if (offset !== null) root.style.setProperty('--sf-header-height', offset + 'px')
         }
 
         function setStatus(message, state) {
@@ -1524,6 +1556,7 @@
           setStatus(freshness.statusText, freshness.statusTone)
           renderNotices(freshness, model)
           document.body.classList.toggle('stale-data', freshness.stale === true)
+          syncHeaderOffset()
         }
 
         function renderFooter(freshness) {
@@ -2584,6 +2617,20 @@
         if (typeof window.setInterval === 'function') {
           window.setInterval(tickFreshness, AGE_TICK_MS)
         }
+
+        if (typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', syncHeaderOffset)
+        }
+        if (typeof window.ResizeObserver === 'function' && appHeader) {
+          try {
+            new window.ResizeObserver(function () {
+              syncHeaderOffset()
+            }).observe(appHeader)
+          } catch (error) {
+            // The measured header height still refreshes on render and resize.
+          }
+        }
+        syncHeaderOffset()
 
         if (!window.orca) {
           if (isDemoRequested()) {

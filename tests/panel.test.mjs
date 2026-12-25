@@ -129,6 +129,7 @@ function okPayload(snapshot) {
 
 async function startPanel(options = {}) {
   const dom = createPanelDocument()
+  if (typeof options.headerHeight === 'number') dom.header.offsetHeight = options.headerHeight
   const payloads = Array.isArray(options.payloads) ? options.payloads.slice() : [options.payload]
   const requests = []
   const handlers = {}
@@ -191,6 +192,24 @@ async function startPanel(options = {}) {
     },
   }
   if (typeof options.setInterval === 'function') windowObject.setInterval = options.setInterval
+  const windowListeners = {}
+  windowObject.addEventListener = function (type, listener) {
+    const key = String(type)
+    if (!windowListeners[key]) windowListeners[key] = []
+    windowListeners[key].push(listener)
+  }
+  const resizeObservers = []
+  windowObject.ResizeObserver = function (callback) {
+    const observer = {
+      callback,
+      observed: [],
+      observe: function (node) {
+        observer.observed.push(node)
+      },
+    }
+    resizeObservers.push(observer)
+    return observer
+  }
   const run = new Function('window', 'document', scriptSource)
   run(windowObject, dom.document)
   await flush()
@@ -202,6 +221,8 @@ async function startPanel(options = {}) {
     documentGets,
     surfaceRequests,
     tabRequests,
+    windowListeners,
+    resizeObservers,
     window: windowObject,
   }
 }
@@ -2764,6 +2785,24 @@ test('sticky header, warning status, stale data styles and no opacity dimming ar
   assert.match(styleSource, /body\.stale-data\s+\.line/s)
   assert.match(styleSource, /body\.stale-data\s+\.tickets/s)
   assert.doesNotMatch(styleSource, /opacity\s*:/)
+})
+
+test('the sticky header scroll offset tracks the measured header height, including a wrapped status line', async () => {
+  assert.match(styleSource, /html\s*\{[^}]*scroll-padding-top:\s*var\(--sf-header-height/s)
+  const panel = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })),
+    headerHeight: 56,
+  })
+  const documentElement = panel.dom.document.documentElement
+  assert.equal(documentElement.style.getPropertyValue('--sf-header-height'), '64px')
+  assert.equal(panel.resizeObservers.length, 1)
+  assert.equal(panel.resizeObservers[0].observed[0], panel.dom.header)
+  panel.dom.header.offsetHeight = 92
+  panel.resizeObservers[0].callback([])
+  assert.equal(documentElement.style.getPropertyValue('--sf-header-height'), '100px')
+  panel.dom.header.offsetHeight = 71.4
+  panel.windowListeners.resize.forEach((listener) => listener({ type: 'resize' }))
+  assert.equal(documentElement.style.getPropertyValue('--sf-header-height'), '80px')
 })
 
 test('notices respect the fixed order and the exclusions for not installed, old data, factory off and nothing active', async () => {
