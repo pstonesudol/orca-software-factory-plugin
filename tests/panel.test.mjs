@@ -939,17 +939,98 @@ test('a ticket title with HTML renders as plain text and a long title stays one 
   }
 })
 
-test('a missing ticket title keeps the muted class and the title button rule does not override it', async () => {
+test('a missing ticket title renders its key muted and stays selectable', async () => {
   const buttonTitleBlock = tokenBlock(styleSource, 'button.title {')
   assert.doesNotMatch(buttonTitleBlock, /color:\s*inherit/i)
   const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: null })] })
   const panel = await startPanel({ payload: okPayload(snapshot) })
   const card = cardByKey(panel.dom.content, 'AA-1')
   assert.ok(card)
+  assert.equal(card.textContent.includes('No title'), false)
   const titleNode = elements(card).find((node) => hasClass(node, 'title'))
   assert.ok(titleNode)
-  assert.equal(titleNode.textContent, 'No title')
+  assert.equal(titleNode.tagName, 'BUTTON')
+  assert.equal(titleNode.textContent, 'AA-1')
   assert.equal(hasClass(titleNode, 'muted'), true)
+  assert.equal(titleNode.getAttribute('data-focus-id'), 'title|AA-1')
+  titleNode.click()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  assert.equal(details.textContent.includes('No title'), false)
+})
+
+test('an owner queue entry with no title renders its key muted with no No title text', async () => {
+  const snapshot = baseSnapshot({
+    claims: [],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'QQ-1',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/QQ-1',
+      },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const card = cardByKey(panel.dom.content, 'QQ-1')
+  assert.ok(card)
+  assert.equal(card.textContent.includes('No title'), false)
+  const titleNode = elements(card).find((node) => hasClass(node, 'title'))
+  assert.ok(titleNode)
+  assert.equal(titleNode.tagName, 'BUTTON')
+  assert.equal(titleNode.textContent, 'QQ-1')
+  assert.equal(hasClass(titleNode, 'muted'), true)
+  assert.equal(titleNode.getAttribute('data-focus-id'), 'title|QQ-1')
+  titleNode.click()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  assert.equal(details.textContent.includes('No title'), false)
+})
+
+test('details view of a ticket with no title drops the heading and keeps the key in details-meta', async () => {
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: null, repository: 'alpha' })],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  assert.equal(
+    elements(details).some((node) => hasClass(node, 'details-title')),
+    false,
+  )
+  const meta = elements(details).find((node) => hasClass(node, 'details-meta'))
+  assert.ok(meta)
+  assert.match(meta.textContent, /AA-1/)
+  assert.match(meta.textContent, /alpha/)
+  assert.equal(details.textContent.includes('No title'), false)
+})
+
+test('a title that arrives later renders as a text node with the hostile-string checks unchanged', async () => {
+  const hostile = '<img src=x onerror=alert(1)><b>bold</b>'
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: null })] })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const before = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.ok(before)
+  assert.equal(before.textContent, 'AA-1')
+  assert.equal(hasClass(before, 'muted'), true)
+
+  panel.handlers['status.changed'](
+    okPayload(baseSnapshot({ claims: [claim({ issue: 'AA-1', title: hostile })] })),
+  )
+  const card = cardByKey(panel.dom.content, 'AA-1')
+  assert.ok(card)
+  const titleNode = elements(card).find((node) => hasClass(node, 'title'))
+  assert.ok(titleNode)
+  assert.equal(titleNode.textContent, hostile)
+  assert.equal(titleNode.childNodes.length, 1)
+  assert.equal(titleNode.childNodes[0].nodeType, 3)
+  assert.equal(titleNode.childNodes[0].textContent, hostile)
+  assert.equal(hasClass(titleNode, 'muted'), false)
+  const labels = elements(card).map((node) => node.tagName)
+  assert.equal(labels.includes('IMG'), false)
+  assert.equal(labels.includes('B'), false)
 })
 
 test('every control is a named native button or the one labelled select with no positive tabindex', async () => {
@@ -3432,6 +3513,25 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
   assert.doesNotMatch(demo.dom.lastUpdated.textContent, /ago\)$/)
   assert.equal(hasClass(demo.dom.document.body, 'stale-data'), false)
   assert.match(demo.dom.content.textContent, /ZZ-101/)
+
+  const noTitle = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=no-title' },
+  })
+  assert.equal(noTitle.dom.demoBanner.hidden, false)
+  assert.equal(noTitle.dom.content.textContent.includes('No title'), false)
+  const noTitleClaimCard = cardByKey(noTitle.dom.content, 'ZZ-101')
+  assert.ok(noTitleClaimCard)
+  const noTitleClaim = elements(noTitleClaimCard).find((node) => hasClass(node, 'title'))
+  assert.ok(noTitleClaim)
+  assert.equal(noTitleClaim.textContent, 'ZZ-101')
+  assert.equal(hasClass(noTitleClaim, 'muted'), true)
+  const noTitleQueueCard = cardByKey(noTitle.dom.content, 'ZZ-111')
+  assert.ok(noTitleQueueCard)
+  const noTitleQueue = elements(noTitleQueueCard).find((node) => hasClass(node, 'title'))
+  assert.ok(noTitleQueue)
+  assert.equal(noTitleQueue.textContent, 'ZZ-111')
+  assert.equal(hasClass(noTitleQueue, 'muted'), true)
 
   const wideStale = await startPanel({
     noOrca: true,
