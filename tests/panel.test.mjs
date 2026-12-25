@@ -2545,7 +2545,7 @@ test('freshness marks stale for failed reads, old or unknown times and an unreac
     now,
   )
   assert.equal(unknown.stale, true)
-  assert.equal(unknown.staleReason, 'This data is more than 10 minutes old.')
+  assert.equal(unknown.staleReason, 'The last update time is unknown.')
 
   const failed = freshnessKit.freshnessFor(
     {
@@ -2593,6 +2593,35 @@ test('freshness marks stale for failed reads, old or unknown times and an unreac
     { demo: true },
   )
   assert.equal(demoFailed.stale, true)
+})
+
+test('an unknown last update time is stale with truthful wording and never claims the data is over 10 minutes old', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    generatedAt: null,
+    claims: [claim({ issue: 'AA-1', title: 'Undated ticket' })],
+  })
+  const payload = {
+    state: 'ok',
+    reason: null,
+    readAt: null,
+    snapshot,
+    lastGood: null,
+  }
+  const freshness = freshnessKit.freshnessFor(payload, now)
+  assert.equal(freshness.stale, true)
+  assert.equal(freshness.lastUpdateText, 'Last update time unknown')
+  assert.equal(freshness.staleReason, 'The last update time is unknown.')
+  assert.doesNotMatch(freshness.staleReason, /more than 10 minutes/)
+  const panel = await startPanel({ payload, now })
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.lastUpdated.textContent, 'Last update time unknown')
+  assert.match(
+    panel.dom.notices.textContent,
+    /Out of date\. The last update time is unknown\./,
+  )
+  assert.doesNotMatch(panel.dom.notices.textContent, /more than 10 minutes/)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
 })
 
 test('the panel stale window matches STALE_AFTER_MS in the worker status bar and ticks every 30 seconds', () => {

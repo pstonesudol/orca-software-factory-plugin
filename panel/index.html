@@ -1240,7 +1240,10 @@
               staleReason = failureMessage(state)
             } else if (ageOld) {
               stale = true
-              staleReason = 'This data is more than 10 minutes old.'
+              staleReason =
+                updateMs === null
+                  ? 'The last update time is unknown.'
+                  : 'This data is more than 10 minutes old.'
             }
           }
           var failedInfo = snapshot ? failedSourceLabels(snapshot.sources) : { labels: [], missing: false }
