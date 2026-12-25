@@ -9,10 +9,12 @@ import path from 'node:path'
 import { shapeStatus } from './shape.mjs'
 
 export const TIMEOUT_MS = 20000
+export const REMOTE_TIMEOUT_MS = 60000
 export const MAX_OUTPUT_BYTES = 1000000
 export const KILL_GRACE_MS = 2000
 export const CLOSE_FALLBACK_MS = 2000
 export const STATUS_ARGS = Object.freeze(['--json'])
+export const REMOTE_ARGS = Object.freeze(['--json', '--remote'])
 
 const PATH_TAIL = [
   '/opt/homebrew/bin',
@@ -74,7 +76,11 @@ export async function runStatus(deps = {}) {
   const platform = deps.platform ?? process.platform
   const processKill = deps.killProcess ?? ((pid, signal) => process.kill(pid, signal))
   const detached = platform !== 'win32'
+  const signal = deps.signal
   const startedAt = clock.now()
+  const remote = deps.remote === true
+  const statusArgs = remote ? REMOTE_ARGS : STATUS_ARGS
+  const timeoutMs = remote ? REMOTE_TIMEOUT_MS : TIMEOUT_MS
 
   const makeResult = (state, reason, shaped = null, schemaVersion = null) => ({
     state,
@@ -83,6 +89,9 @@ export async function runStatus(deps = {}) {
     schemaVersion,
     durationMs: Math.max(0, clock.now() - startedAt),
   })
+
+  const abortedResult = () => makeResult('aborted', 'aborted')
+  if (signal && signal.aborted) return abortedResult()
 
   const statusPath = resolveStatusPath(home)
   try {
@@ -94,11 +103,14 @@ export async function runStatus(deps = {}) {
     return makeResult('missing-command', 'missing-command')
   }
 
+  if (signal && signal.aborted) return abortedResult()
+
   const childEnv = await buildCleanEnv({ home, env: sourceEnv, stat })
+  if (signal && signal.aborted) return abortedResult()
 
   let child
   try {
-    child = spawn(statusPath, STATUS_ARGS, {
+    child = spawn(statusPath, statusArgs, {
       cwd: home,
       env: childEnv,
       shell: false,
@@ -119,6 +131,7 @@ export async function runStatus(deps = {}) {
   return await new Promise((resolve) => {
     let settled = false
     let timeoutTimer = null
+    let abortListener = null
     let killTimer = null
     let fallbackTimer = null
     let termSent = false
@@ -147,6 +160,14 @@ export async function runStatus(deps = {}) {
       if (settled) return
       settled = true
       clearTimers()
+      if (abortListener && signal && typeof signal.removeEventListener === 'function') {
+        try {
+          signal.removeEventListener('abort', abortListener)
+        } catch {
+          // Removing an abort listener must never break settling.
+        }
+      }
+      abortListener = null
       resolve(result)
     }
 
@@ -197,6 +218,10 @@ export async function runStatus(deps = {}) {
     const terminate = (result) => {
       if (settled || terminationResult !== null) return
       terminationResult = result
+      if (timeoutTimer !== null) {
+        clock.clearTimeout(timeoutTimer)
+        timeoutTimer = null
+      }
       stopReading()
       stdoutChunks.length = 0
       // The leader may already have exited while its process group still has children.
@@ -301,6 +326,18 @@ export async function runStatus(deps = {}) {
       timeoutTimer = null
       if (settled || terminationResult !== null) return
       terminate(makeResult('timed-out', 'timeout'))
-    }, TIMEOUT_MS)
+    }, timeoutMs)
+
+    if (signal) {
+      abortListener = () => {
+        if (settled || terminationResult !== null) return
+        terminate(abortedResult())
+      }
+      if (signal.aborted) {
+        abortListener()
+      } else if (typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', abortListener, { once: true })
+      }
+    }
   })
 }

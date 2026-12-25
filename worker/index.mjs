@@ -4,6 +4,7 @@
 import { runOpenTab } from './open-tab.mjs'
 import { runStatus } from './run-status.mjs'
 import { statusBarItemFor } from './status-bar.mjs'
+import { createTitleStore } from './titles.mjs'
 
 const LIST_FIELDS = ['repositories', 'claims', 'ownerQueue', 'sweeps', 'recent', 'sources']
 export const POLL_MS = 60_000
@@ -11,6 +12,7 @@ export const POLL_MS = 60_000
 let activeTimer
 let clearTimer = null
 let timerSet = false
+let shutdownActive = null
 
 function isCompleteSnapshot(snapshot) {
   return LIST_FIELDS.every((key) => Array.isArray(snapshot[key]))
@@ -27,6 +29,74 @@ export default function activate(orca, deps = {}) {
   let inFlight = null
   const read = deps.runStatus ?? runStatus
   const now = deps.now ?? Date.now
+  const titles = createTitleStore({ now })
+  let hasPosted = false
+  let remoteInFlight = null
+  let shutDown = false
+  const remoteAbort = typeof AbortController === 'function' ? new AbortController() : null
+  shutdownActive = () => {
+    shutDown = true
+    if (remoteAbort) remoteAbort.abort()
+  }
+
+  function buildPayload() {
+    return {
+      state: state.state,
+      reason: state.reason,
+      readAt: state.readAt,
+      snapshot: state.state === 'ok' ? titles.apply(state.shaped) : null,
+      lastGood: state.lastGood
+        ? { snapshot: titles.apply(state.lastGood.shaped), readAt: state.lastGood.readAt }
+        : null,
+    }
+  }
+
+  function maybeRefreshTitles() {
+    if (shutDown) return null
+    if (remoteInFlight) return remoteInFlight
+    if (!state.shaped) return null
+    if (!titles.shouldAttempt(state.shaped, { inFlight: remoteInFlight !== null })) return null
+    const attemptSnapshot = state.shaped
+    titles.startAttempt()
+    remoteInFlight = (async () => {
+      let raw
+      const remoteDeps = { ...deps, remote: true }
+      if (remoteAbort) remoteDeps.signal = remoteAbort.signal
+      try {
+        raw = await read(remoteDeps)
+      } catch {
+        raw = { state: 'bad-output', reason: 'spawn-failed', shaped: null, schemaVersion: null }
+      }
+      if (!shutDown) {
+        if (raw && raw.state === 'ok' && raw.shaped) {
+          titles.remember(raw.shaped)
+          if (hasPosted) {
+            try {
+              orca.panels.post('status.changed', buildPayload())
+            } catch {
+              // A panel may close while the read settles.
+            }
+          }
+        } else {
+          const outcome = raw && typeof raw === 'object' ? raw : {}
+          const outcomeState = typeof outcome.state === 'string' ? outcome.state : 'bad-output'
+          const outcomeReason = typeof outcome.reason === 'string' ? outcome.reason : 'none'
+          try {
+            orca.log(`titles ${outcomeState} reason ${outcomeReason}`)
+          } catch {
+            // Logging must never break a read.
+          }
+        }
+        titles.completeAttempt(attemptSnapshot)
+      }
+      return raw
+    })()
+      .catch(() => null)
+      .finally(() => {
+        remoteInFlight = null
+      })
+    return remoteInFlight
+  }
 
   function readStatus() {
     if (inFlight) return inFlight
@@ -53,15 +123,8 @@ export default function activate(orca, deps = {}) {
         state.shaped = null
       }
 
-      const payload = {
-        state: state.state,
-        reason: state.reason,
-        readAt: state.readAt,
-        snapshot: raw.state === 'ok' ? state.shaped : null,
-        lastGood: state.lastGood
-          ? { snapshot: state.lastGood.shaped, readAt: state.lastGood.readAt }
-          : null,
-      }
+      const payload = buildPayload()
+      if (shutDown) return payload
 
       try {
         orca.log(
@@ -72,6 +135,7 @@ export default function activate(orca, deps = {}) {
       }
       try {
         orca.panels.post('status.changed', payload)
+        hasPosted = true
       } catch {
         // A panel may close while the read settles.
       }
@@ -80,6 +144,9 @@ export default function activate(orca, deps = {}) {
         if (result && typeof result.catch === 'function') result.catch(() => {})
       } catch {
         // A desktop-only or disabled status bar must never break a read.
+      }
+      if (raw.state === 'ok' && raw.shaped) {
+        maybeRefreshTitles()
       }
       return payload
     })().finally(() => {
@@ -132,6 +199,15 @@ export default function activate(orca, deps = {}) {
 }
 
 export function deactivate() {
+  if (shutdownActive) {
+    const stop = shutdownActive
+    shutdownActive = null
+    try {
+      stop()
+    } catch {
+      // Stopping an aborted read must never break shutdown.
+    }
+  }
   if (!timerSet) return
   timerSet = false
   try {

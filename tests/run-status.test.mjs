@@ -3,11 +3,13 @@ import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import activate from '../worker/index.mjs'
+import activate, { deactivate } from '../worker/index.mjs'
 import {
   CLOSE_FALLBACK_MS,
   KILL_GRACE_MS,
   MAX_OUTPUT_BYTES,
+  REMOTE_ARGS,
+  REMOTE_TIMEOUT_MS,
   TIMEOUT_MS,
   resolveStatusPath,
   runStatus,
@@ -515,6 +517,174 @@ test('resolved path, arguments, clean environment and search path are fixed', as
   assert.equal(relativeTmp.spawning.calls[0].options.env.TMPDIR, '/tmp')
 })
 
+test('remote read uses the same path, fixed remote arguments, clean environment and output limit', async () => {
+  const { deps, spawning } = baseDeps({
+    behaviors: [
+      (child) => {
+        child.stdout.emit('data', JSON.stringify(sample))
+        child.emit('close', 0)
+      },
+      (child) => {
+        child.stdout.emit('data', 'x'.repeat(MAX_OUTPUT_BYTES + 1))
+      },
+    ],
+  })
+  const result = await runStatus({ ...deps, remote: true })
+  assert.equal(result.state, 'ok')
+  assert.equal(result.shaped.claims[0].issue, 'ZZ-101')
+  const record = spawning.calls[0]
+  assert.equal(record.command, STATUS_PATH)
+  assert.deepEqual(record.args, ['--json', '--remote'])
+  assert.deepEqual(record.args, REMOTE_ARGS)
+  assert.equal(record.options.shell, false)
+  assert.equal(record.options.windowsHide, true)
+  assert.equal(record.options.cwd, HOME)
+  assert.equal(record.options.detached, true)
+  assert.deepEqual(Object.keys(record.options.env).sort(), ['HOME', 'PATH', 'TMPDIR'])
+  assert.equal(record.options.env.HOME, HOME)
+  assert.equal(record.options.env.TMPDIR, '/tmp/invented-tmp')
+  assert.equal(JSON.stringify(record.options.env).includes('invented-secret'), false)
+  assertNoLeak(result)
+
+  const tooLargePending = runStatus({ ...deps, remote: true })
+  await flush()
+  assert.deepEqual(spawning.calls[1].args, ['--json', '--remote'])
+  assert.deepEqual(spawning.calls[1].signals, ['SIGTERM'])
+  spawning.calls[1].child.emit('close', null)
+  const tooLargeResult = await tooLargePending
+  assert.equal(tooLargeResult.state, 'bad-output')
+  assert.equal(tooLargeResult.reason, 'output-too-large')
+})
+
+test('remote read times out at REMOTE_TIMEOUT_MS, not TIMEOUT_MS, and signals the process group', async () => {
+  const fakeClock = makeClock()
+  const records = []
+  const groupSignals = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, child: null }
+    records.push(record)
+    const child = new EventEmitter()
+    child.pid = 4321
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => true
+    record.child = child
+    return child
+  }
+  const controller = new AbortController()
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+    platform: 'darwin',
+    remote: true,
+    signal: controller.signal,
+    killProcess: (pid, signal) => {
+      groupSignals.push([pid, signal])
+    },
+  }
+  const pending = runStatus(deps)
+  await flush()
+  assert.equal(records.length, 1)
+  assert.deepEqual(records[0].args, ['--json', '--remote'])
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(groupSignals, [])
+  fakeClock.advance(REMOTE_TIMEOUT_MS - TIMEOUT_MS)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(KILL_GRACE_MS)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  records[0].child.emit('close', null)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.shaped, null)
+  assert.equal(result.durationMs, REMOTE_TIMEOUT_MS)
+  assertNoLeak(result)
+})
+
+test('aborting a running read stops the child process group and settles as aborted', async () => {
+  const fakeClock = makeClock()
+  const records = []
+  const groupSignals = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, child: null }
+    records.push(record)
+    const child = new EventEmitter()
+    child.pid = 4321
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => true
+    record.child = child
+    return child
+  }
+  const controller = new AbortController()
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+    platform: 'darwin',
+    remote: true,
+    signal: controller.signal,
+    killProcess: (pid, signal) => {
+      groupSignals.push([pid, signal])
+    },
+  }
+  const pending = runStatus(deps)
+  await flush()
+  assert.equal(records.length, 1)
+  assert.deepEqual(records[0].args, ['--json', '--remote'])
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  controller.abort()
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(KILL_GRACE_MS)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  records[0].child.emit('close', null)
+  const result = await pending
+  assert.equal(result.state, 'aborted')
+  assert.equal(result.reason, 'aborted')
+  assert.equal(result.shaped, null)
+  assertNoLeak(result)
+  fakeClock.advance(CLOSE_FALLBACK_MS)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+})
+
+test('an already aborted signal spawns no child', async () => {
+  const { deps, spawning } = baseDeps()
+  const controller = new AbortController()
+  controller.abort()
+  const result = await runStatus({ ...deps, signal: controller.signal })
+  assert.equal(result.state, 'aborted')
+  assert.equal(result.reason, 'aborted')
+  assert.equal(result.shaped, null)
+  assert.equal(spawning.calls.length, 0)
+  assertNoLeak(result)
+})
+
 function makeOrca() {
   const handlers = new Map()
   const posts = []
@@ -544,11 +714,15 @@ test('worker single-flight: two concurrent reads spawn once, failures keep lastG
   const records = []
   const children = []
   const spawn = (command, args, options) => {
-    const record = { command, args, options, signals: [] }
-    records.push(record)
     const child = new EventEmitter()
     child.stdout = new EventEmitter()
     child.stderr = new EventEmitter()
+    if (args.includes('--remote')) {
+      child.kill = () => true
+      return child
+    }
+    const record = { command, args, options, signals: [] }
+    records.push(record)
     child.kill = (signal) => {
       record.signals.push(signal)
       return true
@@ -618,11 +792,15 @@ test('worker keeps lastGood when an ok read has unreadable null lists', async ()
   const records = []
   const children = []
   const spawn = (command, args, options) => {
-    const record = { command, args, options, signals: [] }
-    records.push(record)
     const child = new EventEmitter()
     child.stdout = new EventEmitter()
     child.stderr = new EventEmitter()
+    if (args.includes('--remote')) {
+      child.kill = () => true
+      return child
+    }
+    const record = { command, args, options, signals: [] }
+    records.push(record)
     child.kill = (signal) => {
       record.signals.push(signal)
       return true
@@ -669,6 +847,64 @@ test('worker keeps lastGood when an ok read has unreadable null lists', async ()
   assert.equal(partial.lastGood.readAt, good.lastGood.readAt)
 })
 
+
+test('worker deactivate aborts a running background remote read and stops its child process group', async () => {
+  const orca = makeOrca()
+  const fakeClock = makeClock()
+  const records = []
+  const groupSignals = []
+  const spawn = (command, args, options) => {
+    const record = { command, args, options, signals: [], child: null }
+    records.push(record)
+    const child = new EventEmitter()
+    child.pid = 7000 + records.length
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = (signal) => {
+      record.signals.push(signal)
+      return true
+    }
+    record.child = child
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+    platform: 'darwin',
+    killProcess: (pid, signal) => {
+      groupSignals.push([pid, signal])
+    },
+  }
+  activate(orca, deps)
+  await flush()
+  assert.equal(records.length, 1)
+  assert.deepEqual(records[0].args, ['--json'])
+  records[0].child.stdout.emit('data', JSON.stringify(sample))
+  records[0].child.emit('close', 0)
+  await flush()
+  assert.equal(records.length, 2)
+  assert.deepEqual(records[1].args, ['--json', '--remote'])
+  assert.equal(orca.posts.length, 1)
+
+  const remotePid = records[1].child.pid
+  deactivate()
+  await flush()
+  assert.deepEqual(groupSignals, [[-remotePid, 'SIGTERM']])
+  records[1].child.emit('close', null)
+  await flush()
+  assert.deepEqual(groupSignals, [
+    [-remotePid, 'SIGTERM'],
+    [-remotePid, 'SIGKILL'],
+  ])
+  assert.equal(orca.posts.length, 1)
+  assert.equal(
+    orca.logs.some((line) => line.startsWith('titles ')),
+    false,
+  )
+})
 
 test('worker single-flight holds a timed-out read until the child closes', async () => {
   const orca = makeOrca()

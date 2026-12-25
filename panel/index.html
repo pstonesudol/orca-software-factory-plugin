@@ -921,7 +921,8 @@
             var pr = claim.pr && typeof claim.pr === 'object' ? claim.pr : {}
             var ticket = {
               key: key,
-              title: vmTextOr(claim.title, 'No title'),
+              title: vmIsText(claim.title) ? claim.title : null,
+              titleLabel: vmIsText(claim.title) ? claim.title : key,
               titleMuted: !vmIsText(claim.title),
               repository: vmIsText(claim.repository) ? claim.repository : '',
               stage: vmIsText(claim.stage) ? claim.stage : null,
@@ -993,9 +994,11 @@
               return
             }
             if (issue) queuedKeys[issue] = true
+            var queueKey = issue || 'Unknown'
             buckets['needs-you'].push({
-              key: issue || 'Unknown',
-              title: vmTextOr(item.title, 'No title'),
+              key: queueKey,
+              title: vmIsText(item.title) ? item.title : null,
+              titleLabel: vmIsText(item.title) ? item.title : queueKey,
               titleMuted: !vmIsText(item.title),
               repository: '',
               stage: null,
@@ -1588,7 +1591,9 @@
         function renderTicket(ticket, group, prAllowedHosts) {
           var card = el('li', 'card card-' + group.key)
           var top = el('div', 'card-top')
-          top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+          if (!ticket.titleMuted) {
+            top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+          }
           var wordClass = 'status-word'
           if (group.tone === 'owner') wordClass += ' tone-owner'
           if (group.tone === 'alert') wordClass += ' tone-alert'
@@ -1597,7 +1602,7 @@
 
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
           if (ticket.selectable === true) {
-            var titleButton = el('button', titleClass, ticket.title)
+            var titleButton = el('button', titleClass, ticket.titleLabel)
             titleButton.type = 'button'
             titleButton.setAttribute('data-focus-id', 'title|' + ticket.key)
             titleButton.addEventListener('click', function () {
@@ -1605,7 +1610,10 @@
             })
             card.appendChild(titleButton)
           } else {
-            card.appendChild(el('p', titleClass, ticket.title))
+            card.appendChild(el('p', titleClass, ticket.titleLabel))
+            if (ticket.titleMuted && isText(ticket.issueUrl)) {
+              card.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+            }
           }
 
           var metaParts = []
@@ -1799,8 +1807,10 @@
           container.setAttribute('data-ticket', ticket.key)
           var meta = isText(ticket.repository) ? ticket.key + ', ' + ticket.repository : ticket.key
           container.appendChild(el('p', 'details-meta', meta))
-          var titleClass = 'details-title' + (ticket.titleMuted ? ' muted' : '')
-          container.appendChild(el('h2', titleClass, ticket.title))
+          if (isText(ticket.title)) {
+            var titleClass = 'details-title' + (ticket.titleMuted ? ' muted' : '')
+            container.appendChild(el('h2', titleClass, ticket.title))
+          }
 
           var box = el('div', 'owner-box' + (ticket.needsOwner ? ' needs-owner' : ' nothing-needed'))
           var ownerText = ticket.needsOwner
@@ -2506,6 +2516,17 @@
               return source
             })
             return failed
+          }
+          if (state === 'no-title') {
+            var untitled = demoSnapshotClone()
+            if (untitled.claims.length > 0) untitled.claims[0].title = null
+            var queueOnly = untitled.ownerQueue.find(function (item) {
+              return !untitled.claims.some(function (claim) {
+                return claim && claim.issue === item.issue
+              })
+            })
+            if (queueOnly) queueOnly.title = null
+            return untitled
           }
           if (state === 'off') {
             var off = demoSnapshotClone()

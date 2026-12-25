@@ -53,7 +53,8 @@ test('worker timer refreshes the status bar and deactivate clears it', async () 
   }
 
   const deps = {
-    runStatus: async () => {
+    runStatus: async (callDeps) => {
+      if (callDeps && callDeps.remote === true) return new Promise(() => {})
       reads += 1
       return {
         state: 'ok',
