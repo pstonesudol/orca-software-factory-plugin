@@ -88,7 +88,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
 
   assert.match(
     html,
-    /STEP_NAMES\s*=\s*\[\s*'Architect',\s*'Spec Validator',\s*'Developer',\s*'QA Validator',\s*'Code Reviewer',\s*'You'\s*\]/,
+    /STEP_NAMES\s*=\s*\[\s*'Architect',\s*'Spec Validator',\s*'Developer',\s*'QA Validator',\s*'Code Reviewer',\s*'Merging',\s*'You'\s*\]/,
   )
   assert.match(html, /title:\s*'Needs you'/)
   assert.match(html, /title:\s*'Stuck or at risk'/)
