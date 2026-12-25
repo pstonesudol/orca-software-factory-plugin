@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "software-factory",
   "name": "Software Factory",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Read-only view of Software Factory status, read through the factory's own read-only status command.",
   "author": {
     "name": "Patrick Stone-Sudol"

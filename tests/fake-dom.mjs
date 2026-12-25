@@ -9,6 +9,9 @@ class FakeNode {
     this._text = ''
     this._attrs = new Map()
     this._listeners = new Map()
+    this._styles = new Map()
+    this.offsetHeight = 0
+    this.offsetWidth = 0
 
     if (tagName === null) {
       this.nodeType = 3
@@ -53,6 +56,35 @@ class FakeNode {
       textNode._text = text
       textNode.parentNode = this
       this.childNodes.push(textNode)
+    }
+  }
+
+  get style() {
+    const node = this
+    return {
+      setProperty: function (name, value) {
+        node._styles.set(String(name), String(value))
+      },
+      getPropertyValue: function (name) {
+        return node._styles.get(String(name)) || ''
+      },
+      removeProperty: function (name) {
+        const key = String(name)
+        const before = node._styles.get(key) || ''
+        node._styles.delete(key)
+        return before
+      },
+    }
+  }
+
+  getBoundingClientRect() {
+    return {
+      top: 0,
+      left: 0,
+      right: this.offsetWidth,
+      bottom: this.offsetHeight,
+      width: this.offsetWidth,
+      height: this.offsetHeight,
     }
   }
 
@@ -250,9 +282,18 @@ export function createPanelDocument() {
   refresh.type = 'button'
   refresh.textContent = 'Refresh'
 
+  const lastUpdated = document.createElement('p')
+  lastUpdated.id = 'last-updated'
+  lastUpdated.className = 'last-updated'
+
   const header = document.createElement('header')
+  header.id = 'app-header'
+  header.appendChild(lastUpdated)
   header.appendChild(statusLine)
   header.appendChild(refresh)
+
+  const notices = document.createElement('div')
+  notices.id = 'notices'
 
   const demoBanner = document.createElement('div')
   demoBanner.id = 'demo-banner'
@@ -279,11 +320,24 @@ export function createPanelDocument() {
   content.id = 'content'
 
   document.body.appendChild(header)
+  document.body.appendChild(notices)
   document.body.appendChild(demoBanner)
   document.body.appendChild(filterRow)
   document.body.appendChild(content)
 
-  return { document, statusLine, refresh, demoBanner, filterRow, label, select, content }
+  return {
+    document,
+    header,
+    statusLine,
+    lastUpdated,
+    refresh,
+    demoBanner,
+    filterRow,
+    label,
+    select,
+    notices,
+    content,
+  }
 }
 
 export function walk(root, visit) {

@@ -41,7 +41,10 @@
         margin: 0;
         padding: 0;
         max-width: 100%;
-        overflow-x: hidden;
+        overflow-x: visible;
+      }
+      html {
+        scroll-padding-top: var(--sf-header-height, 72px);
       }
       body {
         padding: 12px;
@@ -54,17 +57,35 @@
         display: none !important;
       }
       header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
         gap: 8px;
-        margin-bottom: 8px;
+        margin: 0 0 8px;
+        padding: 6px 0 8px;
+        background: var(--sf-bg);
+        border-bottom: 1px solid var(--sf-border);
+      }
+      header > div {
+        min-width: 0;
+      }
+      header button {
+        flex: 0 0 auto;
+        white-space: nowrap;
       }
       h1 {
         margin: 0;
         font-size: 15px;
         font-weight: 600;
         color: var(--sf-mint);
+      }
+      .last-updated {
+        margin-top: 2px;
+        color: var(--sf-muted);
+        font-size: 12px;
       }
       h2 {
         margin: 0 0 6px;
@@ -82,6 +103,9 @@
       .status[data-state='ok'] {
         color: var(--sf-ok);
       }
+      .status[data-state='warning'] {
+        color: var(--sf-warn);
+      }
       .status[data-state='error'],
       .status[data-state='missing-command'],
       .status[data-state='timed-out'],
@@ -98,6 +122,52 @@
         background: var(--sf-surface);
         color: var(--sf-warn);
         font-size: 12px;
+      }
+      .notice {
+        margin: 8px 0;
+        padding: 8px 10px;
+        border: 1px solid var(--sf-border);
+        border-radius: 6px;
+        background: var(--sf-surface);
+        color: var(--sf-text);
+        font-size: 12px;
+      }
+      .notice p + p {
+        margin-top: 2px;
+      }
+      .notice-title {
+        font-weight: 600;
+      }
+      .notice-stale,
+      .notice-off,
+      .notice-unknown {
+        border-color: var(--sf-warn);
+        color: var(--sf-warn);
+      }
+      .notice-neutral {
+        border-color: var(--sf-border);
+        color: var(--sf-text);
+      }
+      .notice-not-installed {
+        border: 1px dashed var(--sf-border);
+        background: transparent;
+      }
+      body.stale-data .line,
+      body.stale-data .line .step-name,
+      body.stale-data .line .step-count,
+      body.stale-data .line .step-keys,
+      body.stale-data .tickets,
+      body.stale-data .tickets .title,
+      body.stale-data .tickets .status-word,
+      body.stale-data .tickets .meta,
+      body.stale-data .tickets .role-line {
+        color: var(--sf-muted);
+      }
+      body.stale-data .step-active {
+        border-color: var(--sf-border);
+      }
+      body.stale-data [data-kind='so-far'] {
+        display: none;
       }
       .filter-row {
         display: flex;
@@ -395,13 +465,15 @@
     </style>
   </head>
   <body>
-    <header>
+    <header id="app-header">
       <div>
         <h1>Software Factory</h1>
+        <p id="last-updated" class="last-updated"></p>
         <p id="status-line" class="status" role="status">Reading factory status...</p>
       </div>
       <button id="refresh" type="button">Refresh</button>
     </header>
+    <div id="notices"></div>
     <div id="demo-banner" class="banner" hidden>Sample data (demo mode)</div>
     <div id="filter-row" class="filter-row" hidden>
       <label for="repo-filter">Repository</label>
@@ -764,19 +836,6 @@
           return 'Needs you'
         }
 
-        function footerFor(snapshot) {
-          var sources = Array.isArray(snapshot.sources) ? snapshot.sources : null
-          var sourcesUnavailable =
-            sources === null ||
-            sources.some(function (source) {
-              return !source || source.state !== 'ok'
-            })
-          return {
-            generatedAt: vmIsText(snapshot.generatedAt) ? snapshot.generatedAt : null,
-            sourcesUnavailable: sourcesUnavailable,
-          }
-        }
-
         function buildViewModel(snapshot, repoFilter) {
           var snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
           var repositories = Array.isArray(snap.repositories) ? snap.repositories : []
@@ -800,12 +859,50 @@
             buckets[def.key] = []
           })
 
-          var claims = Array.isArray(snap.claims) ? snap.claims : null
-          var ticketsUnavailable = false
-          if (claims === null) {
-            ticketsUnavailable = true
-            claims = []
-          }
+          var claimsReadable = Array.isArray(snap.claims)
+          var ownerQueueReadable = Array.isArray(snap.ownerQueue)
+          var claims = claimsReadable ? snap.claims : []
+          var ticketsUnavailable = !claimsReadable
+          var ownerQueue = ownerQueueReadable ? snap.ownerQueue : []
+
+          var factoryEnabled =
+            snap.factory &&
+            typeof snap.factory === 'object' &&
+            typeof snap.factory.enabled === 'boolean'
+              ? snap.factory.enabled
+              : null
+
+          var activeBeforeFilter = 0
+          var activeIssueKeys = {}
+          claims.forEach(function (claim) {
+            if (!claim || typeof claim !== 'object') return
+            if (groupForClaim(claim) === 'done') return
+            activeBeforeFilter += 1
+            if (vmIsText(claim.issue)) activeIssueKeys[claim.issue] = true
+          })
+          var seenQueueIssues = {}
+          ownerQueue.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var issue = vmIsText(item.issue) ? item.issue : null
+            if (issue) {
+              if (seenQueueIssues[issue]) return
+              seenQueueIssues[issue] = true
+              if (activeIssueKeys[issue]) return
+              var matchingDone = claims.some(function (claim) {
+                return (
+                  claim &&
+                  typeof claim === 'object' &&
+                  claim.issue === issue &&
+                  groupForClaim(claim) === 'done'
+                )
+              })
+              if (matchingDone) {
+                activeBeforeFilter += 1
+                return
+              }
+            }
+            activeBeforeFilter += 1
+          })
 
           var claimIssueKeys = {}
           var claimTickets = {}
@@ -863,7 +960,6 @@
             }
           })
 
-          var ownerQueue = Array.isArray(snap.ownerQueue) ? snap.ownerQueue : []
           var queuedKeys = {}
           var ownerQueueHidden = 0
           ownerQueue.forEach(function (item) {
@@ -941,16 +1037,254 @@
             })
           })
 
+          var activeAfterFilter = 0
+          GROUP_DEFS.forEach(function (def) {
+            if (def.key === 'done') return
+            activeAfterFilter += buckets[def.key].length
+          })
+
           return {
             steps: steps,
             groups: groups,
-            footer: footerFor(snap),
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
             filter: filter,
+            factoryEnabled: factoryEnabled,
+            claimsReadable: claimsReadable,
+            ownerQueueReadable: ownerQueueReadable,
+            activeBeforeFilter: activeBeforeFilter,
+            activeAfterFilter: activeAfterFilter,
           }
         }
         // END VIEW MODEL
+
+        // BEGIN FRESHNESS
+        var STALE_AFTER_MS = 10 * 60 * 1000
+        var AGE_TICK_MS = 30 * 1000
+
+        var SOURCE_LABELS = {
+          'factory-files': 'Factory files',
+          orca: 'Orca',
+          linear: 'Linear',
+          forge: 'GitHub or GitLab',
+        }
+
+        var MONTH_NAMES = [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'May',
+          'Jun',
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+          'Dec',
+        ]
+
+        function frIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        function frTimeMs(value) {
+          if (!frIsText(value)) return null
+          var ms = Date.parse(value)
+          return isFinite(ms) ? ms : null
+        }
+
+        function ageText(ms) {
+          if (typeof ms !== 'number' || !isFinite(ms) || ms < 60000) return 'just now'
+          var totalMinutes = Math.floor(ms / 60000)
+          if (totalMinutes < 60) return totalMinutes + ' min ago'
+          var hours = Math.floor(totalMinutes / 60)
+          var minutes = totalMinutes % 60
+          if (hours < 24) {
+            if (minutes === 0) return hours + ' h ago'
+            return hours + ' h ' + minutes + ' min ago'
+          }
+          var days = Math.floor(hours / 24)
+          return days === 1 ? '1 day ago' : days + ' days ago'
+        }
+
+        function clockText(date) {
+          var hours = date.getHours()
+          var minutes = date.getMinutes()
+          var suffix = hours >= 12 ? 'PM' : 'AM'
+          var hour12 = hours % 12
+          if (hour12 === 0) hour12 = 12
+          return hour12 + ':' + (minutes < 10 ? '0' : '') + minutes + ' ' + suffix
+        }
+
+        function updateMomentText(iso, now) {
+          var ms = frTimeMs(iso)
+          if (ms === null) return null
+          var date = new Date(ms)
+          var nowValue = typeof now === 'number' && isFinite(now) ? now : ms
+          var nowDate = new Date(nowValue)
+          var sameDay =
+            date.getFullYear() === nowDate.getFullYear() &&
+            date.getMonth() === nowDate.getMonth() &&
+            date.getDate() === nowDate.getDate()
+          var clock = clockText(date)
+          if (sameDay) return clock
+          return MONTH_NAMES[date.getMonth()] + ' ' + date.getDate() + ', ' + clock
+        }
+
+        function lastUpdateText(iso, now, options) {
+          var ms = frTimeMs(iso)
+          if (ms === null) return 'Last update time unknown'
+          var opts = options && typeof options === 'object' ? options : {}
+          var nowValue = typeof now === 'number' && isFinite(now) ? now : ms
+          var moment = updateMomentText(iso, nowValue)
+          var text = 'Last updated ' + moment
+          if (opts.demo) return text
+          return text + ' (' + ageText(nowValue - ms) + ')'
+        }
+
+        function sourceLabel(name) {
+          if (
+            typeof name === 'string' &&
+            Object.prototype.hasOwnProperty.call(SOURCE_LABELS, name)
+          ) {
+            return SOURCE_LABELS[name]
+          }
+          return 'Unknown source'
+        }
+
+        function failedSourceLabels(sources) {
+          if (!Array.isArray(sources)) return { labels: [], missing: true }
+          var labels = []
+          sources.forEach(function (source) {
+            if (!source || typeof source !== 'object' || source.state !== 'failed') return
+            labels.push(sourceLabel(source.name))
+          })
+          return { labels: labels, missing: false }
+        }
+
+        function frListsAvailable(snapshot) {
+          return (
+            Array.isArray(snapshot.repositories) &&
+            Array.isArray(snapshot.claims) &&
+            Array.isArray(snapshot.ownerQueue) &&
+            Array.isArray(snapshot.sweeps) &&
+            Array.isArray(snapshot.recent) &&
+            Array.isArray(snapshot.sources)
+          )
+        }
+
+        function failureMessage(state) {
+          if (state === 'missing-command') {
+            return "The factory's status command was not found."
+          }
+          if (state === 'timed-out') {
+            return 'The factory status read timed out.'
+          }
+          if (state === 'bad-output') {
+            return 'The factory status command returned output this plugin cannot show.'
+          }
+          if (state === 'unsupported-version') {
+            return 'This plugin reads version 1 of the status format.'
+          }
+          return 'The plugin worker returned an unknown state.'
+        }
+
+        function freshnessFor(payload, now, options) {
+          var data = payload && typeof payload === 'object' ? payload : null
+          var opts = options && typeof options === 'object' ? options : {}
+          var demo = opts.demo === true
+          var unreachable = opts.unreachable === true
+          var state = data && frIsText(data.state) ? data.state : null
+          var lastGood =
+            data && data.lastGood && typeof data.lastGood === 'object' ? data.lastGood : null
+          var goodSnapshot =
+            !unreachable &&
+            data &&
+            state === 'ok' &&
+            data.snapshot &&
+            typeof data.snapshot === 'object'
+              ? data.snapshot
+              : null
+          var lastGoodSnapshot =
+            lastGood && lastGood.snapshot && typeof lastGood.snapshot === 'object'
+              ? lastGood.snapshot
+              : null
+          var snapshot = goodSnapshot || lastGoodSnapshot || null
+          var readAtMatch = null
+          if (snapshot) {
+            if (goodSnapshot) readAtMatch = frIsText(data.readAt) ? data.readAt : null
+            else readAtMatch = lastGood && frIsText(lastGood.readAt) ? lastGood.readAt : null
+          }
+          var lastUpdateIso = null
+          if (snapshot) {
+            if (frTimeMs(snapshot.generatedAt) !== null) lastUpdateIso = snapshot.generatedAt
+            else if (frTimeMs(readAtMatch) !== null) lastUpdateIso = readAtMatch
+          }
+          var updateMs = frTimeMs(lastUpdateIso)
+          var nowValue =
+            typeof now === 'number' && isFinite(now) ? now : updateMs !== null ? updateMs : 0
+          var ageOld = false
+          if (snapshot && !demo) {
+            if (updateMs === null) ageOld = true
+            else if (nowValue - updateMs > STALE_AFTER_MS) ageOld = true
+          }
+          var stale = false
+          var staleReason = null
+          if (snapshot) {
+            if (unreachable) {
+              stale = true
+              staleReason = 'Cannot reach the plugin worker.'
+            } else if (!goodSnapshot) {
+              stale = true
+              staleReason = failureMessage(state)
+            } else if (ageOld) {
+              stale = true
+              staleReason =
+                updateMs === null
+                  ? 'The last update time is unknown.'
+                  : 'This data is more than 10 minutes old.'
+            }
+          }
+          var failedInfo = snapshot ? failedSourceLabels(snapshot.sources) : { labels: [], missing: false }
+          var statusText = ''
+          var statusTone = null
+          if (stale) {
+            statusText = 'Out of date'
+            statusTone = 'warning'
+          } else if (goodSnapshot) {
+            if (
+              frListsAvailable(snapshot) &&
+              failedInfo.labels.length === 0 &&
+              !failedInfo.missing
+            ) {
+              statusText = 'Factory status is current.'
+              statusTone = 'ok'
+            } else {
+              statusText = 'Factory status is incomplete.'
+              statusTone = 'warning'
+            }
+          } else if (unreachable) {
+            statusText = 'Cannot reach the plugin worker.'
+            statusTone = 'error'
+          } else {
+            statusText = failureMessage(state)
+            statusTone = state && state !== 'ok' ? state : 'error'
+          }
+          return {
+            snapshot: snapshot,
+            lastUpdateIso: lastUpdateIso,
+            lastUpdateText: lastUpdateText(lastUpdateIso, nowValue, { demo: demo }),
+            stale: stale,
+            staleReason: staleReason,
+            notInstalled: state === 'missing-command',
+            statusText: statusText,
+            statusTone: statusTone,
+            failedSources: failedInfo.labels,
+            sourcesMissing: failedInfo.missing,
+          }
+        }
+        // END FRESHNESS
 
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
@@ -1020,33 +1354,24 @@
           return button
         }
 
-        function listOrNull(snapshot, key) {
-          if (!snapshot || !Array.isArray(snapshot[key])) return null
-          return snapshot[key]
-        }
-
-        function listsAvailable(snapshot) {
-          return (
-            Array.isArray(snapshot.repositories) &&
-            Array.isArray(snapshot.claims) &&
-            Array.isArray(snapshot.ownerQueue) &&
-            Array.isArray(snapshot.sweeps) &&
-            Array.isArray(snapshot.recent) &&
-            Array.isArray(snapshot.sources)
-          )
-        }
-
+        var appHeader = document.getElementById('app-header')
         var statusLine = document.getElementById('status-line')
+        var lastUpdatedLine = document.getElementById('last-updated')
         var refreshButton = document.getElementById('refresh')
         var demoBanner = document.getElementById('demo-banner')
         var filterRow = document.getElementById('filter-row')
         var repoFilterSelect = document.getElementById('repo-filter')
+        var notices = document.getElementById('notices')
         var content = document.getElementById('content')
 
         var busy = false
         var repoFilter = ''
+        var currentPayload = null
+        var currentOptions = {}
         var currentSnapshot = null
-        var currentStaleReadAt = null
+        var currentModel = null
+        var currentFreshness = null
+        var currentDisplayedReadAt = null
         var currentSurface = 'panel'
         var selectedKey = null
         var savedOpenGroups = {}
@@ -1058,10 +1383,50 @@
         var tabButtonNode = null
         var editorDocumentRequested = false
 
+        function nowMs() {
+          try {
+            if (window.Date && typeof window.Date.now === 'function') return window.Date.now()
+          } catch (error) {
+            // Fall back to the global clock.
+          }
+          return Date.now()
+        }
+
+        function headerOffsetPx() {
+          if (!appHeader) return null
+          var height = 0
+          if (typeof appHeader.getBoundingClientRect === 'function') {
+            var rect = appHeader.getBoundingClientRect()
+            if (rect && typeof rect.height === 'number' && isFinite(rect.height) && rect.height > 0) {
+              height = rect.height
+            }
+          }
+          if (
+            height <= 0 &&
+            typeof appHeader.offsetHeight === 'number' &&
+            isFinite(appHeader.offsetHeight) &&
+            appHeader.offsetHeight > 0
+          ) {
+            height = appHeader.offsetHeight
+          }
+          if (height <= 0) return null
+          return Math.ceil(height) + 8
+        }
+
+        function syncHeaderOffset() {
+          var root = document.documentElement
+          if (!root || !root.style || typeof root.style.setProperty !== 'function') return
+          var offset = headerOffsetPx()
+          if (offset !== null) root.style.setProperty('--sf-header-height', offset + 'px')
+        }
+
         function setStatus(message, state) {
-          statusLine.textContent = message
-          if (state) statusLine.setAttribute('data-state', state)
-          else statusLine.removeAttribute('data-state')
+          if (statusLine.textContent !== message) statusLine.textContent = message
+          var nextState = state ? String(state) : null
+          if (statusLine.getAttribute('data-state') !== nextState) {
+            if (nextState) statusLine.setAttribute('data-state', nextState)
+            else statusLine.removeAttribute('data-state')
+          }
         }
 
         function setBusy(value) {
@@ -1069,13 +1434,18 @@
           refreshButton.disabled = value
         }
 
-        function showStateMessage(message, reason) {
+        function clearContentForState() {
           clear(content)
-          currentSnapshot = null
-          currentStaleReadAt = null
           tabMessageNode = null
           tabButtonNode = null
           if (filterRow) filterRow.hidden = true
+        }
+
+        function showStateMessage(message, reason) {
+          clearContentForState()
+          currentSnapshot = null
+          currentModel = null
+          currentDisplayedReadAt = null
           var box = el('div', 'state-message')
           box.appendChild(el('p', null, message))
           if (isText(reason)) box.appendChild(el('p', 'muted small', reason))
@@ -1113,21 +1483,102 @@
           repoFilterSelect.value = normalizedFilter
         }
 
-        function renderFooter(footer) {
-          var parts = []
-          if (footer && isText(footer.generatedAt)) {
-            parts.push('Generated at ' + footer.generatedAt + '.')
-          } else {
-            parts.push('Generated time unknown.')
+        function renderNotices(freshness, model) {
+          clear(notices)
+          if (!freshness) return
+
+          if (freshness.notInstalled && !freshness.snapshot) {
+            var installedBox = el('div', 'notice notice-not-installed')
+            installedBox.appendChild(el('p', 'notice-title', 'Factory not installed'))
+            installedBox.appendChild(
+              el(
+                'p',
+                null,
+                'Its status command was not found. The factory may be missing or too old for this dashboard.',
+              ),
+            )
+            notices.appendChild(installedBox)
           }
-          if (footer && footer.sourcesUnavailable) {
-            parts.push('Some data is unavailable.')
+
+          if (freshness.stale) {
+            var staleBox = el('div', 'notice notice-stale stale')
+            var reason = isText(freshness.staleReason)
+              ? freshness.staleReason
+              : 'This data is out of date.'
+            var moment = updateMomentText(freshness.lastUpdateIso, nowMs())
+            var sentence = 'Out of date. ' + reason + ' '
+            if (moment) sentence += 'Showing data from ' + moment + '.'
+            else sentence += 'Showing data from an unknown time.'
+            staleBox.appendChild(el('p', null, sentence))
+            notices.appendChild(staleBox)
           }
-          content.appendChild(el('p', 'muted small footer', parts.join(' ')))
+
+          if (model && model.factoryEnabled !== true) {
+            if (model.factoryEnabled === false) {
+              var offBox = el('div', 'notice notice-off')
+              offBox.appendChild(el('p', 'notice-title', 'Factory is off'))
+              if (freshness.stale) {
+                offBox.appendChild(el('p', null, 'The factory was off at the last update.'))
+              } else if (model.activeBeforeFilter > 0) {
+                offBox.appendChild(el('p', null, 'It will not start new work.'))
+              }
+              notices.appendChild(offBox)
+            } else {
+              var unknownBox = el('div', 'notice notice-unknown')
+              unknownBox.appendChild(
+                el('p', 'notice-title', 'Cannot tell whether the factory is on.'),
+              )
+              notices.appendChild(unknownBox)
+            }
+          }
+
+          if (
+            model &&
+            !freshness.stale &&
+            model.factoryEnabled === true &&
+            model.claimsReadable &&
+            model.ownerQueueReadable
+          ) {
+            if (model.activeBeforeFilter > 0 && model.activeAfterFilter === 0 && model.filter) {
+              var filteredBox = el('div', 'notice notice-neutral')
+              filteredBox.appendChild(
+                el('p', 'notice-title', 'Nothing active in this repository.'),
+              )
+              notices.appendChild(filteredBox)
+            } else if (model.activeBeforeFilter === 0) {
+              var activeBox = el('div', 'notice notice-neutral')
+              activeBox.appendChild(el('p', 'notice-title', 'Nothing active'))
+              activeBox.appendChild(
+                el('p', null, 'The factory is on and has no work in progress.'),
+              )
+              notices.appendChild(activeBox)
+            }
+          }
         }
 
-        function renderTicketList(group, prAllowedHosts) {
-          var list = el('ul', 'tickets')
+        function applyFreshnessView(freshness, model) {
+          currentFreshness = freshness
+          if (lastUpdatedLine && lastUpdatedLine.textContent !== freshness.lastUpdateText) {
+            lastUpdatedLine.textContent = freshness.lastUpdateText
+          }
+          setStatus(freshness.statusText, freshness.statusTone)
+          renderNotices(freshness, model)
+          document.body.classList.toggle('stale-data', freshness.stale === true)
+          syncHeaderOffset()
+        }
+
+        function renderFooter(freshness) {
+          var text = ''
+          if (freshness && freshness.failedSources && freshness.failedSources.length > 0) {
+            text = 'Could not read: ' + freshness.failedSources.join(', ') + '.'
+          } else if (freshness && freshness.sourcesMissing) {
+            text = 'Source information is missing.'
+          }
+          if (isText(text)) content.appendChild(el('p', 'muted small footer', text))
+        }
+
+        function renderTicketList(group, prAllowedHosts, stale) {
+          var list = el('ul', 'tickets' + (stale ? ' muted' : ''))
           group.tickets.forEach(function (ticket) {
             list.appendChild(renderTicket(ticket, group, prAllowedHosts))
           })
@@ -1187,12 +1638,12 @@
           return null
         }
 
-        function renderNav(target, model) {
-          var nav = el('nav', 'line')
+        function renderNav(target, model, stale) {
+          var nav = el('nav', 'line' + (stale ? ' muted' : ''))
           nav.setAttribute('aria-label', 'Factory line')
           var stepList = el('ol', 'steps')
           model.steps.forEach(function (step) {
-            var item = el('li', 'step' + (step.count > 0 ? ' step-active' : ''))
+            var item = el('li', 'step' + (step.count > 0 && !stale ? ' step-active' : ''))
             item.setAttribute('data-step', step.name)
             item.appendChild(el('span', 'step-name', step.name))
             item.appendChild(el('span', 'step-count', String(step.count)))
@@ -1205,7 +1656,7 @@
           target.appendChild(nav)
         }
 
-        function renderListInto(target, model, prAllowedHosts, openGroups) {
+        function renderListInto(target, model, prAllowedHosts, openGroups, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
@@ -1221,7 +1672,7 @@
               var summary = el('summary', null, group.title + ' (' + group.tickets.length + ')')
               summary.setAttribute('data-focus-id', 'summary|' + group.key)
               details.appendChild(summary)
-              details.appendChild(renderTicketList(group, prAllowedHosts))
+              details.appendChild(renderTicketList(group, prAllowedHosts, stale))
               target.appendChild(details)
               return
             }
@@ -1231,7 +1682,7 @@
             if (group.tone === 'owner') headingClass += ' tone-owner'
             if (group.tone === 'alert') headingClass += ' tone-alert'
             section.appendChild(el('h2', headingClass, group.title))
-            section.appendChild(renderTicketList(group, prAllowedHosts))
+            section.appendChild(renderTicketList(group, prAllowedHosts, stale))
             target.appendChild(section)
           })
 
@@ -1374,7 +1825,13 @@
             roles.entries.forEach(function (entry) {
               var item = el('li', 'role-entry' + (entry.current ? ' role-entry-current' : ''))
               item.appendChild(el('span', 'role-label', entry.label))
-              if (isText(entry.time)) item.appendChild(el('span', 'role-time', entry.time))
+              if (isText(entry.time)) {
+                var timeNode = el('span', 'role-time', entry.time)
+                if (entry.current === true && /so far$/.test(entry.time)) {
+                  timeNode.setAttribute('data-kind', 'so-far')
+                }
+                item.appendChild(timeNode)
+              }
               roleList.appendChild(item)
             })
             container.appendChild(roleList)
@@ -1400,14 +1857,14 @@
           if (!isText(key)) return
           selectedKey = key
           if (currentSurface === 'panel') pendingFocus = 'back|' + key
-          if (currentSnapshot !== null) renderSnapshot(currentSnapshot, currentStaleReadAt)
+          if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
         function returnToList() {
           var key = selectedKey
           selectedKey = null
           pendingFocus = isText(key) ? 'title|' + key : null
-          if (currentSnapshot !== null) renderSnapshot(currentSnapshot, currentStaleReadAt)
+          if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
         function focusedLinkId() {
@@ -1463,47 +1920,45 @@
           return open
         }
 
-        function renderSnapshot(snapshot, staleReadAt) {
+        function renderSnapshotWithFreshness(snapshot, freshness) {
           var savedFocusId = focusedLinkId()
           var detailsViewShown = containsClass(content, 'details-view')
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) savedOpenGroups = openGroups
           currentSnapshot = snapshot
-          currentStaleReadAt = staleReadAt
+          currentFreshness = freshness
           tabMessageNode = null
           tabButtonNode = null
           clear(content)
           var prAllowedHosts = configuredForgeHosts(snapshot)
 
-          if (isText(staleReadAt)) {
-            content.appendChild(el('p', 'stale', 'Last good read at ' + staleReadAt + '.'))
-          }
-
           var model = buildViewModel(snapshot, repoFilter)
           repoFilter = model.filter
           populateFilter(snapshot, model.filter)
+          currentModel = model
 
           var selectedTicket = findModelTicket(model, selectedKey)
           if (!selectedTicket) selectedKey = null
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
+          var stale = freshness.stale === true
 
           if (surface === 'panel') {
             renderWideTabRow()
-            renderNav(content, model)
+            renderNav(content, model, stale)
             if (selectedTicket) {
               var detailsView = el('div', 'details-view')
               detailsView.appendChild(renderBackButton(selectedTicket.key))
               detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
               content.appendChild(detailsView)
             } else {
-              renderListInto(content, model, prAllowedHosts, openGroups)
+              renderListInto(content, model, prAllowedHosts, openGroups, stale)
             }
-            renderFooter(model.footer)
+            renderFooter(freshness)
           } else {
-            renderNav(content, model)
+            renderNav(content, model, stale)
             var layout = el('div', 'wide-layout')
             var listPane = el('div', 'list-pane')
-            renderListInto(listPane, model, prAllowedHosts, openGroups)
+            renderListInto(listPane, model, prAllowedHosts, openGroups, stale)
             var detailPane = el('div', 'details-pane')
             if (selectedTicket) {
               detailPane.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
@@ -1515,8 +1970,10 @@
             layout.appendChild(listPane)
             layout.appendChild(detailPane)
             content.appendChild(layout)
-            renderFooter(model.footer)
+            renderFooter(freshness)
           }
+
+          applyFreshnessView(freshness, model)
 
           var focused = false
           if (pendingFocus) {
@@ -1534,65 +1991,122 @@
           }
         }
 
-        function failureMessage(state) {
-          if (state === 'missing-command') {
-            return "The factory's status command was not found."
-          }
-          if (state === 'timed-out') {
-            return 'The factory status read timed out.'
-          }
-          if (state === 'bad-output') {
-            return 'The factory status command returned output this plugin cannot show.'
-          }
-          if (state === 'unsupported-version') {
-            return 'This plugin reads version 1 of the status format.'
-          }
-          return 'The plugin worker returned an unknown state.'
+        function renderCurrentSnapshot() {
+          if (currentSnapshot === null) return
+          var freshness = freshnessFor(currentPayload, nowMs(), currentOptions)
+          renderSnapshotWithFreshness(currentSnapshot, freshness)
         }
 
-        function renderPayload(payload) {
-          if (!payload || typeof payload !== 'object') {
-            setStatus('Cannot reach the plugin worker.', 'error')
-            showStateMessage('Cannot reach the plugin worker.')
+        function renderDataPayload(payload, options) {
+          currentPayload = payload
+          currentOptions = options && typeof options === 'object' ? options : {}
+          var state = payload.state
+          var hasOkSnapshot =
+            state === 'ok' && payload.snapshot && typeof payload.snapshot === 'object'
+          var lastGood =
+            payload.lastGood && typeof payload.lastGood === 'object' ? payload.lastGood : null
+          var hasLastGoodSnapshot = !!(
+            lastGood &&
+            lastGood.snapshot &&
+            typeof lastGood.snapshot === 'object'
+          )
+          if (hasOkSnapshot) {
+            currentDisplayedReadAt = isText(payload.readAt) ? payload.readAt : null
+            var freshness = freshnessFor(payload, nowMs(), currentOptions)
+            renderSnapshotWithFreshness(payload.snapshot, freshness)
             return
           }
-          var state = payload.state
-          if (state === 'ok' && payload.snapshot) {
-            if (listsAvailable(payload.snapshot)) {
-              setStatus('Factory status is current.', 'ok')
-            } else {
-              setStatus('Factory status is incomplete.')
+          if (hasLastGoodSnapshot) {
+            currentDisplayedReadAt = isText(lastGood.readAt) ? lastGood.readAt : null
+            var lastGoodFreshness = freshnessFor(payload, nowMs(), currentOptions)
+            renderSnapshotWithFreshness(lastGood.snapshot, lastGoodFreshness)
+            return
+          }
+          if (currentSnapshot !== null) {
+            var keptPayload = {
+              state: isText(state) ? state : 'unknown',
+              reason: payload.reason,
+              readAt: payload.readAt,
+              snapshot: null,
+              lastGood: {
+                snapshot: currentSnapshot,
+                readAt: currentDisplayedReadAt,
+              },
             }
-            renderSnapshot(payload.snapshot, null)
+            currentPayload = keptPayload
+            var keptFreshness = freshnessFor(keptPayload, nowMs(), currentOptions)
+            renderSnapshotWithFreshness(currentSnapshot, keptFreshness)
+            return
+          }
+          currentSnapshot = null
+          currentModel = null
+          currentDisplayedReadAt = null
+          var emptyFreshness = freshnessFor(payload, nowMs(), currentOptions)
+          applyFreshnessView(emptyFreshness, null)
+          if (state === 'missing-command') {
+            clearContentForState()
             return
           }
           var message = failureMessage(state)
           var detail = isText(payload.reason) ? payload.reason : null
-          setStatus(message, state)
-          var lastGood = payload.lastGood
-          if (lastGood && lastGood.snapshot) {
-            renderSnapshot(lastGood.snapshot, lastGood.readAt)
+          showStateMessage(message, detail)
+        }
+
+        function handleUnreachable() {
+          if (currentSnapshot !== null) {
+            var payload = {
+              state: 'unreachable',
+              lastGood: { snapshot: currentSnapshot, readAt: currentDisplayedReadAt },
+            }
+            currentPayload = payload
+            currentOptions = { unreachable: true }
+            var freshness = freshnessFor(payload, nowMs(), currentOptions)
+            renderSnapshotWithFreshness(currentSnapshot, freshness)
             return
           }
-          showStateMessage(message, detail)
+          currentPayload = null
+          currentOptions = { unreachable: true }
+          currentSnapshot = null
+          currentModel = null
+          currentDisplayedReadAt = null
+          var emptyFreshness = freshnessFor(null, nowMs(), { unreachable: true })
+          applyFreshnessView(emptyFreshness, null)
+          showStateMessage('Cannot reach the plugin worker.')
+        }
+
+        function renderPayload(payload) {
+          if (!payload || typeof payload !== 'object') {
+            handleUnreachable()
+            return
+          }
+          renderDataPayload(payload, {})
         }
 
         repoFilterSelect.addEventListener('change', function () {
           repoFilter = repoFilterSelect.value
-          if (currentSnapshot !== null) renderSnapshot(currentSnapshot, currentStaleReadAt)
+          if (currentSnapshot !== null) renderCurrentSnapshot()
         })
 
         function requestStatus() {
           if (busy) return
           setBusy(true)
-          setStatus('Reading factory status...', 'reading')
+          if (currentSnapshot === null) {
+            currentPayload = null
+            currentOptions = {}
+            currentModel = null
+            currentFreshness = null
+            clear(notices)
+            document.body.classList.toggle('stale-data', false)
+            if (lastUpdatedLine) lastUpdatedLine.textContent = ''
+            setStatus('Reading factory status...', 'reading')
+            showStateMessage('Reading factory status...')
+          }
           var request
           try {
             request = window.orca.plugin.request('status.read', null, { timeoutMs: 30000 })
           } catch (error) {
             setBusy(false)
-            setStatus('Cannot reach the plugin worker.', 'error')
-            showStateMessage('Cannot reach the plugin worker.')
+            handleUnreachable()
             return
           }
           Promise.resolve(request)
@@ -1602,8 +2116,7 @@
             })
             .catch(function () {
               setBusy(false)
-              setStatus('Cannot reach the plugin worker.', 'error')
-              showStateMessage('Cannot reach the plugin worker.')
+              handleUnreachable()
             })
         }
 
@@ -1969,13 +2482,86 @@
             { name: 'forge', state: 'not-requested', readAt: null, message: 'remote not requested' },
           ],
         }
+
+        function demoSnapshotClone() {
+          return JSON.parse(JSON.stringify(DEMO_SNAPSHOT))
+        }
+
+        function demoSnapshotFor(state) {
+          if (state === 'source-failed') {
+            var failed = demoSnapshotClone()
+            failed.sources = failed.sources.map(function (source) {
+              if (source.name === 'factory-files' || source.name === 'orca') {
+                return {
+                  name: source.name,
+                  state: 'failed',
+                  readAt: source.readAt,
+                  message: 'sample source failure',
+                }
+              }
+              return source
+            })
+            return failed
+          }
+          if (state === 'off') {
+            var off = demoSnapshotClone()
+            off.factory.enabled = false
+            return off
+          }
+          if (state === 'nothing-active') {
+            var idle = demoSnapshotClone()
+            idle.claims = idle.claims.filter(function (claim) {
+              return claim.stage === 'done' || claim.status === 'done'
+            })
+            idle.ownerQueue = []
+            return idle
+          }
+          return demoSnapshotClone()
+        }
+
+        function demoPayloadFor(state) {
+          if (state === 'stale') {
+            return {
+              state: 'timed-out',
+              reason: 'sample-timeout',
+              readAt: '2026-01-15T10:05:00Z',
+              snapshot: null,
+              lastGood: {
+                snapshot: demoSnapshotClone(),
+                readAt: '2026-01-15T10:00:00Z',
+              },
+            }
+          }
+          if (state === 'not-installed') {
+            return {
+              state: 'missing-command',
+              reason: 'sample-missing-command',
+              readAt: '2026-01-15T10:00:00Z',
+              snapshot: null,
+              lastGood: null,
+            }
+          }
+          var snapshot = demoSnapshotFor(state)
+          return {
+            state: 'ok',
+            reason: null,
+            readAt: '2026-01-15T10:00:00Z',
+            snapshot: snapshot,
+            lastGood: { snapshot: snapshot, readAt: '2026-01-15T10:00:00Z' },
+          }
+        }
         // END DEMO DATA
 
         function renderDemo() {
           demoBanner.hidden = false
           refreshButton.disabled = true
-          setStatus('Sample data', 'ok')
-          renderSnapshot(DEMO_SNAPSHOT, null)
+          var state = null
+          try {
+            state = new URLSearchParams(window.location.search).get('state')
+          } catch (error) {
+            state = null
+          }
+          renderDataPayload(demoPayloadFor(isText(state) ? state : null), { demo: true })
         }
 
         function requestedDemoSurface() {
@@ -2046,6 +2632,30 @@
           }
         }
 
+        function tickFreshness() {
+          if (!currentPayload) return
+          var freshness = freshnessFor(currentPayload, nowMs(), currentOptions)
+          applyFreshnessView(freshness, currentModel)
+        }
+
+        if (typeof window.setInterval === 'function') {
+          window.setInterval(tickFreshness, AGE_TICK_MS)
+        }
+
+        if (typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', syncHeaderOffset)
+        }
+        if (typeof window.ResizeObserver === 'function' && appHeader) {
+          try {
+            new window.ResizeObserver(function () {
+              syncHeaderOffset()
+            }).observe(appHeader)
+          } catch (error) {
+            // The measured header height still refreshes on render and resize.
+          }
+        }
+        syncHeaderOffset()
+
         if (!window.orca) {
           if (isDemoRequested()) {
             currentSurface = requestedDemoSurface()
@@ -2053,8 +2663,7 @@
           } else {
             currentSurface = 'panel'
             refreshButton.disabled = true
-            setStatus('Cannot reach the plugin worker.', 'error')
-            showStateMessage('Cannot reach the plugin worker.')
+            handleUnreachable()
           }
           return
         }
@@ -2072,8 +2681,6 @@
             if (busy) return
             renderPayload(payload)
           })
-          setStatus('Reading factory status...', 'reading')
-          showStateMessage('Reading factory status...')
           requestStatus()
         })
       })()
