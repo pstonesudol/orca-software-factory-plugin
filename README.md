@@ -4,9 +4,9 @@ A read-only, desktop-only Orca plugin that shows Software Factory tickets, the s
 
 ## Getting started
 
-- **What it needs**: Orca 1.4.248 or newer, and an installed Software Factory. Without a readable Software Factory it shows a dashed `Factory not installed` box instead of ticket data.
+- **What it needs**: Orca 1.4.248 or newer, and an installed Software Factory. The dashed `Factory not installed` box appears only when the status command is missing (`missing-command`) and there is no earlier snapshot; a timeout or unreadable answer shows a different message (see Freshness and dashboard states).
 - **Install**: `orca plugin install pstonesudol/orca-software-factory-plugin@v0.1.0`. Orca prints what the plugin may do and the command with `--approve <fingerprint>` to run again.
-- **Open it**: the side panel (the status bar item, or the `Show Software Factory status` command), the wide tab (the panel's own button), and the status bar count showing used slots and how many tickets need you.
+- **Open it**: the status bar item and the `Show Software Factory status` command only toggle the right sidebar, where the panel lives (see Status bar item below); they cannot select this panel and close the sidebar if it is already open. To open the panel directly, run `orca plugin open pstonesudol.software-factory`, which shows the panel and opens the right sidebar if it is closed. The wide tab opens from the panel's own button, and the status bar count shows used slots and how many tickets need you.
 - **Update**: `orca plugin update pstonesudol.software-factory`.
 - **Remove**: `orca plugin uninstall pstonesudol.software-factory`. Opening the wide tab can add a project named `view` (the folder that holds the plugin's view file) to Orca's project list; hide it from the sidebar with `orca repo hide --repo name:view`, which only changes what the sidebar shows, not a file deletion. A development folder loaded with `orca plugin dev load` is removed instead with `orca plugin dev unload <folder>`.
 
