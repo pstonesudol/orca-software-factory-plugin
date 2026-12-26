@@ -193,16 +193,20 @@
       body.stale-data [data-kind='so-far'] {
         display: none;
       }
+      body.stale-data .tickets .card:hover .card-top,
       body.stale-data .tickets .card:hover .title,
       body.stale-data .tickets .card:hover .status-word,
       body.stale-data .tickets .card:hover .meta,
       body.stale-data .tickets .card:hover .role-line,
       body.stale-data .tickets .card:hover .link,
+      body.stale-data .tickets .card:hover .muted,
+      body.stale-data .tickets .card.selected .card-top,
       body.stale-data .tickets .card.selected .title,
       body.stale-data .tickets .card.selected .status-word,
       body.stale-data .tickets .card.selected .meta,
       body.stale-data .tickets .card.selected .role-line,
-      body.stale-data .tickets .card.selected .link {
+      body.stale-data .tickets .card.selected .link,
+      body.stale-data .tickets .card.selected .muted {
         color: var(--sf-hover-text);
       }
       .filter-row {
@@ -349,6 +353,12 @@
       .step:hover .step-keys {
         color: var(--sf-hover-text);
       }
+      body.stale-data .line .step:hover,
+      body.stale-data .line .step:hover .step-name,
+      body.stale-data .line .step:hover .step-count,
+      body.stale-data .line .step:hover .step-keys {
+        color: var(--sf-hover-text);
+      }
       .group {
         margin-top: 4px;
       }
@@ -436,6 +446,8 @@
         color: var(--sf-hover-text);
         text-decoration: underline;
       }
+      .card:hover .card-top,
+      .card.selected .card-top,
       .card:hover .title,
       .card.selected .title,
       .card:hover .link,
@@ -444,6 +456,8 @@
       .card.selected .meta,
       .card:hover .role-line,
       .card.selected .role-line,
+      .card:hover .muted,
+      .card.selected .muted,
       .card:hover .status-word:not(.tone-owner):not(.tone-alert),
       .card.selected .status-word:not(.tone-owner):not(.tone-alert) {
         color: var(--sf-hover-text);
@@ -500,6 +514,9 @@
         border: 1px solid var(--sf-border);
         border-radius: var(--sf-radius);
         background: var(--sf-card);
+        color: var(--sf-card-text);
+      }
+      .owner-box .muted {
         color: var(--sf-card-text);
       }
       .owner-box.needs-owner {
@@ -1672,7 +1689,6 @@
         var currentDisplayedReadAt = null
         var currentSurface = 'panel'
         var selectedKey = null
-        var demoOpenRequested = false
         var savedOpenGroups = {}
         var pendingFocus = null
         var tabBusy = false
@@ -1935,17 +1951,6 @@
               if (tickets[t] && tickets[t].selectable === true && tickets[t].key === key) {
                 return tickets[t]
               }
-            }
-          }
-          return null
-        }
-
-        function firstModelTicket(model) {
-          if (!model || !Array.isArray(model.groups)) return null
-          for (var g = 0; g < model.groups.length; g += 1) {
-            var tickets = model.groups[g].tickets || []
-            for (var t = 0; t < tickets.length; t += 1) {
-              if (tickets[t] && tickets[t].selectable === true) return tickets[t]
             }
           }
           return null
@@ -2263,11 +2268,6 @@
           currentModel = model
 
           var selectedTicket = findModelTicket(model, selectedKey)
-          if (!selectedTicket && demoOpenRequested) {
-            selectedTicket = firstModelTicket(model)
-            if (selectedTicket) selectedKey = selectedTicket.key
-          }
-          demoOpenRequested = false
           if (!selectedTicket) selectedKey = null
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var stale = freshness.stale === true
@@ -2915,10 +2915,7 @@
           }
           if (!params) return
           var openKey = params.get('open')
-          if (isText(openKey)) {
-            selectedKey = openKey
-            demoOpenRequested = true
-          }
+          if (isText(openKey)) selectedKey = openKey
           var width = params.get('width')
           if (isText(width) && /^[0-9]+$/.test(width)) {
             var px = Number(width)

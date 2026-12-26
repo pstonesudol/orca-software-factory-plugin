@@ -3537,6 +3537,12 @@ test('sticky header, warning status, stale data styles and no opacity dimming ar
   )
   assert.match(styleSource, /body\.stale-data\s+\.line/s)
   assert.match(styleSource, /body\.stale-data\s+\.tickets/s)
+  assert.match(
+    styleSource,
+    /body\.stale-data\s+\.line\s+\.step:hover\s+\.step-name[\s\S]*?color:\s*var\(--sf-hover-text\)/,
+  )
+  assert.match(styleSource, /\.owner-box\s+\.muted\s*\{[^}]*color:\s*var\(--sf-card-text\)/s)
+  assert.match(styleSource, /\.card:hover\s+\.muted[\s\S]*?color:\s*var\(--sf-hover-text\)/)
   assert.doesNotMatch(styleSource, /opacity\s*:/)
 })
 
@@ -4222,9 +4228,7 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   })
   assert.equal(unknown.dom.document.documentElement.getAttribute('data-demo-theme'), 'orca')
   assert.equal(unknown.dom.document.body.style.getPropertyValue('max-width'), '')
-  const fallbackDetails = detailsIn(unknown.dom.content)
-  assert.ok(fallbackDetails, 'an unknown demo open key falls back to the first ticket')
-  assert.notEqual(fallbackDetails.getAttribute('data-ticket'), 'ZZ-999')
+  assert.equal(detailsIn(unknown.dom.content), undefined, 'an unknown demo open key opens no ticket')
   assert.match(unknown.dom.content.textContent, /ZZ-101/)
 })
 
