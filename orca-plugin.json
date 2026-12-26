@@ -14,6 +14,14 @@
   },
   "execution": "trusted-worker",
   "main": "worker/index.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ],
   "pluginApi": 1,
   "contributes": {
     "commands": [

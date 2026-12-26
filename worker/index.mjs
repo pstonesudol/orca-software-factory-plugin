@@ -1,13 +1,39 @@
 // Worker entry for the Software Factory status panel. It keeps one read in flight
 // at a time and holds the last good snapshot in memory only.
 
+import { openTicketWorkspace } from './open-workspace.mjs'
 import { runOpenTab } from './open-tab.mjs'
+import { runTicketDetail } from './run-detail.mjs'
 import { runStatus } from './run-status.mjs'
 import { statusBarItemFor } from './status-bar.mjs'
 import { createTitleStore } from './titles.mjs'
 
 const LIST_FIELDS = ['repositories', 'claims', 'ownerQueue', 'sweeps', 'recent', 'sources']
+const ISSUE_PATTERN = /^[A-Za-z0-9]+-[0-9]+$/
+const DISPATCH_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const CONTROL = /[\u0000-\u001f\u007f]/
 export const POLL_MS = 60_000
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validIssue(value) {
+  return (
+    typeof value === 'string' &&
+    value.length <= 64 &&
+    !CONTROL.test(value) &&
+    ISSUE_PATTERN.test(value)
+  )
+}
+
+function validDispatchId(value) {
+  return (
+    typeof value === 'string' &&
+    !CONTROL.test(value) &&
+    DISPATCH_ID_PATTERN.test(value)
+  )
+}
 
 let activeTimer
 let clearTimer = null
@@ -155,6 +181,252 @@ export default function activate(orca, deps = {}) {
     return inFlight
   }
 
+  const readDetail = deps.runTicketDetail ?? runTicketDetail
+  let detailActive = null
+  let detailWaiting = null
+
+  function snapshotForClaims() {
+    if (state.shaped && Array.isArray(state.shaped.claims)) return state.shaped
+    if (state.lastGood && state.lastGood.shaped && Array.isArray(state.lastGood.shaped.claims)) {
+      return state.lastGood.shaped
+    }
+    return state.shaped ?? (state.lastGood ? state.lastGood.shaped : null)
+  }
+
+  function featureSupported(snapshot) {
+    return Boolean(
+      snapshot &&
+        Array.isArray(snapshot.features) &&
+        snapshot.features.includes('ticket-detail'),
+    )
+  }
+
+  function findClaim(snapshot, issue) {
+    if (!snapshot || !Array.isArray(snapshot.claims)) return null
+    for (const claim of snapshot.claims) {
+      if (claim && claim.issue === issue) return claim
+    }
+    return null
+  }
+
+  function startDetailEntry(entry) {
+    detailActive = entry
+    Promise.resolve()
+      .then(() => entry.task())
+      .catch(() => ({
+        state: 'unavailable',
+        reason: 'read-failed',
+        shaped: null,
+        schemaVersion: null,
+      }))
+      .then((result) => {
+        if (detailActive === entry) detailActive = null
+        if (detailWaiting) {
+          const next = detailWaiting
+          detailWaiting = null
+          startDetailEntry(next)
+        }
+        entry.resolve(result)
+      })
+  }
+
+  function makeDetailEntry(key, task) {
+    let resolveEntry
+    const promise = new Promise((resolve) => {
+      resolveEntry = resolve
+    })
+    return { key, task, promise, resolve: resolveEntry }
+  }
+
+  function scheduleDetailRead(key, task) {
+    if (detailActive && detailActive.key === key) return detailActive.promise
+    if (detailActive) {
+      if (detailWaiting && detailWaiting.key === key) return detailWaiting.promise
+      if (detailWaiting) {
+        const superseded = detailWaiting
+        detailWaiting = null
+        superseded.resolve({ state: 'busy', reason: null, shaped: null, schemaVersion: null })
+      }
+      const waitingEntry = makeDetailEntry(key, task)
+      detailWaiting = waitingEntry
+      return waitingEntry.promise
+    }
+    const entry = makeDetailEntry(key, task)
+    startDetailEntry(entry)
+    return entry.promise
+  }
+
+  function workspaceKnownFor(claim) {
+    return Boolean(
+      claim &&
+        claim.workspace &&
+        typeof claim.workspace.branch === 'string' &&
+        claim.workspace.branch.length > 0 &&
+        typeof claim.workspace.name === 'string' &&
+        claim.workspace.name.length > 0,
+    )
+  }
+
+  function sessionsAnswer(stateWord, issue, claim, detail) {
+    const workspaceKnown = workspaceKnownFor(claim)
+    if (stateWord === 'ok' && detail) {
+      return {
+        state: 'ok',
+        issue,
+        sessions: Array.isArray(detail.sessions) ? detail.sessions : [],
+        sessionsOmitted:
+          typeof detail.sessionsOmitted === 'number' ? detail.sessionsOmitted : 0,
+        historyState:
+          detail.sessionHistory && typeof detail.sessionHistory.state === 'string'
+            ? detail.sessionHistory.state
+            : 'unknown',
+        workspaceKnown,
+      }
+    }
+    return {
+      state: stateWord,
+      issue,
+      sessions: [],
+      sessionsOmitted: 0,
+      historyState: 'unknown',
+      workspaceKnown,
+    }
+  }
+
+  function detailStateFor(raw, issue) {
+    if (raw.state === 'timed-out') return 'timed-out'
+    if (raw.state === 'busy') return 'busy'
+    if (raw.state !== 'ok' || !raw.shaped) return 'unavailable'
+    if (raw.shaped.error && raw.shaped.error.code) {
+      return raw.shaped.error.code === 'not-found' ? 'not-found' : 'unavailable'
+    }
+    if (raw.shaped.issue !== issue) return 'unavailable'
+    return 'ok'
+  }
+
+  function logSessions(handler, stateWord, startedAt) {
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    try {
+      orca.log(`${handler} ${stateWord} durationMs ${durationMs}`)
+    } catch {
+      // Logging must never break a handler.
+    }
+  }
+
+  function callHost() {
+    if (!orca.host || typeof orca.host.call !== 'function') {
+      return Promise.reject(new Error('host unavailable'))
+    }
+    return orca.host.call(...arguments)
+  }
+
+  async function readSessions(input) {
+    const startedAt = Date.now()
+    const valid =
+      isPlainObject(input) && Object.keys(input).length === 1 && validIssue(input.issue)
+    if (!valid) {
+      const answer = sessionsAnswer('unavailable', null, null, null)
+      logSessions('sessions.read', answer.state, startedAt)
+      return answer
+    }
+    const issue = input.issue
+    const snapshot = snapshotForClaims()
+    if (!snapshot) {
+      const answer = sessionsAnswer('unavailable', issue, null, null)
+      logSessions('sessions.read', answer.state, startedAt)
+      return answer
+    }
+    const claim = findClaim(snapshot, issue)
+    if (!claim) {
+      const answer = sessionsAnswer('not-found', issue, null, null)
+      logSessions('sessions.read', answer.state, startedAt)
+      return answer
+    }
+    if (!featureSupported(snapshot)) {
+      logSessions('sessions.read', 'unsupported', startedAt)
+      return { state: 'unsupported' }
+    }
+    const repository = typeof claim.repository === 'string' ? claim.repository : undefined
+    const raw = await scheduleDetailRead(issue, () =>
+      readDetail({ ...deps, issue, repository }),
+    )
+    const stateWord = detailStateFor(raw, issue)
+    const answer = sessionsAnswer(stateWord, issue, claim, stateWord === 'ok' ? raw.shaped : null)
+    logSessions('sessions.read', answer.state, startedAt)
+    return answer
+  }
+
+  async function openSession(input) {
+    const startedAt = Date.now()
+    const keys = isPlainObject(input) ? Object.keys(input) : []
+    const valid =
+      isPlainObject(input) &&
+      keys.length === 2 &&
+      Object.prototype.hasOwnProperty.call(input, 'issue') &&
+      Object.prototype.hasOwnProperty.call(input, 'dispatchId') &&
+      validIssue(input.issue) &&
+      validDispatchId(input.dispatchId)
+
+    let answer = 'unavailable'
+    if (valid) {
+      const issue = input.issue
+      const requestedDispatchId = input.dispatchId
+      const snapshot = snapshotForClaims()
+      if (!snapshot) {
+        answer = 'unavailable'
+      } else {
+        const claim = findClaim(snapshot, issue)
+        if (!claim) {
+          answer = 'not-found'
+        } else if (!featureSupported(snapshot)) {
+          answer = 'unsupported'
+        } else {
+          const repository = typeof claim.repository === 'string' ? claim.repository : undefined
+          const raw = await scheduleDetailRead(issue, () =>
+            readDetail({ ...deps, issue, repository }),
+          )
+          const stateWord = detailStateFor(raw, issue)
+          if (stateWord === 'not-found') {
+            answer = 'not-found'
+          } else if (stateWord === 'busy') {
+            answer = 'busy'
+          } else if (stateWord === 'timed-out') {
+            answer = 'timed-out'
+          } else if (stateWord !== 'ok') {
+            answer = 'unavailable'
+          } else {
+            const detail = raw.shaped
+            const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+            const session = sessions.find(
+              (item) => item && item.dispatchId === requestedDispatchId,
+            )
+            const workspace = claim.workspace && typeof claim.workspace === 'object' ? claim.workspace : {}
+            const branch = typeof workspace.branch === 'string' ? workspace.branch : null
+            const workspaceName = typeof workspace.name === 'string' ? workspace.name : null
+            const opened = await openTicketWorkspace({
+              branch,
+              workspaceName,
+              hostCall: callHost,
+            })
+            if (opened === 'opened') {
+              answer = session && session.running === 'yes' ? 'opened' : 'opened-session-ended'
+            } else if (
+              opened === 'workspace-missing' ||
+              opened === 'workspace-unchecked' ||
+              opened === 'unavailable'
+            ) {
+              answer = opened
+            } else {
+              answer = 'unavailable'
+            }
+          }
+        }
+      }
+    }
+    logSessions('session.open', answer, startedAt)
+    return answer
+  }
+
   const runTab = deps.runTab ?? runOpenTab
   let tabInFlight = null
   function openWideTab() {
@@ -187,6 +459,8 @@ export default function activate(orca, deps = {}) {
     return surface === 'editor' ? 'editor' : 'panel'
   })
   orca.panels.handle('tab.open', () => openWideTab())
+  orca.panels.handle('sessions.read', (input) => readSessions(input))
+  orca.panels.handle('session.open', (input) => openSession(input))
 
   clearTimer = deps.clearInterval ?? clearInterval
   activeTimer = (deps.setInterval ?? setInterval)(() => {

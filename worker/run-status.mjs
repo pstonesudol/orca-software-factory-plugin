@@ -1,4 +1,4 @@
-// Runs the factory's read-only status command with a fixed path, fixed arguments,
+// Runs the factory's read-only commands with a fixed path, fixed arguments,
 // a clean environment, a time limit and an output limit. All dependencies are
 // injectable so tests never touch the real machine.
 
@@ -67,7 +67,7 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-export async function runStatus(deps = {}) {
+export async function runJsonCommand(deps = {}) {
   const home = deps.home ?? os.homedir()
   const stat = deps.stat ?? fsPromises.stat
   const spawn = deps.spawn ?? nodeSpawn
@@ -78,14 +78,16 @@ export async function runStatus(deps = {}) {
   const detached = platform !== 'win32'
   const signal = deps.signal
   const startedAt = clock.now()
-  const remote = deps.remote === true
-  const statusArgs = remote ? REMOTE_ARGS : STATUS_ARGS
-  const timeoutMs = remote ? REMOTE_TIMEOUT_MS : TIMEOUT_MS
+  const commandPath = deps.commandPath
+  const commandArgs = Array.isArray(deps.args) ? deps.args : []
+  const timeoutMs = typeof deps.timeoutMs === 'number' ? deps.timeoutMs : TIMEOUT_MS
+  const maxOutputBytes =
+    typeof deps.maxOutputBytes === 'number' ? deps.maxOutputBytes : MAX_OUTPUT_BYTES
 
-  const makeResult = (state, reason, shaped = null, schemaVersion = null) => ({
+  const makeResult = (state, reason, payload = null, schemaVersion = null) => ({
     state,
     reason,
-    shaped,
+    payload,
     schemaVersion,
     durationMs: Math.max(0, clock.now() - startedAt),
   })
@@ -93,9 +95,8 @@ export async function runStatus(deps = {}) {
   const abortedResult = () => makeResult('aborted', 'aborted')
   if (signal && signal.aborted) return abortedResult()
 
-  const statusPath = resolveStatusPath(home)
   try {
-    const info = await stat(statusPath)
+    const info = await stat(commandPath)
     const regular = typeof info.isFile === 'function' && info.isFile()
     const executable = typeof info.mode === 'number' && (info.mode & 0o100) !== 0
     if (!regular || !executable) return makeResult('missing-command', 'missing-command')
@@ -110,7 +111,7 @@ export async function runStatus(deps = {}) {
 
   let child
   try {
-    child = spawn(statusPath, statusArgs, {
+    child = spawn(commandPath, commandArgs, {
       cwd: home,
       env: childEnv,
       shell: false,
@@ -171,17 +172,17 @@ export async function runStatus(deps = {}) {
       resolve(result)
     }
 
-    const killChild = (signal) => {
+    const killChild = (killSignal) => {
       if (detached && typeof child.pid === 'number' && child.pid > 0) {
         try {
-          processKill(-child.pid, signal)
+          processKill(-child.pid, killSignal)
           return
         } catch {
           // The process group may already be gone; try the child handle instead.
         }
       }
       try {
-        if (typeof child.kill === 'function') child.kill(signal)
+        if (typeof child.kill === 'function') child.kill(killSignal)
       } catch {
         // The child may already be gone.
       }
@@ -253,7 +254,7 @@ export async function runStatus(deps = {}) {
         if (settled || terminationResult !== null) return
         const buffer = toBuffer(chunk)
         stdoutBytes += buffer.length
-        if (stdoutBytes > MAX_OUTPUT_BYTES) {
+        if (stdoutBytes > maxOutputBytes) {
           stdoutChunks.length = 0
           tooLarge()
           return
@@ -265,7 +266,7 @@ export async function runStatus(deps = {}) {
       child.stderr.on('data', (chunk) => {
         if (settled || terminationResult !== null) return
         stderrBytes += toBuffer(chunk).length
-        if (stderrBytes > MAX_OUTPUT_BYTES) tooLarge()
+        if (stderrBytes > maxOutputBytes) tooLarge()
       })
     }
 
@@ -314,12 +315,7 @@ export async function runStatus(deps = {}) {
         settle(makeResult('unsupported-version', 'unsupported-version', null, parsed.schemaVersion))
         return
       }
-      const shaped = shapeStatus(parsed)
-      if (!shaped) {
-        settle(makeResult('bad-output', 'shape-rejected'))
-        return
-      }
-      settle(makeResult('ok', null, shaped, 1))
+      settle(makeResult('ok', null, parsed, 1))
     })
 
     timeoutTimer = clock.setTimeout(() => {
@@ -340,4 +336,43 @@ export async function runStatus(deps = {}) {
       }
     }
   })
+}
+
+export async function runStatus(deps = {}) {
+  const home = deps.home ?? os.homedir()
+  const remote = deps.remote === true
+  const result = await runJsonCommand({
+    ...deps,
+    home,
+    commandPath: resolveStatusPath(home),
+    args: remote ? REMOTE_ARGS : STATUS_ARGS,
+    timeoutMs: remote ? REMOTE_TIMEOUT_MS : TIMEOUT_MS,
+    maxOutputBytes: MAX_OUTPUT_BYTES,
+  })
+  if (result.state === 'ok') {
+    const shaped = shapeStatus(result.payload)
+    if (!shaped) {
+      return {
+        state: 'bad-output',
+        reason: 'shape-rejected',
+        shaped: null,
+        schemaVersion: null,
+        durationMs: result.durationMs,
+      }
+    }
+    return {
+      state: 'ok',
+      reason: null,
+      shaped,
+      schemaVersion: 1,
+      durationMs: result.durationMs,
+    }
+  }
+  return {
+    state: result.state,
+    reason: result.reason,
+    shaped: null,
+    schemaVersion: result.schemaVersion,
+    durationMs: result.durationMs,
+  }
 }
