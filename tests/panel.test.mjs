@@ -4862,7 +4862,13 @@ test('board restores sideways and vertical scroll, repository filter and focus a
   assert.ok(restoredBoard)
   assert.equal(restoredBoard.scrollLeft, 240)
   assert.equal(wide.dom.document.documentElement.scrollTop, 180)
-  assert.equal(wide.dom.document.activeElement, titleButtonIn(wide.dom.content, 'AA-1'))
+  const restoredTitle = titleButtonIn(wide.dom.content, 'AA-1')
+  assert.equal(wide.dom.document.activeElement, restoredTitle)
+  assert.equal(
+    restoredTitle._focusOptions && restoredTitle._focusOptions.preventScroll,
+    true,
+    'focus restored after Back keeps the board scroll position',
+  )
   assert.equal(wide.dom.select.value, 'alpha')
   assert.deepEqual(boardKeys(wide.dom.content), ['AA-1'])
 
@@ -4874,6 +4880,13 @@ test('board restores sideways and vertical scroll, repository filter and focus a
   assert.ok(refreshedBoard)
   assert.equal(refreshedBoard.scrollLeft, 120)
   assert.equal(wide.dom.document.documentElement.scrollTop, 90)
+  const refreshedTitle = titleButtonIn(wide.dom.content, 'AA-1')
+  assert.equal(wide.dom.document.activeElement, refreshedTitle)
+  assert.equal(
+    refreshedTitle._focusOptions && refreshedTitle._focusOptions.preventScroll,
+    true,
+    'focus restored after a refresh passes preventScroll',
+  )
 })
 
 test('board shows repository filter, hidden owner queue note, out of date, off, not installed, nothing active and unavailable states', async () => {

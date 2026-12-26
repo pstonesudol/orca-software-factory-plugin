@@ -2515,13 +2515,19 @@
             pendingFocus = null
             var pendingTarget = findFocusTarget(content, requested)
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
-              pendingTarget.focus()
+              if (surface === 'editor' && requested.indexOf('title|') === 0) {
+                pendingTarget.focus({ preventScroll: true })
+              } else {
+                pendingTarget.focus()
+              }
               focused = true
             }
           }
           if (!focused && savedFocusId) {
             var focusTarget = findFocusTarget(content, savedFocusId)
-            if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
+            if (focusTarget && typeof focusTarget.focus === 'function') {
+              focusTarget.focus({ preventScroll: true })
+            }
           }
         }
 

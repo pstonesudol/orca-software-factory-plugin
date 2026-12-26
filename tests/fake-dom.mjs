@@ -216,8 +216,9 @@ class FakeNode {
     return true
   }
 
-  focus() {
+  focus(options) {
     this.ownerDocument.activeElement = this
+    this._focusOptions = options && typeof options === 'object' ? options : null
   }
 
   blur() {
