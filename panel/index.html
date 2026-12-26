@@ -1750,6 +1750,22 @@
             }
             return -1
           }
+          function matchQueueOnlyEntry(ticket) {
+            if (!mergeLineReadable) return -1
+            if (!ticket || ticket.fromOwnerQueue !== true) return -1
+            if (!vmIsText(ticket.key)) return -1
+            var matchIndex = -1
+            var matches = 0
+            for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
+              if (mergeEntries[lineIndex].key !== ticket.key) continue
+              matches += 1
+              matchIndex = lineIndex
+              if (matches > 1) return -1
+            }
+            if (matches !== 1) return -1
+            if (shownEntryClaims[matchIndex]) return -1
+            return matchIndex
+          }
           function cloneBoardTicket(ticket) {
             var boardTicket = {}
             Object.keys(ticket).forEach(function (name) {
@@ -1758,20 +1774,38 @@
             boardTicket.word = boardWordForTicket(ticket)
             return boardTicket
           }
+          var queueEntryMatches = {}
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
             buckets[def.key].forEach(function (ticket) {
-              var boardTicket = cloneBoardTicket(ticket)
-              if (matchMergeEntry(boardTicket) !== -1) return
-              columnBuckets[columnForTicket(ticket)].push(boardTicket)
+              var queueLineIndex = matchQueueOnlyEntry(ticket)
+              if (queueLineIndex !== -1) queueEntryMatches[queueLineIndex] = ticket
+            })
+          })
+          GROUP_DEFS.forEach(function (def) {
+            if (def.key === 'done') return
+            buckets[def.key].forEach(function (ticket) {
+              if (matchMergeEntry(ticket) !== -1) return
+              if (matchQueueOnlyEntry(ticket) !== -1) return
+              columnBuckets[columnForTicket(ticket)].push(cloneBoardTicket(ticket))
             })
           })
           if (mergeLineReadable) {
             var lineCards = mergeEntries.map(function (entry, entryIndex) {
               var matchedClaim = shownEntryClaims[entryIndex]
+              var matchedQueue = queueEntryMatches[entryIndex] || null
               var card = null
               if (matchedClaim) {
                 card = cloneBoardTicket(matchedClaim)
+              } else if (matchedQueue) {
+                card = cloneBoardTicket(matchedQueue)
+                card.repository = entry.repository === null ? '' : entry.repository
+                if (card.prNumber === null || card.prNumber === undefined) {
+                  card.prNumber = entry.prNumber
+                }
+                if (!vmIsText(card.prUrl) && vmIsText(entry.prUrl)) {
+                  card.prUrl = entry.prUrl
+                }
               } else {
                 card = {
                   key: entry.key,
@@ -1805,6 +1839,7 @@
                   workerRole: null,
                   hasWorker: false,
                 }
+                card.mergeLineUnmatched = true
               }
               card.inMergeLine = true
               card.mergeLineCard = true
@@ -1812,6 +1847,7 @@
               card.placeTotal = entry.repositoryTotal
               card.mergeRepository = entry.repository
               card.mergeStatus = entry.status
+              card.mergePr = entry.prNumber
               return card
             })
             columnBuckets['merging'] = lineCards.concat(columnBuckets['merging'])
@@ -2328,13 +2364,16 @@
           }
         }
 
-        function linkButton(label, value, allowedHosts) {
+        function linkButton(label, value, allowedHosts, focusId) {
           var url = safeExternalUrl(value, allowedHosts)
           if (!url) return el('span', 'muted', label)
           var button = el('button', 'link', label)
           button.type = 'button'
           button.setAttribute('aria-label', label)
-          button.setAttribute('data-focus-id', label + '|' + url)
+          button.setAttribute(
+            'data-focus-id',
+            isText(focusId) ? focusId : label + '|' + url,
+          )
           button.addEventListener('click', function () {
             openExternal(url)
           })
@@ -2601,8 +2640,16 @@
             ticket.mergeRepository === null || ticket.mergeRepository === undefined
               ? 'unknown'
               : ticket.mergeRepository
+          var mergePrNumber =
+            ticket.mergePr !== null && ticket.mergePr !== undefined
+              ? ticket.mergePr
+              : ticket.prNumber !== null && ticket.prNumber !== undefined
+                ? ticket.prNumber
+                : 'none'
+          var mergeIdentity =
+            ticket.key + '|' + mergeRepositoryKey + '|' + String(mergePrNumber)
           var titleFocusId = boardMergeLine
-            ? 'merge-title|' + ticket.key + '|' + mergeRepositoryKey + '|' + ticket.place
+            ? 'merge-title|' + mergeIdentity
             : 'title|' + ticket.key
           var card = el('li', 'card card-' + cardGroupKey + (selected ? ' selected' : ''))
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
@@ -2621,7 +2668,14 @@
 
           var top = el('div', 'card-top')
           if (!ticket.titleMuted) {
-            top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+            top.appendChild(
+              linkButton(
+                ticket.key,
+                ticket.issueUrl,
+                ALLOWED_HOSTS.issue,
+                boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+              ),
+            )
           }
           var metaParts = []
           if (isText(ticket.repository)) metaParts.push(ticket.repository)
@@ -2640,8 +2694,11 @@
           if (cardTone === 'alert') wordClass += ' tone-alert'
           if (boardMergeLine) {
             top.appendChild(
-              el('span', wordClass, ticket.mergeStatus === 'merging' ? 'Merging now' : 'Waiting'),
+              el('span', 'status-word', ticket.mergeStatus === 'merging' ? 'Merging now' : 'Waiting'),
             )
+            if (ticket.mergeLineUnmatched !== true) {
+              top.appendChild(el('span', wordClass, boardWordForTicket(ticket)))
+            }
           } else {
             top.appendChild(
               el('span', wordClass, opts.board === true ? boardWordForTicket(ticket) : ticket.word),
@@ -2654,12 +2711,33 @@
             top.appendChild(el('p', 'role-line', ticket.roleLine))
           }
           if (ticket.titleMuted && isText(ticket.issueUrl)) {
-            top.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+            top.appendChild(
+              linkButton(
+                'Open ticket',
+                ticket.issueUrl,
+                ALLOWED_HOSTS.issue,
+                boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+              ),
+            )
           }
           if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
-            top.appendChild(linkButton('PR #' + ticket.prNumber, ticket.prUrl, prAllowedHosts))
+            top.appendChild(
+              linkButton(
+                'PR #' + ticket.prNumber,
+                ticket.prUrl,
+                prAllowedHosts,
+                boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+              ),
+            )
           } else if (isText(ticket.prUrl)) {
-            top.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
+            top.appendChild(
+              linkButton(
+                'Pull request',
+                ticket.prUrl,
+                prAllowedHosts,
+                boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+              ),
+            )
           }
           card.appendChild(top)
           return card
@@ -2699,14 +2777,16 @@
         function renderMergeLineEntry(entry, prAllowedHosts, generatedAt) {
           var card = el('li', 'card card-merge-line')
           var titleClass = 'title' + (entry.titleMuted ? ' muted' : '')
+          var mergeRepositoryKey =
+            entry.repository === null ? 'unknown' : entry.repository
+          var mergePrKey =
+            entry.prNumber !== null && entry.prNumber !== undefined
+              ? String(entry.prNumber)
+              : 'none'
+          var mergeIdentity =
+            entry.key + '|' + mergeRepositoryKey + '|' + mergePrKey
           if (entry.selectable === true) {
-            var mergeTitleFocusId =
-              'merge-title|' +
-              entry.key +
-              '|' +
-              (entry.repository === null ? 'unknown' : entry.repository) +
-              '|' +
-              entry.place
+            var mergeTitleFocusId = 'merge-title|' + mergeIdentity
             var titleButton = el('button', titleClass, entry.titleLabel)
             titleButton.type = 'button'
             titleButton.setAttribute('data-focus-id', mergeTitleFocusId)
@@ -2725,7 +2805,14 @@
             el('span', 'status-word', entry.merging ? 'Merging now' : 'Waiting'),
           )
           if (entry.prNumber !== null && entry.prNumber !== undefined) {
-            top.appendChild(linkButton('PR #' + entry.prNumber, entry.prUrl, prAllowedHosts))
+            top.appendChild(
+              linkButton(
+                'PR #' + entry.prNumber,
+                entry.prUrl,
+                prAllowedHosts,
+                'merge-pr|' + mergeIdentity,
+              ),
+            )
           }
           var waiting = el('p', 'waiting', mergeWaitingText(entry.waitingSince, generatedAt))
           waiting.setAttribute('data-kind', 'so-far')
