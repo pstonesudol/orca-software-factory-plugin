@@ -7448,6 +7448,565 @@ test('every data-focus-id on the page with a ticket in the line and in a list gr
   }
 })
 
+function focusById(content, focusId) {
+  return elements(content).find((node) => node.getAttribute('data-focus-id') === focusId)
+}
+
+function activeFocusId(panel) {
+  const active = panel.dom.document.activeElement
+  return active ? active.getAttribute('data-focus-id') : null
+}
+
+test('side panel merge line focus falls back to the same control on the list card and keeps exact matches', async () => {
+  const baseClaim = {
+    issue: 'AA-1',
+    repository: 'alpha',
+    title: 'Line ticket',
+    stage: 'dev',
+    status: 'working',
+    pr: {
+      number: 10,
+      url: 'https://github.com/example-org/alpha/pull/10',
+      state: 'open',
+      checks: 'passing',
+    },
+  }
+  const snapshot = (mergeLine, claimOverrides = {}) =>
+    baseSnapshot({
+      features: ['ticket-detail', 'merge-line'],
+      claims: [claim({ ...baseClaim, ...claimOverrides })],
+      mergeLine,
+    })
+  const out = snapshot([])
+  const inLine = snapshot([
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: 'alpha',
+      pr: 10,
+      place: 1,
+      status: 'merging',
+    }),
+  ])
+  const inLinePlaceTwo = snapshot([
+    mergeLineEntry({
+      issue: 'ZZ-1',
+      repository: 'alpha',
+      pr: 9,
+      place: 1,
+      status: 'merging',
+      waitingSince: null,
+    }),
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: 'alpha',
+      pr: 10,
+      place: 2,
+      status: 'waiting',
+    }),
+  ])
+  const outWithoutPr = snapshot([], {
+    pr: { number: null, url: null, state: null, checks: null },
+  })
+  const mergeTitleId = 'merge-title|AA-1|alpha|10'
+  const mergePrId = 'merge-pr|AA-1|alpha|10'
+  const listTitleId = 'title|AA-1'
+  const listTicketId = 'AA-1|https://linear.app/example/issue/AA-1'
+  const listPrId = 'PR #10|https://github.com/example-org/alpha/pull/10'
+
+  const leaveTitle = await startPanel({
+    payloads: [okPayload(inLine), okPayload(out)],
+    surface: 'panel',
+  })
+  focusById(leaveTitle.dom.content, mergeTitleId).focus()
+  leaveTitle.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(leaveTitle), listTitleId)
+
+  const leavePr = await startPanel({
+    payloads: [okPayload(inLine), okPayload(out)],
+    surface: 'panel',
+  })
+  focusById(leavePr.dom.content, mergePrId).focus()
+  leavePr.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(leavePr), listPrId)
+
+  const leavePrWithoutListLink = await startPanel({
+    payloads: [okPayload(inLine), okPayload(outWithoutPr)],
+    surface: 'panel',
+  })
+  focusById(leavePrWithoutListLink.dom.content, mergePrId).focus()
+  leavePrWithoutListLink.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(leavePrWithoutListLink), listTitleId)
+
+  const placeChangeTitle = await startPanel({
+    payloads: [okPayload(inLine), okPayload(inLinePlaceTwo)],
+    surface: 'panel',
+  })
+  focusById(placeChangeTitle.dom.content, mergeTitleId).focus()
+  placeChangeTitle.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(placeChangeTitle), mergeTitleId)
+  assert.match(focusById(placeChangeTitle.dom.content, mergeTitleId).parentNode.parentNode.textContent, /Place 2 of 2/)
+
+  const placeChangePr = await startPanel({
+    payloads: [okPayload(inLine), okPayload(inLinePlaceTwo)],
+    surface: 'panel',
+  })
+  focusById(placeChangePr.dom.content, mergePrId).focus()
+  placeChangePr.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(placeChangePr), mergePrId)
+
+  const enterExact = await startPanel({
+    payloads: [okPayload(out), okPayload(inLine), okPayload(inLine), okPayload(inLine)],
+    surface: 'panel',
+  })
+  focusById(enterExact.dom.content, listTitleId).focus()
+  enterExact.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(enterExact), listTitleId)
+  focusById(enterExact.dom.content, listTicketId).focus()
+  enterExact.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(enterExact), listTicketId)
+  focusById(enterExact.dom.content, listPrId).focus()
+  enterExact.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(enterExact), listPrId)
+
+  const backAfterLeave = await startPanel({
+    payloads: [okPayload(inLine), okPayload(out)],
+    surface: 'panel',
+  })
+  focusById(backAfterLeave.dom.content, mergeTitleId).click()
+  assert.ok(detailsIn(backAfterLeave.dom.content))
+  backAfterLeave.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(backAfterLeave.dom.content))
+  buttonByText(backAfterLeave.dom.content, 'Back to the list').click()
+  assert.equal(activeFocusId(backAfterLeave), listTitleId)
+})
+
+test('board merge line focus moves between the list card and merge card for title, ticket link and PR link', async () => {
+  const baseClaim = {
+    issue: 'AA-1',
+    repository: 'alpha',
+    title: 'Line ticket',
+    stage: 'dev',
+    status: 'working',
+    issueUrl: 'https://linear.app/example/issue/AA-1',
+    pr: {
+      number: 10,
+      url: 'https://github.com/example-org/alpha/pull/10',
+      state: 'open',
+      checks: 'passing',
+    },
+  }
+  const snapshot = (mergeLine) =>
+    baseSnapshot({
+      features: ['ticket-detail', 'merge-line'],
+      claims: [claim(baseClaim)],
+      mergeLine,
+    })
+  const out = snapshot([])
+  const inLine = snapshot([
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: 'alpha',
+      pr: 10,
+      place: 1,
+      status: 'merging',
+    }),
+  ])
+  const inLinePlaceTwo = snapshot([
+    mergeLineEntry({
+      issue: 'ZZ-1',
+      repository: 'alpha',
+      pr: 9,
+      place: 1,
+      status: 'merging',
+      waitingSince: null,
+    }),
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: 'alpha',
+      pr: 10,
+      place: 2,
+      status: 'waiting',
+    }),
+  ])
+  const listTitleId = 'title|AA-1'
+  const listTicketId = 'AA-1|https://linear.app/example/issue/AA-1'
+  const listPrId = 'PR #10|https://github.com/example-org/alpha/pull/10'
+  const mergeTitleId = 'merge-title|AA-1|alpha|10'
+  const mergeTicketId = 'merge-ticket|AA-1|alpha|10'
+  const mergePrId = 'merge-pr|AA-1|alpha|10'
+  const controls = [
+    [listTitleId, mergeTitleId],
+    [listTicketId, mergeTicketId],
+    [listPrId, mergePrId],
+  ]
+
+  for (const [listId, mergeId] of controls) {
+    const entering = await startPanel({
+      payloads: [okPayload(out), okPayload(inLine)],
+      surface: 'editor',
+    })
+    focusById(entering.dom.content, listId).focus()
+    entering.dom.refresh.click()
+    await flush()
+    assert.equal(activeFocusId(entering), mergeId, `entering the line from ${listId}`)
+
+    const leaving = await startPanel({
+      payloads: [okPayload(inLine), okPayload(out)],
+      surface: 'editor',
+    })
+    focusById(leaving.dom.content, mergeId).focus()
+    leaving.dom.refresh.click()
+    await flush()
+    assert.equal(activeFocusId(leaving), listId, `leaving the line from ${mergeId}`)
+  }
+
+  const placeTitle = await startPanel({
+    payloads: [okPayload(inLine), okPayload(inLinePlaceTwo)],
+    surface: 'editor',
+  })
+  focusById(placeTitle.dom.content, mergeTitleId).focus()
+  placeTitle.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(placeTitle), mergeTitleId)
+
+  const placeTicket = await startPanel({
+    payloads: [okPayload(inLine), okPayload(inLinePlaceTwo)],
+    surface: 'editor',
+  })
+  focusById(placeTicket.dom.content, mergeTicketId).focus()
+  placeTicket.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(placeTicket), mergeTicketId)
+
+  const placePr = await startPanel({
+    payloads: [okPayload(inLine), okPayload(inLinePlaceTwo)],
+    surface: 'editor',
+  })
+  focusById(placePr.dom.content, mergePrId).focus()
+  placePr.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(placePr), mergePrId)
+
+  const enterThenBack = await startPanel({
+    payloads: [okPayload(out), okPayload(inLine)],
+    surface: 'editor',
+  })
+  focusById(enterThenBack.dom.content, listTitleId).click()
+  assert.ok(detailsIn(enterThenBack.dom.content))
+  enterThenBack.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(enterThenBack.dom.content))
+  buttonByText(enterThenBack.dom.content, 'Back to the board').click()
+  assert.equal(activeFocusId(enterThenBack), mergeTitleId)
+
+  const leaveThenBack = await startPanel({
+    payloads: [okPayload(inLine), okPayload(out)],
+    surface: 'editor',
+  })
+  focusById(leaveThenBack.dom.content, mergeTitleId).click()
+  assert.ok(detailsIn(leaveThenBack.dom.content))
+  leaveThenBack.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(leaveThenBack.dom.content))
+  buttonByText(leaveThenBack.dom.content, 'Back to the board').click()
+  assert.equal(activeFocusId(leaveThenBack), listTitleId)
+
+  const placeThenBack = await startPanel({
+    payloads: [okPayload(inLine), okPayload(inLinePlaceTwo)],
+    surface: 'editor',
+  })
+  focusById(placeThenBack.dom.content, mergeTitleId).click()
+  assert.ok(detailsIn(placeThenBack.dom.content))
+  placeThenBack.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(placeThenBack.dom.content))
+  buttonByText(placeThenBack.dom.content, 'Back to the board').click()
+  assert.equal(activeFocusId(placeThenBack), mergeTitleId)
+
+  const sameKeyLine = snapshot([
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: 'beta',
+      pr: 20,
+      place: 1,
+      status: 'merging',
+      waitingSince: null,
+    }),
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: 'alpha',
+      pr: 10,
+      place: 1,
+      status: 'merging',
+    }),
+  ])
+  const sameKeyEnter = await startPanel({
+    payloads: [okPayload(out), okPayload(sameKeyLine)],
+    surface: 'editor',
+  })
+  focusById(sameKeyEnter.dom.content, listTitleId).focus()
+  sameKeyEnter.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(sameKeyEnter), mergeTitleId)
+
+  const sameKeyBack = await startPanel({
+    payloads: [okPayload(out), okPayload(sameKeyLine)],
+    surface: 'editor',
+  })
+  focusById(sameKeyBack.dom.content, listTitleId).click()
+  sameKeyBack.dom.refresh.click()
+  await flush()
+  buttonByText(sameKeyBack.dom.content, 'Back to the board').click()
+  assert.equal(activeFocusId(sameKeyBack), mergeTitleId)
+
+  const sameKeyLeave = await startPanel({
+    payloads: [okPayload(sameKeyLine), okPayload(out)],
+    surface: 'editor',
+  })
+  focusById(sameKeyLeave.dom.content, mergeTitleId).focus()
+  sameKeyLeave.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(sameKeyLeave), listTitleId)
+})
+
+test('a ticket that needs approval and is approved into the merge line returns focus on Back', async () => {
+  const baseClaim = {
+    issue: 'AP-1',
+    repository: 'alpha',
+    title: 'Approval ticket',
+    stage: 'awaiting-approval',
+    status: 'needs-you-approve-merge',
+    needsOwner: true,
+    ownerAction: 'Approve the merge',
+    review: { route: 'bot', verdict: null, approved: false, waitUntil: null },
+    issueUrl: 'https://linear.app/example/issue/AP-1',
+    pr: {
+      number: 30,
+      url: 'https://github.com/example-org/alpha/pull/30',
+      state: 'open',
+      checks: 'passing',
+    },
+  }
+  const waiting = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [claim(baseClaim)],
+    mergeLine: [],
+  })
+  const joining = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [
+      claim({
+        ...baseClaim,
+        status: 'merging',
+        needsOwner: false,
+        ownerAction: null,
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      }),
+    ],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'AP-1',
+        repository: 'alpha',
+        pr: 30,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const mergeTitleId = 'merge-title|AP-1|alpha|30'
+
+  const side = await startPanel({
+    payloads: [okPayload(waiting), okPayload(joining)],
+    surface: 'panel',
+  })
+  focusById(side.dom.content, 'title|AP-1').click()
+  assert.ok(detailsIn(side.dom.content))
+  side.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(side.dom.content))
+  buttonByText(side.dom.content, 'Back to the list').click()
+  assert.equal(activeFocusId(side), 'title|AP-1')
+
+  const wide = await startPanel({
+    payloads: [okPayload(waiting), okPayload(joining)],
+    surface: 'editor',
+  })
+  focusById(wide.dom.content, 'title|AP-1').click()
+  assert.ok(detailsIn(wide.dom.content))
+  wide.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(wide.dom.content))
+  buttonByText(wide.dom.content, 'Back to the board').click()
+  assert.equal(activeFocusId(wide), mergeTitleId)
+})
+
+test('merge line focus covers an entry without a claim and an entry with an unknown repository', async () => {
+  const baseClaim = {
+    issue: 'AA-1',
+    repository: 'alpha',
+    title: 'Unknown repo ticket',
+    stage: 'dev',
+    status: 'working',
+    pr: {
+      number: 10,
+      url: 'https://github.com/example-org/alpha/pull/10',
+      state: 'open',
+      checks: 'passing',
+    },
+  }
+  const snapshot = (mergeLine, extra = {}) =>
+    baseSnapshot({
+      features: ['ticket-detail', 'merge-line'],
+      claims: [claim(baseClaim)],
+      mergeLine,
+      ...extra,
+    })
+  const out = snapshot([])
+  const unknownRepository = snapshot([
+    mergeLineEntry({
+      issue: 'AA-1',
+      repository: null,
+      pr: 10,
+      place: 1,
+      status: 'merging',
+      waitingSince: null,
+    }),
+  ])
+  const unknownTitleId = 'merge-title|AA-1|unknown|10'
+  const unknownPrId = 'merge-pr|AA-1|unknown|10'
+  const listTitleId = 'title|AA-1'
+  const listPrId = 'PR #10|https://github.com/example-org/alpha/pull/10'
+
+  for (const surface of ['panel', 'editor']) {
+    const enterTitle = await startPanel({
+      payloads: [okPayload(out), okPayload(unknownRepository)],
+      surface,
+    })
+    focusById(enterTitle.dom.content, listTitleId).focus()
+    enterTitle.dom.refresh.click()
+    await flush()
+    assert.equal(
+      activeFocusId(enterTitle),
+      surface === 'editor' ? unknownTitleId : listTitleId,
+      `${surface} entering with unknown repository`,
+    )
+
+    const leaveTitle = await startPanel({
+      payloads: [okPayload(unknownRepository), okPayload(out)],
+      surface,
+    })
+    focusById(leaveTitle.dom.content, unknownTitleId).focus()
+    leaveTitle.dom.refresh.click()
+    await flush()
+    assert.equal(activeFocusId(leaveTitle), listTitleId, `${surface} leaving unknown repository`)
+
+    const leavePr = await startPanel({
+      payloads: [okPayload(unknownRepository), okPayload(out)],
+      surface,
+    })
+    focusById(leavePr.dom.content, unknownPrId).focus()
+    leavePr.dom.refresh.click()
+    await flush()
+    assert.equal(activeFocusId(leavePr), listPrId, `${surface} leaving unknown repository PR link`)
+  }
+
+  const queueItem = {
+    type: 'approve-merge',
+    issue: 'QQ-1',
+    title: 'Queue ticket',
+    since: null,
+    url: 'https://linear.app/example/issue/QQ-1',
+  }
+  const queueOut = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [],
+    ownerQueue: [queueItem],
+    mergeLine: [],
+  })
+  const queueInLine = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [],
+    ownerQueue: [queueItem],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'QQ-1',
+        repository: 'alpha',
+        pr: 20,
+        place: 1,
+        status: 'merging',
+        waitingSince: null,
+      }),
+    ],
+  })
+  const queueMergeTitleId = 'merge-title|QQ-1|alpha|20'
+  for (const surface of ['panel', 'editor']) {
+    const enter = await startPanel({
+      payloads: [okPayload(queueOut), okPayload(queueInLine)],
+      surface,
+    })
+    focusById(enter.dom.content, 'title|QQ-1').focus()
+    enter.dom.refresh.click()
+    await flush()
+    assert.equal(
+      activeFocusId(enter),
+      surface === 'editor' ? queueMergeTitleId : 'title|QQ-1',
+      `${surface} queue entry without claim entering the line`,
+    )
+
+    if (surface === 'editor') {
+      const leave = await startPanel({
+        payloads: [okPayload(queueInLine), okPayload(queueOut)],
+        surface,
+      })
+      focusById(leave.dom.content, queueMergeTitleId).focus()
+      leave.dom.refresh.click()
+      await flush()
+      assert.equal(activeFocusId(leave), 'title|QQ-1', `${surface} queue entry without claim leaving`)
+    }
+  }
+
+  const unmatched = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'ZZ-9',
+        repository: 'alpha',
+        pr: 99,
+        place: 1,
+        status: 'waiting',
+        waitingSince: null,
+      }),
+    ],
+  })
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(unmatched), surface })
+    const card = elements(page.dom.content).find(
+      (node) => node.tagName === 'LI' && hasClass(node, 'card') && elements(node).some((child) => hasClass(child, 'title') && child.textContent === 'ZZ-9'),
+    )
+    assert.ok(card, `${surface} shows the unmatched line entry`)
+    assert.equal(
+      elements(card).some((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')),
+      false,
+      `${surface} unmatched line entry has no title button`,
+    )
+    assert.equal(
+      elements(card).some((node) => node.getAttribute('data-focus-id') !== null),
+      false,
+      `${surface} unmatched line entry has no focus id`,
+    )
+  }
+})
+
 test('board merge line cards keep the neutral line word and show the ticket own word in its own colour', async () => {
   const now = Date.parse('2026-02-01T12:00:00Z')
   const scenarios = [
