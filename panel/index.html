@@ -1881,7 +1881,11 @@
         function sessionHistoryNotes(data) {
           var notes = []
           var omitted = data && typeof data.sessionsOmitted === 'number' ? data.sessionsOmitted : 0
-          if (omitted > 0) notes.push(String(omitted) + ' older sessions are not shown')
+          if (omitted > 0) {
+            notes.push(
+              String(omitted) + (omitted === 1 ? ' older session is not shown' : ' older sessions are not shown'),
+            )
+          }
           if (data && data.historyState === 'incomplete') {
             notes.push('Older sessions were not recorded')
           }

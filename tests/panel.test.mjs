@@ -4620,6 +4620,12 @@ test('sessions pure helpers word facts and fixed answer messages', () => {
   assert.equal(sessionsKit.sessionSectionMessage('timed-out'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionSectionMessage('busy'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionSectionMessage('ok'), null)
+  assert.deepEqual(sessionsKit.sessionHistoryNotes({ sessionsOmitted: 1, historyState: 'complete' }), [
+    '1 older session is not shown',
+  ])
+  assert.deepEqual(sessionsKit.sessionHistoryNotes({ sessionsOmitted: 2, historyState: 'complete' }), [
+    '2 older sessions are not shown',
+  ])
   assert.deepEqual(sessionsKit.sessionHistoryNotes({ sessionsOmitted: 4, historyState: 'incomplete' }), [
     '4 older sessions are not shown',
     'Older sessions were not recorded',
