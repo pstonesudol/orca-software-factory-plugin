@@ -243,3 +243,27 @@ test('a new ticket without a title triggers an attempt once the gap has passed',
   now += 1
   assert.equal(store.shouldAttempt(newTicket), true)
 })
+
+test('mergeLine passes through a title merge unchanged', () => {
+  const store = createTitleStore({ now: () => 0 })
+  const line = [
+    {
+      place: 1,
+      status: 'merging',
+      issue: 'AA-1',
+      repository: 'alpha',
+      pr: 12,
+      waitingSince: '2026-02-01T11:00:00Z',
+    },
+  ]
+  const fast = shaped({
+    features: ['ticket-detail', 'merge-line'],
+    mergeLine: line,
+    claims: [claim({ issue: 'AA-1', title: null })],
+  })
+  store.remember(shaped({ claims: [claim({ issue: 'AA-1', title: 'Remote title' })] }))
+  const applied = store.apply(fast)
+  assert.deepEqual(applied.mergeLine, line)
+  assert.equal(applied.mergeLine, fast.mergeLine)
+  assert.equal(applied.claims[0].title, 'Remote title')
+})

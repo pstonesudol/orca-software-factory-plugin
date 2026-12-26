@@ -504,6 +504,79 @@
       .card.selected .status-word:not(.tone-owner):not(.tone-alert) {
         color: var(--sf-hover-text);
       }
+      .merge-line {
+        margin: 0 0 6px;
+      }
+      .merge-line-repo {
+        margin: 6px 0 2px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-muted);
+      }
+      .merge-line-message {
+        margin: 2px 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-muted);
+      }
+      .column-note {
+        margin: 0 0 4px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-muted);
+      }
+      .place,
+      .waiting {
+        font-size: 11px;
+        color: var(--sf-muted);
+      }
+      .card-merge-line {
+        margin: 0;
+      }
+      .card .place,
+      .card .waiting,
+      .card .merge-line-repo,
+      .card .merge-line-message:not(.merge-line-unknown),
+      .card .column-note:not(.merge-line-unknown) {
+        color: var(--sf-card-muted);
+      }
+      .card:hover .place,
+      .card.selected .place,
+      .card:hover .waiting,
+      .card.selected .waiting,
+      .card:hover .merge-line-repo,
+      .card.selected .merge-line-repo,
+      .card:hover .merge-line-message:not(.merge-line-unknown),
+      .card.selected .merge-line-message:not(.merge-line-unknown),
+      .card:hover .column-note:not(.merge-line-unknown),
+      .card.selected .column-note:not(.merge-line-unknown) {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .tickets .card .place,
+      body.stale-data .tickets .card .waiting,
+      body.stale-data .tickets .card .merge-line-repo,
+      body.stale-data .tickets .card .merge-line-message:not(.merge-line-unknown),
+      body.stale-data .tickets .card .column-note:not(.merge-line-unknown) {
+        color: var(--sf-card-muted);
+      }
+      body.stale-data .tickets .card:hover .place,
+      body.stale-data .tickets .card:hover .waiting,
+      body.stale-data .tickets .card.selected .place,
+      body.stale-data .tickets .card.selected .waiting,
+      body.stale-data .tickets .card:hover .merge-line-repo,
+      body.stale-data .tickets .card.selected .merge-line-repo,
+      body.stale-data .tickets .card:hover .merge-line-message:not(.merge-line-unknown),
+      body.stale-data .tickets .card.selected .merge-line-message:not(.merge-line-unknown),
+      body.stale-data .tickets .card:hover .column-note:not(.merge-line-unknown),
+      body.stale-data .tickets .card.selected .column-note:not(.merge-line-unknown) {
+        color: var(--sf-hover-text);
+      }
+      .merge-line-unknown,
+      .merge-line-message.merge-line-unknown,
+      .column-note.merge-line-unknown {
+        color: var(--sf-warn);
+      }
       .wide-tab-row {
         display: flex;
         flex-wrap: wrap;
@@ -1166,6 +1239,31 @@
           return hours + ' h ' + minutes + ' m'
         }
 
+        function mergeLineMessage(mergeLine) {
+          var line = mergeLine && typeof mergeLine === 'object' ? mergeLine : null
+          if (!line || line.supported !== true) {
+            return { text: 'Update the factory to use this', tone: 'muted' }
+          }
+          if (line.readable !== true) {
+            return { text: 'The merge line could not be read', tone: 'unknown' }
+          }
+          var entries = Array.isArray(line.entries) ? line.entries : []
+          var mergingCount = typeof line.mergingCount === 'number' ? line.mergingCount : 0
+          if (entries.length === 0 || mergingCount === 0) {
+            return { text: 'Nothing is merging', tone: 'muted' }
+          }
+          return { text: null, tone: null }
+        }
+
+        function mergeWaitingText(waitingSince, generatedAt) {
+          var sinceMs = vmTimeMs(waitingSince)
+          var generatedMs = vmTimeMs(generatedAt)
+          if (sinceMs === null || generatedMs === null) return 'Waiting time unknown'
+          var duration = vmDuration(generatedMs - sinceMs)
+          if (duration === null) return 'Waiting time unknown'
+          return 'waiting ' + duration
+        }
+
         function vmRoleStarts(snapshot, key) {
           var starts = {}
           if (!vmIsText(key)) return starts
@@ -1409,6 +1507,7 @@
             }
           })
 
+          var claimTicketList = []
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object') return
             if (filter && claim.repository !== filter) return
@@ -1452,6 +1551,7 @@
               hasWorker: !!(claim.worker && vmIsText(claim.worker.role)),
             }
             buckets[groupKey].push(ticket)
+            claimTicketList.push(ticket)
             if (vmIsText(claim.issue)) claimTickets[claim.issue] = ticket
             if (step) {
               var stepEntry = stepByName[step]
@@ -1547,6 +1647,90 @@
             activeAfterFilter += buckets[def.key].length
           })
 
+          var mergeLineFeatures = Array.isArray(snap.features) ? snap.features : []
+          var mergeLineSupported =
+            mergeLineFeatures.indexOf('merge-line') !== -1 || Array.isArray(snap.mergeLine)
+          var mergeLineReadable = mergeLineSupported && Array.isArray(snap.mergeLine)
+          var rawMergeLine = mergeLineReadable ? snap.mergeLine : []
+          var mergeRepositoryTotals = {}
+          rawMergeLine.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var repo = vmIsText(item.repository) ? item.repository : null
+            var totalKey = repo === null ? '\u0000null' : 'r:' + repo
+            mergeRepositoryTotals[totalKey] = (mergeRepositoryTotals[totalKey] || 0) + 1
+          })
+          var mergeEntries = []
+          var mergeHiddenByFilter = 0
+          rawMergeLine.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var repository = vmIsText(item.repository) ? item.repository : null
+            var totalKey = repository === null ? '\u0000null' : 'r:' + repository
+            var hasRealKey = vmIsText(item.issue)
+            var key = hasRealKey ? item.issue : 'Unknown'
+            var matchedClaim = null
+            if (hasRealKey) {
+              for (var claimIndex = 0; claimIndex < claimTicketList.length; claimIndex += 1) {
+                var candidateClaim = claimTicketList[claimIndex]
+                if (candidateClaim.key !== item.issue) continue
+                if (repository !== null) {
+                  if (candidateClaim.repository === repository) {
+                    matchedClaim = candidateClaim
+                    break
+                  }
+                } else if (candidateClaim.prNumber === item.pr) {
+                  matchedClaim = candidateClaim
+                  break
+                }
+              }
+            }
+            var claimTitle =
+              matchedClaim && vmIsText(matchedClaim.title) ? matchedClaim.title : null
+            var entry = {
+              place: item.place,
+              repository: repository,
+              repositoryTotal: mergeRepositoryTotals[totalKey],
+              key: key,
+              titleLabel: claimTitle !== null ? claimTitle : key,
+              titleMuted: claimTitle === null,
+              selectable: hasRealKey && matchedClaim !== null,
+              status: vmIsText(item.status) ? item.status : null,
+              merging: item.status === 'merging',
+              prNumber: item.pr !== undefined && item.pr !== null ? item.pr : null,
+              prUrl: matchedClaim && vmIsText(matchedClaim.prUrl) ? matchedClaim.prUrl : null,
+              waitingSince: vmIsText(item.waitingSince) ? item.waitingSince : null,
+            }
+            if (filter && repository !== filter) {
+              mergeHiddenByFilter += 1
+              return
+            }
+            mergeEntries.push(entry)
+          })
+          var repositoryGroups = []
+          mergeEntries.forEach(function (entry) {
+            var current =
+              repositoryGroups.length > 0
+                ? repositoryGroups[repositoryGroups.length - 1]
+                : null
+            if (!current || current.repository !== entry.repository) {
+              current = { repository: entry.repository, entries: [] }
+              repositoryGroups.push(current)
+            }
+            current.entries.push(entry)
+          })
+          var mergingCount = 0
+          mergeEntries.forEach(function (entry) {
+            if (entry.merging) mergingCount += 1
+          })
+          var mergeLine = {
+            supported: mergeLineSupported,
+            readable: mergeLineReadable,
+            entries: mergeEntries,
+            repositoryGroups: repositoryGroups,
+            mergingCount: mergingCount,
+            hiddenByFilter: mergeHiddenByFilter,
+          }
+
+          var boardMergeOrder = []
           var columnBuckets = {}
           COLUMN_DEFS.forEach(function (def) {
             columnBuckets[def.key] = []
@@ -1559,8 +1743,53 @@
                 boardTicket[name] = ticket[name]
               })
               boardTicket.word = boardWordForTicket(ticket)
+              var matchedEntry = null
+              var matchedIndex = -1
+              if (mergeLineReadable) {
+                for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
+                  var entry = mergeEntries[lineIndex]
+                  if (!vmIsText(entry.key) || boardTicket.key !== entry.key) continue
+                  if (entry.repository !== null) {
+                    if (boardTicket.repository !== entry.repository) continue
+                  } else if (boardTicket.prNumber !== entry.prNumber) {
+                    continue
+                  }
+                  matchedEntry = entry
+                  matchedIndex = lineIndex
+                  break
+                }
+              }
+              if (matchedEntry) {
+                boardTicket.inMergeLine = true
+                boardTicket.place = matchedEntry.place
+                boardTicket.placeTotal = matchedEntry.repositoryTotal
+                boardTicket.mergeRepository = matchedEntry.repository
+                boardTicket.mergeStatus = matchedEntry.status
+              }
+              boardMergeOrder.push({ ticket: boardTicket, index: matchedIndex })
               columnBuckets[columnForTicket(ticket)].push(boardTicket)
             })
+          })
+          var mergingDecorated = columnBuckets['merging'].map(function (ticket, position) {
+            var lineIndex = -1
+            for (var orderIndex = 0; orderIndex < boardMergeOrder.length; orderIndex += 1) {
+              if (boardMergeOrder[orderIndex].ticket === ticket) {
+                lineIndex = boardMergeOrder[orderIndex].index
+                break
+              }
+            }
+            return { ticket: ticket, position: position, index: lineIndex }
+          })
+          mergingDecorated.sort(function (a, b) {
+            if (a.index !== b.index) {
+              if (a.index === -1) return 1
+              if (b.index === -1) return -1
+              return a.index - b.index
+            }
+            return a.position - b.position
+          })
+          columnBuckets['merging'] = mergingDecorated.map(function (item) {
+            return item.ticket
           })
           var columns = COLUMN_DEFS.map(function (def) {
             var tickets = columnBuckets[def.key]
@@ -1576,6 +1805,7 @@
             steps: steps,
             groups: groups,
             columns: columns,
+            mergeLine: mergeLine,
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
             filter: filter,
@@ -2365,6 +2595,14 @@
           if (metaParts.length > 0) {
             top.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
           }
+          if (opts.board === true && ticket.inMergeLine === true) {
+            top.appendChild(
+              el('span', 'place', 'Place ' + ticket.place + ' of ' + ticket.placeTotal),
+            )
+            if (ticket.mergeStatus === 'merging') {
+              top.appendChild(el('span', 'status-word', 'Merging now'))
+            }
+          }
           var wordClass = 'status-word'
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
@@ -2418,6 +2656,94 @@
           target.appendChild(nav)
         }
 
+        function renderMergeLineEntry(entry, prAllowedHosts, generatedAt) {
+          var card = el('li', 'card card-merge-line')
+          var titleClass = 'title' + (entry.titleMuted ? ' muted' : '')
+          if (entry.selectable === true) {
+            var titleButton = el('button', titleClass, entry.titleLabel)
+            titleButton.type = 'button'
+            titleButton.setAttribute('data-focus-id', 'title|' + entry.key)
+            titleButton.addEventListener('click', function () {
+              chooseTicket(entry.key)
+            })
+            card.appendChild(titleButton)
+          } else {
+            card.appendChild(el('p', titleClass, entry.titleLabel))
+          }
+          var top = el('div', 'card-top')
+          top.appendChild(
+            el('span', 'place', 'Place ' + entry.place + ' of ' + entry.repositoryTotal),
+          )
+          top.appendChild(
+            el('span', 'status-word', entry.merging ? 'Merging now' : 'Waiting'),
+          )
+          if (entry.prNumber !== null && entry.prNumber !== undefined) {
+            top.appendChild(linkButton('PR #' + entry.prNumber, entry.prUrl, prAllowedHosts))
+          }
+          var waiting = el('p', 'waiting', mergeWaitingText(entry.waitingSince, generatedAt))
+          waiting.setAttribute('data-kind', 'so-far')
+          top.appendChild(waiting)
+          card.appendChild(top)
+          return card
+        }
+
+        function renderMergeLineInto(target, model, prAllowedHosts, stale) {
+          var line = model && model.mergeLine ? model.mergeLine : null
+          var section = el('section', 'merge-line')
+          section.setAttribute('data-merge-line', '')
+          var headingRow = el('div', 'group-heading-row')
+          headingRow.appendChild(el('h2', 'group-heading', 'Merge line'))
+          if (line && line.readable === true) {
+            headingRow.appendChild(el('span', 'count-badge', String(line.entries.length)))
+          }
+          section.appendChild(headingRow)
+          section.appendChild(
+            el(
+              'p',
+              'muted small merge-line-note',
+              'Waiting time is counted from when the change was ready for approval.',
+            ),
+          )
+          var message = mergeLineMessage(line)
+          if (message && isText(message.text)) {
+            var messageClass =
+              message.tone === 'unknown'
+                ? 'merge-line-message merge-line-unknown'
+                : 'merge-line-message muted'
+            section.appendChild(el('p', messageClass, message.text))
+          }
+          var groups = line && Array.isArray(line.repositoryGroups) ? line.repositoryGroups : []
+          var generatedAt =
+            currentSnapshot && isText(currentSnapshot.generatedAt)
+              ? currentSnapshot.generatedAt
+              : null
+          groups.forEach(function (group) {
+            var label = group.repository === null ? 'Repository unknown' : group.repository
+            var repoHeading = el('h3', 'merge-line-repo', label)
+            repoHeading.setAttribute('data-merge-line-repo', label)
+            section.appendChild(repoHeading)
+            var list = el('ul', 'tickets merge-line-list' + (stale ? ' muted' : ''))
+            group.entries.forEach(function (entry) {
+              list.appendChild(renderMergeLineEntry(entry, prAllowedHosts, generatedAt))
+            })
+            section.appendChild(list)
+          })
+          if (line && line.hiddenByFilter > 0) {
+            var hiddenCount = line.hiddenByFilter
+            section.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                hiddenCount +
+                  ' merge line ' +
+                  (hiddenCount === 1 ? 'entry is' : 'entries are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
+          target.appendChild(section)
+        }
+
         function renderListInto(target, model, prAllowedHosts, openGroups, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
@@ -2428,6 +2754,7 @@
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
           }
+          renderMergeLineInto(target, model, prAllowedHosts, stale)
 
           model.groups.forEach(function (group) {
             if (group.collapsed) {
@@ -2504,6 +2831,16 @@
             headingRow.appendChild(el('h2', 'column-heading', column.title))
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
+            if (column.key === 'merging') {
+              var mergeColumnMessage = mergeLineMessage(model.mergeLine)
+              if (mergeColumnMessage && isText(mergeColumnMessage.text)) {
+                var columnNoteClass =
+                  mergeColumnMessage.tone === 'unknown'
+                    ? 'column-note merge-line-unknown'
+                    : 'column-note muted small'
+                section.appendChild(el('p', columnNoteClass, mergeColumnMessage.text))
+              }
+            }
             if (column.count === 0) {
               section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
             } else {
@@ -2520,6 +2857,19 @@
           })
           target.appendChild(board)
           renderOwnerQueueHiddenNote(target, model)
+          if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
+            var hiddenLineCount = model.mergeLine.hiddenByFilter
+            target.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                hiddenLineCount +
+                  ' merge line ' +
+                  (hiddenLineCount === 1 ? 'entry is' : 'entries are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
           return board
         }
 
@@ -3326,6 +3676,7 @@
         var DEMO_SNAPSHOT = {
           schemaVersion: 1,
           generatedAt: '2026-01-15T10:00:00Z',
+          features: ['ticket-detail', 'merge-line'],
           factory: { enabled: true, templateCommit: 'abc123def456' },
           limits: {
             slots: 4,
@@ -3650,6 +4001,40 @@
               url: 'https://linear.app/example/issue/ZZ-111',
             },
           ],
+          mergeLine: [
+            {
+              place: 1,
+              status: 'merging',
+              issue: 'ZZ-109',
+              repository: 'example-app',
+              pr: 48,
+              waitingSince: '2026-01-15T09:40:00Z',
+            },
+            {
+              place: 2,
+              status: 'waiting',
+              issue: 'ZZ-107',
+              repository: 'example-app',
+              pr: 46,
+              waitingSince: '2026-01-15T09:10:00Z',
+            },
+            {
+              place: 1,
+              status: 'merging',
+              issue: 'ZZ-102',
+              repository: 'example-site',
+              pr: 43,
+              waitingSince: '2026-01-15T08:00:00Z',
+            },
+            {
+              place: 2,
+              status: 'waiting',
+              issue: 'ZZ-108',
+              repository: 'example-site',
+              pr: 47,
+              waitingSince: null,
+            },
+          ],
           sweeps: [
             { name: 'intake-sweep', enabled: true, lastRunAt: '2026-01-15T09:59:00Z', lastStatus: 'ok' },
             { name: 'health-sweep', enabled: true, lastRunAt: '2026-01-15T09:58:00Z', lastStatus: 'ok' },
@@ -3720,6 +4105,24 @@
               unknownStage.claims[0].needsOwner = false
             }
             return unknownStage
+          }
+          if (state === 'merge-line-unsupported') {
+            var mergeUnsupported = demoSnapshotClone()
+            mergeUnsupported.features = (mergeUnsupported.features || []).filter(function (name) {
+              return name !== 'merge-line'
+            })
+            delete mergeUnsupported.mergeLine
+            return mergeUnsupported
+          }
+          if (state === 'merge-line-unknown') {
+            var mergeUnknown = demoSnapshotClone()
+            mergeUnknown.mergeLine = null
+            return mergeUnknown
+          }
+          if (state === 'merge-line-empty') {
+            var mergeEmpty = demoSnapshotClone()
+            mergeEmpty.mergeLine = []
+            return mergeEmpty
           }
           return demoSnapshotClone()
         }

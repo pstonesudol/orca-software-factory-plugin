@@ -28,7 +28,7 @@ function loadViewModel() {
   const region = scriptSource.match(/\/\/ BEGIN VIEW MODEL([\s\S]*?)\/\/ END VIEW MODEL/)
   assert.ok(region, 'view model markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, COLUMN_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, columnForTicket, statusWord, isHandingOver, wordForClaim, roleLine, buildViewModel, buildTicketRoles, vmRolesBefore }`,
+    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, COLUMN_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, columnForTicket, statusWord, isHandingOver, wordForClaim, roleLine, mergeLineMessage, mergeWaitingText, buildViewModel, buildTicketRoles, vmRolesBefore }`,
   )
   return factory()
 }
@@ -501,7 +501,8 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   })
   const first = await startPanel({ payload: okPayload(snapshot) })
   const groupNodes = first.dom.content.children.filter(
-    (node) => node.tagName === 'SECTION' || node.tagName === 'DETAILS',
+    (node) =>
+      node.tagName === 'DETAILS' || (node.tagName === 'SECTION' && hasClass(node, 'group')),
   )
   const labels = groupNodes.map((node) => {
     if (node.tagName === 'DETAILS') {
@@ -515,7 +516,7 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const headings = elements(first.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Needs you', 'Stuck or at risk', 'Working', 'Waiting'])
+  assert.deepEqual(headings, ['Merge line', 'Needs you', 'Stuck or at risk', 'Working', 'Waiting'])
   const details = elements(first.dom.content).filter((node) => node.tagName === 'DETAILS')
   assert.equal(details.length, 1)
   const summary = elements(details[0]).find((node) => node.tagName === 'SUMMARY')
@@ -526,7 +527,9 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const onlyWorking = await startPanel({
     payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'W-1' })] })),
   })
-  const sections = elements(onlyWorking.dom.content).filter((node) => node.tagName === 'SECTION')
+  const sections = elements(onlyWorking.dom.content).filter(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
+  )
   assert.equal(sections.length, 1)
   assert.equal(elements(sections[0]).find((node) => node.tagName === 'H2').textContent, 'Working')
   assert.equal(elements(onlyWorking.dom.content).filter((node) => node.tagName === 'DETAILS').length, 0)
@@ -1536,7 +1539,7 @@ test('released claims sit in Done and requeued claims carry a word without orang
   const headings = elements(panel.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Waiting'])
+  assert.deepEqual(headings, ['Merge line', 'Waiting'])
   const requeuedCard = cardByKey(panel.dom.content, 'REQ-1')
   assert.ok(requeuedCard)
   const requeuedWord = elements(requeuedCard).find((node) => hasClass(node, 'status-word'))
@@ -2033,7 +2036,7 @@ test('an owner queue action moves its matching claim into Needs you without losi
   const headings = elements(panel.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Needs you'])
+  assert.deepEqual(headings, ['Merge line', 'Needs you'])
   const card = cardByKey(panel.dom.content, 'AA-55')
   assert.ok(card)
   const word = elements(card).find((node) => hasClass(node, 'status-word'))
@@ -2068,7 +2071,7 @@ test('an unreadable claims list still renders readable owner queue actions', asy
   const headings = elements(panel.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Needs you'])
+  assert.deepEqual(headings, ['Merge line', 'Needs you'])
 })
 
 test('owner queue entries without a claim appear in Needs you with a word and no step', async () => {
@@ -2087,8 +2090,10 @@ test('owner queue entries without a claim appear in Needs you with a word and no
   const panel = await startPanel({ payload: okPayload(snapshot) })
   const card = cardByKey(panel.dom.content, 'QQ-7')
   assert.ok(card)
-  const heading = elements(panel.dom.content).find((node) => node.tagName === 'H2')
-  assert.equal(heading.textContent, 'Needs you')
+  const heading = elements(panel.dom.content).find(
+    (node) => node.tagName === 'H2' && node.textContent === 'Needs you',
+  )
+  assert.ok(heading)
   assert.equal(
     elements(card).find((node) => hasClass(node, 'status-word')).textContent,
     'Needs a decision',
@@ -4414,7 +4419,9 @@ test('group headings have count badges and ticket rows carry the compact Orca st
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const section = elements(panel.dom.content).find((node) => node.tagName === 'SECTION')
+  const section = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
+  )
   assert.ok(section)
   const headingRow = elements(section).find((node) => hasClass(node, 'group-heading-row'))
   assert.ok(headingRow)
@@ -5981,7 +5988,7 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     elements(panel.dom.content)
       .filter((node) => node.tagName === 'H2')
       .map((node) => node.textContent),
-    ['Needs you'],
+    ['Merge line', 'Needs you'],
   )
 
   const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
@@ -6341,4 +6348,692 @@ test('demo unknown-stage state puts an invented claim in the Other column', asyn
   assert.match(columns[columns.length - 1].textContent, /Add a friendly welcome banner/)
   assert.match(columns[columns.length - 1].textContent, /Unknown/)
   assert.equal(cardsIn(columns[columns.length - 1]).length >= 1, true)
+})
+
+function mergeLineSection(content) {
+  return elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'merge-line'),
+  )
+}
+
+function mergeLineCards(section) {
+  return elements(section).filter(
+    (node) => node.tagName === 'LI' && hasClass(node, 'card') && hasClass(node, 'card-merge-line'),
+  )
+}
+
+function mergeLineEntry(overrides = {}) {
+  return {
+    place: 1,
+    status: 'merging',
+    issue: 'AA-1',
+    repository: 'alpha',
+    pr: 10,
+    waitingSince: '2026-02-01T11:00:00Z',
+    ...overrides,
+  }
+}
+
+function mergeLineSnapshot(overrides = {}) {
+  return baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: 10,
+        place: 1,
+        status: 'merging',
+        waitingSince: '2026-02-01T10:00:00Z',
+      }),
+      mergeLineEntry({
+        issue: 'AA-2',
+        repository: 'alpha',
+        pr: 11,
+        place: 2,
+        status: 'waiting',
+        waitingSince: '2026-02-01T11:00:00Z',
+      }),
+      mergeLineEntry({
+        issue: 'BB-1',
+        repository: 'beta',
+        pr: 20,
+        place: 1,
+        status: 'merging',
+        waitingSince: null,
+      }),
+    ],
+    ...overrides,
+  })
+}
+
+test('mergeLine on the working sample keeps payload order, own places and totals per repository', () => {
+  const working = JSON.parse(
+    readFileSync(new URL('./fixtures/status-working-sample.json', import.meta.url), 'utf8'),
+  )
+  const shaped = shapeStatus(working)
+  assert.ok(shaped)
+  const model = viewModel.buildViewModel(shaped, '')
+  const line = model.mergeLine
+  assert.equal(line.supported, true)
+  assert.equal(line.readable, true)
+  assert.deepEqual(
+    line.entries.map((entry) => [entry.place, entry.status, entry.key, entry.repository]),
+    [
+      [1, 'merging', 'ENG-105', 'storefront'],
+      [2, 'waiting', 'ENG-104', 'storefront'],
+    ],
+  )
+  assert.equal(line.entries[0].repositoryTotal, 2)
+  assert.equal(line.entries[1].repositoryTotal, 2)
+  assert.equal(line.entries[0].merging, true)
+  assert.equal(line.entries[1].merging, false)
+  assert.equal(line.entries[0].titleLabel, 'Prevent duplicate order confirmation emails')
+  assert.equal(line.entries[0].titleMuted, false)
+  assert.equal(line.entries[0].selectable, true)
+  assert.equal(line.entries[0].prNumber, 204)
+  assert.equal(line.entries[0].prUrl, 'https://github.com/acme/storefront/pull/204')
+  assert.equal(line.entries[0].waitingSince, '2026-12-21T09:54:00Z')
+  assert.equal(line.entries[1].titleLabel, 'Add saved address selector to checkout')
+  assert.equal(line.entries[1].prNumber, 203)
+  assert.equal(line.repositoryGroups.length, 1)
+  assert.equal(line.repositoryGroups[0].repository, 'storefront')
+  assert.deepEqual(
+    line.repositoryGroups[0].entries.map((entry) => entry.key),
+    ['ENG-105', 'ENG-104'],
+  )
+  assert.equal(line.mergingCount, 1)
+  assert.equal(line.hiddenByFilter, 0)
+})
+
+test('mergeLine groups two repositories, restarts places, merges by status and labels unknown groups', () => {
+  const snapshot = mergeLineSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'merging', status: 'merging' }),
+      claim({ issue: 'AA-2', repository: 'alpha', stage: 'ci-wait', status: 'waiting-reviews' }),
+      claim({ issue: 'BB-1', repository: 'beta', stage: 'merging', status: 'merging' }),
+      claim({ issue: 'XX-1', repository: 'alpha', stage: 'merge-queue', status: 'merging' }),
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'AA-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'AA-2', repository: 'alpha', pr: 11, place: 2, status: 'waiting' }),
+      mergeLineEntry({ issue: 'BB-1', repository: 'beta', pr: 20, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'XX-1', repository: null, pr: 30, place: 1, status: 'waiting' }),
+    ],
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const line = model.mergeLine
+  assert.deepEqual(
+    line.repositoryGroups.map((group) => [
+      group.repository,
+      group.entries.map((entry) => [entry.place, entry.repositoryTotal, entry.key]),
+    ]),
+    [
+      ['alpha', [[1, 2, 'AA-1'], [2, 2, 'AA-2']]],
+      ['beta', [[1, 1, 'BB-1']]],
+      [null, [[1, 1, 'XX-1']]],
+    ],
+  )
+  assert.equal(line.mergingCount, 2)
+  assert.equal(line.entries.find((entry) => entry.key === 'XX-1').selectable, false)
+  assert.equal(line.entries.find((entry) => entry.key === 'XX-1').titleLabel, 'XX-1')
+  assert.equal(line.entries.find((entry) => entry.key === 'XX-1').titleMuted, true)
+
+  const waitingFirst = viewModel.buildViewModel(
+    baseSnapshot({
+      features: ['merge-line'],
+      mergeLine: [mergeLineEntry({ issue: 'AA-1', status: 'waiting', place: 1 })],
+    }),
+    '',
+  )
+  assert.equal(waitingFirst.mergeLine.entries[0].merging, false)
+  assert.equal(waitingFirst.mergeLine.mergingCount, 0)
+
+  const mergingSecond = viewModel.buildViewModel(
+    baseSnapshot({
+      features: ['merge-line'],
+      mergeLine: [
+        mergeLineEntry({ issue: 'AA-1', status: 'waiting', place: 1 }),
+        mergeLineEntry({ issue: 'AA-2', status: 'merging', place: 2 }),
+      ],
+    }),
+    '',
+  )
+  assert.equal(mergingSecond.mergeLine.entries[1].merging, true)
+  assert.equal(mergingSecond.mergeLine.mergingCount, 1)
+
+  const filteredAlpha = viewModel.buildViewModel(snapshot, 'alpha')
+  assert.deepEqual(
+    filteredAlpha.mergeLine.entries.map((entry) => [entry.key, entry.place, entry.repositoryTotal]),
+    [
+      ['AA-1', 1, 2],
+      ['AA-2', 2, 2],
+    ],
+  )
+  assert.equal(filteredAlpha.mergeLine.hiddenByFilter, 2)
+  assert.equal(filteredAlpha.mergeLine.repositoryGroups.length, 1)
+
+  const filteredBeta = viewModel.buildViewModel(snapshot, 'beta')
+  assert.deepEqual(filteredBeta.mergeLine.entries.map((entry) => entry.key), ['BB-1'])
+  assert.equal(filteredBeta.mergeLine.entries[0].place, 1)
+  assert.equal(filteredBeta.mergeLine.entries[0].repositoryTotal, 1)
+  assert.equal(filteredBeta.mergeLine.hiddenByFilter, 3)
+
+  const singularHidden = viewModel.buildViewModel(
+    baseSnapshot({
+      features: ['merge-line'],
+      mergeLine: [
+        mergeLineEntry({ issue: 'AA-1', repository: 'alpha', pr: 10 }),
+        mergeLineEntry({ issue: 'BB-1', repository: 'beta', pr: 20 }),
+      ],
+    }),
+    'alpha',
+  )
+  assert.equal(singularHidden.mergeLine.hiddenByFilter, 1)
+})
+
+test('mergeLineMessage keeps the update hint, unreadable line and idle line distinct', () => {
+  assert.deepEqual(viewModel.mergeLineMessage({ supported: false, readable: false, entries: [], mergingCount: 0 }), {
+    text: 'Update the factory to use this',
+    tone: 'muted',
+  })
+  assert.deepEqual(viewModel.mergeLineMessage({ supported: true, readable: false, entries: [], mergingCount: 0 }), {
+    text: 'The merge line could not be read',
+    tone: 'unknown',
+  })
+  assert.deepEqual(viewModel.mergeLineMessage({ supported: true, readable: true, entries: [], mergingCount: 0 }), {
+    text: 'Nothing is merging',
+    tone: 'muted',
+  })
+  assert.deepEqual(
+    viewModel.mergeLineMessage({
+      supported: true,
+      readable: true,
+      entries: [{ status: 'waiting' }],
+      mergingCount: 0,
+    }),
+    { text: 'Nothing is merging', tone: 'muted' },
+  )
+  assert.deepEqual(
+    viewModel.mergeLineMessage({
+      supported: true,
+      readable: true,
+      entries: [{ status: 'merging' }],
+      mergingCount: 1,
+    }),
+    { text: null, tone: null },
+  )
+})
+
+test('mergeWaitingText counts from waitingSince to generatedAt and never invents a zero', () => {
+  assert.equal(
+    viewModel.mergeWaitingText('2026-02-01T10:00:00Z', '2026-02-01T12:10:00Z'),
+    'waiting 2 h 10 m',
+  )
+  assert.equal(viewModel.mergeWaitingText(null, '2026-02-01T12:10:00Z'), 'Waiting time unknown')
+  assert.equal(viewModel.mergeWaitingText('not-a-time', '2026-02-01T12:10:00Z'), 'Waiting time unknown')
+  assert.equal(viewModel.mergeWaitingText('2026-02-01T10:00:00Z', null), 'Waiting time unknown')
+  assert.equal(viewModel.mergeWaitingText('2026-02-01T10:00:00Z', 'bad'), 'Waiting time unknown')
+  assert.equal(
+    viewModel.mergeWaitingText('2026-02-01T13:00:00Z', '2026-02-01T12:10:00Z'),
+    'Waiting time unknown',
+  )
+})
+
+test('side panel renders the merge line section with repository groups, places, words, links and waiting times', async () => {
+  const snapshot = mergeLineSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'Merging alpha ticket',
+        repository: 'alpha',
+        stage: 'merging',
+        status: 'merging',
+        pr: {
+          number: 10,
+          url: 'https://github.com/example-org/alpha/pull/10',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'AA-2',
+        title: 'Waiting alpha ticket',
+        repository: 'alpha',
+        stage: 'ci-wait',
+        status: 'waiting-reviews',
+        pr: {
+          number: 11,
+          url: 'https://evil.example/alpha/pull/11',
+          state: 'open',
+          checks: 'pending',
+        },
+      }),
+      claim({
+        issue: 'BB-1',
+        title: 'Merging beta ticket',
+        repository: 'beta',
+        stage: 'merging',
+        status: 'merging',
+        pr: {
+          number: 20,
+          url: 'https://gitlab.com/example-org/beta/-/merge_requests/20',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const section = mergeLineSection(panel.dom.content)
+  assert.ok(section)
+  assert.equal(section.hasAttribute('data-merge-line'), true)
+  const heading = elements(section).find((node) => node.tagName === 'H2')
+  assert.equal(heading.textContent, 'Merge line')
+  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '3')
+  assert.match(
+    section.textContent,
+    /Waiting time is counted from when the change was ready for approval\./,
+  )
+  assert.equal(elements(section).some((node) => hasClass(node, 'merge-line-message')), false)
+  const repoHeadings = elements(section)
+    .filter((node) => node.tagName === 'H3' && hasClass(node, 'merge-line-repo'))
+    .map((node) => [node.textContent, node.getAttribute('data-merge-line-repo')])
+  assert.deepEqual(repoHeadings, [
+    ['alpha', 'alpha'],
+    ['beta', 'beta'],
+  ])
+  const cards = mergeLineCards(section)
+  assert.equal(cards.length, 3)
+  assert.deepEqual(
+    cards.map((card) => [
+      elements(card).find((node) => hasClass(node, 'place')).textContent,
+      elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+      elements(card).find((node) => hasClass(node, 'waiting')).textContent,
+    ]),
+    [
+      ['Place 1 of 2', 'Merging now', 'waiting 2 h'],
+      ['Place 2 of 2', 'Waiting', 'waiting 1 h'],
+      ['Place 1 of 1', 'Merging now', 'Waiting time unknown'],
+    ],
+  )
+  const firstWaiting = elements(cards[0]).find((node) => hasClass(node, 'waiting'))
+  assert.equal(firstWaiting.getAttribute('data-kind'), 'so-far')
+  const firstTitle = elements(cards[0]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title'))
+  assert.equal(firstTitle.textContent, 'Merging alpha ticket')
+  assert.equal(firstTitle.getAttribute('data-focus-id'), 'title|AA-1')
+  assert.ok(
+    elements(cards[0]).some(
+      (node) =>
+        node.tagName === 'BUTTON' &&
+        hasClass(node, 'link') &&
+        node.textContent === 'PR #10',
+    ),
+  )
+  assert.equal(
+    elements(cards[1]).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #11'),
+    false,
+  )
+  assert.ok(
+    elements(cards[1]).some(
+      (node) => node.tagName === 'SPAN' && hasClass(node, 'muted') && node.textContent === 'PR #11',
+    ),
+  )
+  firstTitle.click()
+  assert.ok(detailsIn(panel.dom.content))
+  assert.match(detailsIn(panel.dom.content).textContent, /Merging alpha ticket/)
+
+  const empty = await startPanel({
+    payload: okPayload(baseSnapshot({ features: ['merge-line'], mergeLine: [] })),
+  })
+  const emptySection = mergeLineSection(empty.dom.content)
+  assert.equal(elements(emptySection).find((node) => hasClass(node, 'count-badge')).textContent, '0')
+  const emptyMessage = elements(emptySection).find((node) => hasClass(node, 'merge-line-message'))
+  assert.ok(emptyMessage)
+  assert.equal(emptyMessage.textContent, 'Nothing is merging')
+  assert.equal(hasClass(emptyMessage, 'muted'), true)
+  assert.equal(hasClass(emptyMessage, 'merge-line-unknown'), false)
+  assert.equal(mergeLineCards(emptySection).length, 0)
+
+  const idle = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        features: ['merge-line'],
+        mergeLine: [mergeLineEntry({ status: 'waiting', place: 1 })],
+      }),
+    ),
+  })
+  const idleSection = mergeLineSection(idle.dom.content)
+  const idleMessage = elements(idleSection).find((node) => hasClass(node, 'merge-line-message'))
+  assert.equal(idleMessage.textContent, 'Nothing is merging')
+  assert.equal(hasClass(idleMessage, 'muted'), true)
+  assert.equal(hasClass(idleMessage, 'merge-line-unknown'), false)
+
+  const unknown = await startPanel({
+    payload: okPayload(baseSnapshot({ features: ['merge-line'], mergeLine: null })),
+  })
+  const unknownSection = mergeLineSection(unknown.dom.content)
+  assert.equal(
+    elements(unknownSection).some((node) => hasClass(node, 'count-badge')),
+    false,
+  )
+  const unknownMessage = elements(unknownSection).find((node) => hasClass(node, 'merge-line-message'))
+  assert.equal(unknownMessage.textContent, 'The merge line could not be read')
+  assert.equal(hasClass(unknownMessage, 'merge-line-unknown'), true)
+  assert.equal(hasClass(unknownMessage, 'muted'), false)
+  assert.notEqual(emptyMessage.textContent, unknownMessage.textContent)
+  assert.notEqual(emptyMessage.className, unknownMessage.className)
+
+  const unsupported = await startPanel({
+    payload: okPayload(baseSnapshot({ features: [], mergeLine: null })),
+  })
+  const unsupportedSection = mergeLineSection(unsupported.dom.content)
+  assert.equal(
+    elements(unsupportedSection).some((node) => hasClass(node, 'count-badge')),
+    false,
+  )
+  const unsupportedMessage = elements(unsupportedSection).find((node) =>
+    hasClass(node, 'merge-line-message'),
+  )
+  assert.equal(unsupportedMessage.textContent, 'Update the factory to use this')
+  assert.equal(hasClass(unsupportedMessage, 'muted'), true)
+
+  const legacy = await startPanel({ payload: okPayload(baseSnapshot()) })
+  const legacySection = mergeLineSection(legacy.dom.content)
+  const legacyMessage = elements(legacySection).find((node) => hasClass(node, 'merge-line-message'))
+  assert.equal(legacyMessage.textContent, 'Update the factory to use this')
+})
+
+test('side panel merge line groups a null repository under Repository unknown and filters without renumbering', async () => {
+  const snapshot = mergeLineSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', title: 'Alpha one' }),
+      claim({ issue: 'AA-2', repository: 'alpha', title: 'Alpha two' }),
+      claim({ issue: 'XX-1', repository: 'alpha', title: 'Unknown repo ticket', pr: { number: 30, url: null, state: null, checks: null } }),
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'AA-1', repository: 'alpha', pr: 10, place: 1, status: 'waiting' }),
+      mergeLineEntry({ issue: 'AA-2', repository: 'alpha', pr: 11, place: 2, status: 'waiting' }),
+      mergeLineEntry({ issue: 'XX-1', repository: null, pr: 30, place: 1, status: 'merging' }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  const section = mergeLineSection(panel.dom.content)
+  const headings = elements(section)
+    .filter((node) => node.tagName === 'H3')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['alpha', 'Repository unknown'])
+  const unknownCard = mergeLineCards(section)[2]
+  assert.equal(elements(unknownCard).find((node) => hasClass(node, 'place')).textContent, 'Place 1 of 1')
+  assert.equal(elements(unknownCard).find((node) => hasClass(node, 'title')).textContent, 'Unknown repo ticket')
+
+  panel.dom.select.value = 'alpha'
+  panel.dom.select.dispatchEvent('change')
+  const filteredSection = mergeLineSection(panel.dom.content)
+  const filteredHeadings = elements(filteredSection)
+    .filter((node) => node.tagName === 'H3')
+    .map((node) => node.textContent)
+  assert.deepEqual(filteredHeadings, ['alpha'])
+  const filteredCards = mergeLineCards(filteredSection)
+  assert.equal(filteredCards.length, 2)
+  assert.deepEqual(
+    filteredCards.map((card) => elements(card).find((node) => hasClass(node, 'place')).textContent),
+    ['Place 1 of 2', 'Place 2 of 2'],
+  )
+  assert.match(
+    filteredSection.textContent,
+    /1 merge line entry is hidden by the repository filter\./,
+  )
+})
+
+test('side panel merge line on stale data keeps places, words and messages and hides waiting times', async () => {
+  const snapshot = mergeLineSnapshot({
+    claims: [claim({ issue: 'AA-1', repository: 'alpha', title: 'Stale merging ticket' })],
+  })
+  const stale = await startPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now: Date.parse('2026-02-01T12:05:00Z'),
+  })
+  const section = mergeLineSection(stale.dom.content)
+  assert.ok(section)
+  const cards = mergeLineCards(section)
+  assert.equal(cards.length, 3)
+  assert.equal(elements(cards[0]).find((node) => hasClass(node, 'place')).textContent, 'Place 1 of 2')
+  assert.equal(elements(cards[0]).find((node) => hasClass(node, 'status-word')).textContent, 'Merging now')
+  assert.equal(
+    elements(cards[0]).find((node) => hasClass(node, 'waiting')).getAttribute('data-kind'),
+    'so-far',
+  )
+  assert.equal(elements(section).some((node) => hasClass(node, 'merge-line-message')), false)
+  assert.match(styleSource, /body\.stale-data \[data-kind='so-far'\]\s*\{[^}]*display:\s*none/s)
+})
+
+test('board merges line lookup by issue and repository or by pull request for a null repository and orders by payload', async () => {
+  const snapshot = baseSnapshot({
+    features: ['merge-line'],
+    claims: [
+      claim({
+        issue: 'REPO-1',
+        repository: 'alpha',
+        stage: 'merge-queue',
+        status: 'merging',
+        pr: { number: 10, url: 'https://github.com/example-org/alpha/pull/10', state: 'open', checks: 'passing' },
+      }),
+      claim({
+        issue: 'REPO-1',
+        repository: 'beta',
+        stage: 'merge-queue',
+        status: 'merging',
+        pr: { number: 20, url: 'https://github.com/example-org/beta/pull/20', state: 'open', checks: 'passing' },
+      }),
+      claim({
+        issue: 'PR-1',
+        repository: 'alpha',
+        stage: 'merge-queue',
+        status: 'merging',
+        pr: { number: 50, url: null, state: 'open', checks: 'passing' },
+      }),
+      claim({
+        issue: 'PR-2',
+        repository: 'alpha',
+        stage: 'merge-queue',
+        status: 'merging',
+        pr: { number: 60, url: null, state: 'open', checks: 'passing' },
+      }),
+      claim({
+        issue: 'STAGE-1',
+        repository: 'alpha',
+        stage: 'merging',
+        status: 'merging',
+        pr: { number: 70, url: null, state: 'open', checks: 'passing' },
+      }),
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'REPO-1', repository: 'beta', pr: 20, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'REPO-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'PR-1', repository: null, pr: 999, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'PR-2', repository: null, pr: 60, place: 1, status: 'merging' }),
+    ],
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const merging = model.columns.find((column) => column.key === 'merging')
+  assert.ok(merging)
+  assert.equal(merging.count, 5)
+  assert.equal(model.mergeLine.entries.length, 4)
+  assert.deepEqual(
+    merging.tickets.map((ticket) => [ticket.key, ticket.repository, ticket.place, ticket.placeTotal]),
+    [
+      ['REPO-1', 'beta', 1, 1],
+      ['REPO-1', 'alpha', 1, 1],
+      ['PR-2', 'alpha', 1, 2],
+      ['PR-1', 'alpha', undefined, undefined],
+      ['STAGE-1', 'alpha', undefined, undefined],
+    ],
+  )
+  assert.equal(merging.tickets[0].inMergeLine, true)
+  assert.equal(merging.tickets[0].mergeStatus, 'merging')
+  assert.equal(merging.tickets[0].mergeRepository, 'beta')
+  assert.equal(merging.tickets[2].inMergeLine, true)
+  assert.equal(merging.tickets[2].mergeRepository, null)
+  assert.equal(merging.tickets[3].inMergeLine, undefined)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  const mergingColumn = columns.find((column) => column.getAttribute('data-column') === 'merging')
+  assert.ok(mergingColumn)
+  const cards = elements(mergingColumn).filter(
+    (node) => node.tagName === 'LI' && hasClass(node, 'card'),
+  )
+  assert.equal(cards.length, 5)
+  assert.deepEqual(
+    cards.map((card) => {
+      const meta = elements(card).find((node) => hasClass(node, 'meta'))
+      const place = elements(card).find((node) => hasClass(node, 'place'))
+      return [meta.textContent.split(' ')[0], place ? place.textContent : null]
+    }),
+    [
+      ['beta', 'Place 1 of 1'],
+      ['alpha', 'Place 1 of 1'],
+      ['alpha', 'Place 1 of 2'],
+      ['alpha', null],
+      ['alpha', null],
+    ],
+  )
+  const mergingWords = elements(cards[0])
+    .filter((node) => hasClass(node, 'status-word'))
+    .map((node) => node.textContent)
+  assert.ok(mergingWords.includes('Merging now'))
+  const stageCard = cards[4]
+  assert.equal(elements(stageCard).some((node) => hasClass(node, 'place')), false)
+})
+
+test('board Merging column shows the merge line message and hides entries under the repository filter', async () => {
+  const unsupported = await startPanel({
+    payload: okPayload(baseSnapshot({ features: [] })),
+    surface: 'editor',
+  })
+  let merging = boardColumns(unsupported.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  let note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  assert.ok(note)
+  assert.equal(note.textContent, 'Update the factory to use this')
+  assert.equal(hasClass(note, 'muted'), true)
+  assert.equal(hasClass(note, 'merge-line-unknown'), false)
+
+  const unreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ features: ['merge-line'], mergeLine: null })),
+    surface: 'editor',
+  })
+  merging = boardColumns(unreadable.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  assert.equal(note.textContent, 'The merge line could not be read')
+  assert.equal(hasClass(note, 'merge-line-unknown'), true)
+  assert.equal(hasClass(note, 'muted'), false)
+
+  const empty = await startPanel({
+    payload: okPayload(baseSnapshot({ features: ['merge-line'], mergeLine: [] })),
+    surface: 'editor',
+  })
+  merging = boardColumns(empty.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  assert.equal(note.textContent, 'Nothing is merging')
+  assert.equal(hasClass(note, 'muted'), true)
+
+  const filteredSnapshot = mergeLineSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'merging', status: 'merging' }),
+      claim({ issue: 'BB-1', repository: 'beta', stage: 'merging', status: 'merging' }),
+    ],
+  })
+  const filtered = await startPanel({ payload: okPayload(filteredSnapshot), surface: 'editor' })
+  filtered.dom.select.value = 'alpha'
+  filtered.dom.select.dispatchEvent('change')
+  merging = boardColumns(filtered.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.equal(elements(merging).some((node) => hasClass(node, 'column-note')), false)
+  const cards = elements(merging).filter((node) => node.tagName === 'LI' && hasClass(node, 'card'))
+  assert.equal(cards.length, 1)
+  assert.equal(elements(cards[0]).find((node) => hasClass(node, 'place')).textContent, 'Place 1 of 2')
+  assert.match(
+    filtered.dom.content.textContent,
+    /1 merge line entry is hidden by the repository filter\./,
+  )
+})
+
+test('demo merge-line states show the update hint, unreadable and empty messages and two repository groups by default', async () => {
+  const unsupported = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=merge-line-unsupported' },
+  })
+  let section = mergeLineSection(unsupported.dom.content)
+  assert.equal(
+    elements(section).find((node) => hasClass(node, 'merge-line-message')).textContent,
+    'Update the factory to use this',
+  )
+  assert.equal(elements(section).some((node) => hasClass(node, 'count-badge')), false)
+  assert.equal(mergeLineCards(section).length, 0)
+
+  const unknown = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=merge-line-unknown' },
+  })
+  section = mergeLineSection(unknown.dom.content)
+  const unknownMessage = elements(section).find((node) => hasClass(node, 'merge-line-message'))
+  assert.equal(unknownMessage.textContent, 'The merge line could not be read')
+  assert.equal(hasClass(unknownMessage, 'merge-line-unknown'), true)
+  assert.equal(elements(section).some((node) => hasClass(node, 'count-badge')), false)
+
+  const empty = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=merge-line-empty' },
+  })
+  section = mergeLineSection(empty.dom.content)
+  assert.equal(
+    elements(section).find((node) => hasClass(node, 'merge-line-message')).textContent,
+    'Nothing is merging',
+  )
+  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '0')
+
+  const demo = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1' },
+  })
+  section = mergeLineSection(demo.dom.content)
+  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '4')
+  assert.deepEqual(
+    elements(section)
+      .filter((node) => node.tagName === 'H3' && hasClass(node, 'merge-line-repo'))
+      .map((node) => node.textContent),
+    ['example-app', 'example-site'],
+  )
+  const cards = mergeLineCards(section)
+  assert.equal(cards.length, 4)
+  assert.equal(
+    cards.filter((card) =>
+      elements(card).some(
+        (node) => hasClass(node, 'status-word') && node.textContent === 'Merging now',
+      ),
+    ).length,
+    2,
+  )
+  assert.equal(
+    cards.some((card) =>
+      elements(card).some(
+        (node) => hasClass(node, 'waiting') && node.textContent === 'Waiting time unknown',
+      ),
+    ),
+    true,
+  )
 })

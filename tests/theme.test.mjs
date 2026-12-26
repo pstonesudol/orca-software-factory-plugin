@@ -705,6 +705,18 @@ function scenarioElements() {
     add(`${prefix}done summary`, node('summary', [], detailsElement))
     add(`${prefix}filter note`, node('p', ['muted', 'small', 'filter-note'], groupSection))
 
+    const mergeSection = node('section', ['merge-line'], body)
+    add(`${prefix}merge line heading`, node('h2', ['group-heading'], mergeSection))
+    add(`${prefix}merge line repo heading`, node('h3', ['merge-line-repo'], mergeSection))
+    add(`${prefix}merge line note`, node('p', ['muted', 'small', 'merge-line-note'], mergeSection))
+    add(`${prefix}merge line message`, node('p', ['merge-line-message', 'muted'], mergeSection))
+    add(
+      `${prefix}merge line unknown message`,
+      node('p', ['merge-line-message', 'merge-line-unknown'], mergeSection),
+    )
+    add(`${prefix}merge line place`, node('span', ['place'], mergeSection))
+    add(`${prefix}merge line waiting`, node('p', ['waiting'], mergeSection))
+
     const tickets = node('ul', stale ? ['tickets', 'muted'] : ['tickets'], body)
     for (const state of ['normal', 'hover', 'selected']) {
       const hover = state === 'hover'
@@ -724,6 +736,19 @@ function scenarioElements() {
       add(`${stateLabel}owner word`, node('span', ['status-word', 'tone-owner'], top))
       add(`${stateLabel}alert word`, node('span', ['status-word', 'tone-alert'], top))
       add(`${stateLabel}role line`, node('p', ['role-line'], top))
+      add(`${stateLabel}merge line place`, node('span', ['place'], top))
+      add(`${stateLabel}merge line waiting`, node('p', ['waiting'], top))
+      add(`${stateLabel}merge line repo`, node('h3', ['merge-line-repo'], card))
+      add(`${stateLabel}merge line message`, node('p', ['merge-line-message', 'muted'], card))
+      add(
+        `${stateLabel}merge line unknown message`,
+        node('p', ['merge-line-message', 'merge-line-unknown'], card),
+      )
+      add(`${stateLabel}merge line column note`, node('p', ['column-note', 'muted', 'small'], card))
+      add(
+        `${stateLabel}merge line column unknown`,
+        node('p', ['column-note', 'merge-line-unknown'], card),
+      )
     }
 
     const content = node('main', [], body)
@@ -745,12 +770,19 @@ function scenarioElements() {
     add(`${prefix}board column heading`, node('h2', ['column-heading'], boardColumn))
     add(`${prefix}board column count badge`, node('span', ['count-badge'], boardColumn))
     add(`${prefix}board column empty text`, node('p', ['column-empty', 'muted', 'small'], boardColumn))
+    add(`${prefix}board column note`, node('p', ['column-note', 'muted', 'small'], boardColumn))
+    add(
+      `${prefix}board column unknown note`,
+      node('p', ['column-note', 'merge-line-unknown'], boardColumn),
+    )
     const boardTickets = node('ul', stale ? ['tickets', 'muted'] : ['tickets'], boardColumn)
     const boardCard = node('li', ['card', 'card-working'], boardTickets)
     const boardTop = node('div', ['card-top'], boardCard)
     add(`${prefix}board card inside column title`, node('button', ['title'], boardCard))
     add(`${prefix}board card inside column meta`, node('p', ['meta'], boardTop))
     add(`${prefix}board card inside column word`, node('span', ['status-word'], boardTop))
+    add(`${prefix}board card inside column place`, node('span', ['place'], boardTop))
+    add(`${prefix}board card inside column waiting`, node('p', ['waiting'], boardTop))
 
     const stateMessage = node('div', ['state-message'], content)
     add(`${prefix}state message`, node('p', [], stateMessage))
