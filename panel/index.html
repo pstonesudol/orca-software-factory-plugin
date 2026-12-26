@@ -2402,10 +2402,12 @@
         var currentSurface = 'panel'
         var selectedKey = null
         var selectedFocusId = null
+        var selectedFocusInfo = null
         var savedOpenGroups = {}
         var savedBoardScrollLeft = null
         var savedBoardScrollTop = null
         var pendingFocus = null
+        var pendingFocusInfo = null
         var tabBusy = false
         var tabMessage = ''
         var tabMessageState = null
@@ -2652,14 +2654,37 @@
             ? 'merge-title|' + mergeIdentity
             : 'title|' + ticket.key
           var card = el('li', 'card card-' + cardGroupKey + (selected ? ' selected' : ''))
+          card.setAttribute('data-focus-card', boardMergeLine ? 'merge' : 'list')
+          card.setAttribute('data-ticket-key', ticket.key)
+          card.setAttribute(
+            'data-ticket-repository',
+            boardMergeLine
+              ? mergeRepositoryKey === 'unknown'
+                ? ''
+                : mergeRepositoryKey
+              : isText(ticket.repository)
+                ? ticket.repository
+                : '',
+          )
+          card.setAttribute(
+            'data-ticket-pr',
+            boardMergeLine
+              ? mergePrNumber === 'none'
+                ? ''
+                : String(mergePrNumber)
+              : ticket.prNumber !== null && ticket.prNumber !== undefined
+                ? String(ticket.prNumber)
+                : '',
+          )
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
           if (ticket.selectable === true) {
             var titleButton = el('button', titleClass, ticket.titleLabel)
             titleButton.type = 'button'
             if (selected) titleButton.setAttribute('aria-current', 'true')
             titleButton.setAttribute('data-focus-id', titleFocusId)
+            markFocusControl(titleButton, 'title')
             titleButton.addEventListener('click', function () {
-              chooseTicket(ticket.key, titleFocusId)
+              chooseTicket(ticket.key, titleFocusId, focusInfoFromNode(titleButton, titleFocusId))
             })
             card.appendChild(titleButton)
           } else {
@@ -2669,11 +2694,14 @@
           var top = el('div', 'card-top')
           if (!ticket.titleMuted) {
             top.appendChild(
-              linkButton(
-                ticket.key,
-                ticket.issueUrl,
-                ALLOWED_HOSTS.issue,
-                boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+              markFocusControl(
+                linkButton(
+                  ticket.key,
+                  ticket.issueUrl,
+                  ALLOWED_HOSTS.issue,
+                  boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+                ),
+                'ticket',
               ),
             )
           }
@@ -2712,35 +2740,51 @@
           }
           if (ticket.titleMuted && isText(ticket.issueUrl)) {
             top.appendChild(
-              linkButton(
-                'Open ticket',
-                ticket.issueUrl,
-                ALLOWED_HOSTS.issue,
-                boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+              markFocusControl(
+                linkButton(
+                  'Open ticket',
+                  ticket.issueUrl,
+                  ALLOWED_HOSTS.issue,
+                  boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+                ),
+                'ticket',
               ),
             )
           }
           if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
             top.appendChild(
-              linkButton(
-                'PR #' + ticket.prNumber,
-                ticket.prUrl,
-                prAllowedHosts,
-                boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+              markFocusControl(
+                linkButton(
+                  'PR #' + ticket.prNumber,
+                  ticket.prUrl,
+                  prAllowedHosts,
+                  boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+                ),
+                'pr',
               ),
             )
           } else if (isText(ticket.prUrl)) {
             top.appendChild(
-              linkButton(
-                'Pull request',
-                ticket.prUrl,
-                prAllowedHosts,
-                boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+              markFocusControl(
+                linkButton(
+                  'Pull request',
+                  ticket.prUrl,
+                  prAllowedHosts,
+                  boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+                ),
+                'pr',
               ),
             )
           }
           card.appendChild(top)
           return card
+        }
+
+        function markFocusControl(node, kind) {
+          if (node && typeof node.setAttribute === 'function') {
+            node.setAttribute('data-focus-control', kind)
+          }
+          return node
         }
 
         function findModelTicket(model, key) {
@@ -2776,6 +2820,18 @@
 
         function renderMergeLineEntry(entry, prAllowedHosts, generatedAt) {
           var card = el('li', 'card card-merge-line')
+          card.setAttribute('data-focus-card', 'merge')
+          card.setAttribute('data-ticket-key', entry.key)
+          card.setAttribute(
+            'data-ticket-repository',
+            entry.repository === null ? '' : entry.repository,
+          )
+          card.setAttribute(
+            'data-ticket-pr',
+            entry.prNumber !== null && entry.prNumber !== undefined
+              ? String(entry.prNumber)
+              : '',
+          )
           var titleClass = 'title' + (entry.titleMuted ? ' muted' : '')
           var mergeRepositoryKey =
             entry.repository === null ? 'unknown' : entry.repository
@@ -2790,8 +2846,13 @@
             var titleButton = el('button', titleClass, entry.titleLabel)
             titleButton.type = 'button'
             titleButton.setAttribute('data-focus-id', mergeTitleFocusId)
+            markFocusControl(titleButton, 'title')
             titleButton.addEventListener('click', function () {
-              chooseTicket(entry.key, mergeTitleFocusId)
+              chooseTicket(
+                entry.key,
+                mergeTitleFocusId,
+                focusInfoFromNode(titleButton, mergeTitleFocusId),
+              )
             })
             card.appendChild(titleButton)
           } else {
@@ -2806,11 +2867,14 @@
           )
           if (entry.prNumber !== null && entry.prNumber !== undefined) {
             top.appendChild(
-              linkButton(
-                'PR #' + entry.prNumber,
-                entry.prUrl,
-                prAllowedHosts,
-                'merge-pr|' + mergeIdentity,
+              markFocusControl(
+                linkButton(
+                  'PR #' + entry.prNumber,
+                  entry.prUrl,
+                  prAllowedHosts,
+                  'merge-pr|' + mergeIdentity,
+                ),
+                'pr',
               ),
             )
           }
@@ -3473,31 +3537,139 @@
           return container
         }
 
-        function chooseTicket(key, focusId) {
+        function chooseTicket(key, focusId, focusInfo) {
           if (!isText(key)) return
           if (selectedKey !== key) discardSessions()
           selectedKey = key
           selectedFocusId = isText(focusId) ? focusId : 'title|' + key
+          selectedFocusInfo =
+            focusInfo && focusInfo.id === selectedFocusId
+              ? focusInfo
+              : focusInfoFromFocusId(selectedFocusId)
           pendingFocus = 'back|' + key
+          pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
         function returnToList() {
           var key = selectedKey
           var focusId = selectedFocusId
+          var focusInfo = selectedFocusInfo
           if (selectedKey !== null) discardSessions()
           selectedKey = null
           selectedFocusId = null
+          selectedFocusInfo = null
           pendingFocus = isText(focusId) ? focusId : isText(key) ? 'title|' + key : null
+          pendingFocusInfo =
+            focusInfo && focusInfo.id === pendingFocus
+              ? focusInfo
+              : focusInfoFromFocusId(pendingFocus)
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
-        function focusedLinkId() {
+        function focusCardOf(node) {
+          var current = node
+          while (current) {
+            if (
+              typeof current.getAttribute === 'function' &&
+              current.getAttribute('data-focus-card') !== null
+            ) {
+              return current
+            }
+            current = current.parentNode
+          }
+          return null
+        }
+
+        function focusInfoFromFocusId(focusId) {
+          if (!isText(focusId)) return null
+          var mergePrefixes = [
+            ['merge-title|', 'title'],
+            ['merge-ticket|', 'ticket'],
+            ['merge-pr|', 'pr'],
+          ]
+          for (var mergeIndex = 0; mergeIndex < mergePrefixes.length; mergeIndex += 1) {
+            var prefix = mergePrefixes[mergeIndex][0]
+            if (focusId.indexOf(prefix) !== 0) continue
+            var parts = focusId.slice(prefix.length).split('|')
+            var mergeRepository = parts[1] === 'unknown' ? '' : parts[1] || ''
+            var mergePr = parts[2] === 'none' ? '' : parts[2] || ''
+            return {
+              id: focusId,
+              kind: mergePrefixes[mergeIndex][1],
+              key: parts[0] || '',
+              repository: mergeRepository,
+              pr: mergePr,
+            }
+          }
+          if (focusId.indexOf('title|') === 0) {
+            return {
+              id: focusId,
+              kind: 'title',
+              key: focusId.slice('title|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          var bar = focusId.indexOf('|')
+          if (bar > 0) {
+            var label = focusId.slice(0, bar)
+            var rest = focusId.slice(bar + 1)
+            if (rest.indexOf('http://') === 0 || rest.indexOf('https://') === 0) {
+              if (label.indexOf('PR #') === 0) {
+                return {
+                  id: focusId,
+                  kind: 'pr',
+                  key: '',
+                  repository: '',
+                  pr: label.slice(4),
+                }
+              }
+              if (label === 'Pull request') {
+                return { id: focusId, kind: 'pr', key: '', repository: '', pr: '' }
+              }
+              if (label === 'Open ticket') {
+                return { id: focusId, kind: 'ticket', key: '', repository: '', pr: '' }
+              }
+              return {
+                id: focusId,
+                kind: 'ticket',
+                key: label,
+                repository: '',
+                pr: '',
+              }
+            }
+          }
+          return null
+        }
+
+        function focusInfoFromNode(node, focusId) {
+          var info = focusInfoFromFocusId(focusId)
+          if (!info) info = { id: focusId, kind: null, key: '', repository: '', pr: '' }
+          var kind = node.getAttribute('data-focus-control')
+          if (isText(kind)) info.kind = kind
+          var card = focusCardOf(node)
+          if (card) {
+            var key = card.getAttribute('data-ticket-key')
+            if (isText(key)) info.key = key
+            var repository = card.getAttribute('data-ticket-repository')
+            if (repository !== null) info.repository = repository
+            var pr = card.getAttribute('data-ticket-pr')
+            if (pr !== null) info.pr = pr
+          }
+          return info
+        }
+
+        function focusedLinkInfo() {
           var active = document.activeElement
           if (!active || typeof active.getAttribute !== 'function') return null
           var node = active
           while (node) {
-            if (node === content) return active.getAttribute('data-focus-id')
+            if (node === content) {
+              var focusId = active.getAttribute('data-focus-id')
+              if (!isText(focusId)) return null
+              return focusInfoFromNode(active, focusId)
+            }
             node = node.parentNode
           }
           return null
@@ -3513,6 +3685,95 @@
             if (found) return found
           }
           return null
+        }
+
+        function collectFocusControls(root, controls) {
+          if (root && typeof root.getAttribute === 'function') {
+            var focusId = root.getAttribute('data-focus-id')
+            if (isText(focusId)) controls.push(root)
+          }
+          var children = root && root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            collectFocusControls(children[index], controls)
+          }
+        }
+
+        function focusControlKind(node) {
+          var kind = node.getAttribute('data-focus-control')
+          if (isText(kind)) return kind
+          var info = focusInfoFromFocusId(node.getAttribute('data-focus-id'))
+          return info ? info.kind : null
+        }
+
+        function focusControlOnCard(card, kind) {
+          var controls = []
+          collectFocusControls(card, controls)
+          for (var index = 0; index < controls.length; index += 1) {
+            if (focusControlKind(controls[index]) === kind) return controls[index]
+          }
+          return null
+        }
+
+        function findFocusFallback(root, focusId, capturedInfo) {
+          var requested =
+            capturedInfo && capturedInfo.id === focusId
+              ? capturedInfo
+              : focusInfoFromFocusId(focusId)
+          if (!requested || !isText(requested.key)) return null
+          if (
+            requested.kind !== 'title' &&
+            requested.kind !== 'ticket' &&
+            requested.kind !== 'pr'
+          ) {
+            return null
+          }
+          var controls = []
+          collectFocusControls(root, controls)
+          var cards = []
+          controls.forEach(function (control) {
+            var card = focusCardOf(control)
+            if (!card) return
+            if (cards.indexOf(card) === -1) cards.push(card)
+          })
+          var candidates = []
+          cards.forEach(function (card, cardIndex) {
+            var key = card.getAttribute('data-ticket-key') || ''
+            if (key !== requested.key) return
+            var repository = card.getAttribute('data-ticket-repository') || ''
+            var pr = card.getAttribute('data-ticket-pr') || ''
+            if (
+              isText(requested.repository) &&
+              isText(repository) &&
+              repository !== requested.repository
+            ) {
+              return
+            }
+            if (isText(requested.pr) && isText(pr) && pr !== requested.pr) return
+            candidates.push({
+              card: card,
+              index: cardIndex,
+              merge: card.getAttribute('data-focus-card') === 'merge' ? 1 : 0,
+            })
+          })
+          candidates.sort(function (first, second) {
+            if (first.merge !== second.merge) return first.merge - second.merge
+            return first.index - second.index
+          })
+          for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+            var card = candidates[candidateIndex].card
+            var sameControl = focusControlOnCard(card, requested.kind)
+            if (sameControl) return sameControl
+            var titleControl = focusControlOnCard(card, 'title')
+            if (titleControl) return titleControl
+          }
+          return null
+        }
+
+        function findFocusTargetWithFallback(root, focusId, capturedInfo) {
+          if (!isText(focusId)) return null
+          var exact = findFocusTarget(root, focusId)
+          if (exact) return exact
+          return findFocusFallback(root, focusId, capturedInfo)
         }
 
         function collectOpenGroups(node, open) {
@@ -3568,7 +3829,7 @@
         }
 
         function renderSnapshotBody(snapshot, freshness) {
-          var savedFocusId = focusedLinkId()
+          var savedFocus = focusedLinkInfo()
           var detailsViewShown = containsClass(content, 'details-view')
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
@@ -3599,6 +3860,7 @@
             if (selectedKey !== null) discardSessions()
             selectedKey = null
             selectedFocusId = null
+            selectedFocusInfo = null
           }
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var stale = freshness.stale === true
@@ -3645,8 +3907,10 @@
           var focused = false
           if (pendingFocus) {
             var requested = pendingFocus
+            var requestedInfo = pendingFocusInfo
             pendingFocus = null
-            var pendingTarget = findFocusTarget(content, requested)
+            pendingFocusInfo = null
+            var pendingTarget = findFocusTargetWithFallback(content, requested, requestedInfo)
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
               if (
                 surface === 'editor' &&
@@ -3659,8 +3923,8 @@
               focused = true
             }
           }
-          if (!focused && savedFocusId) {
-            var focusTarget = findFocusTarget(content, savedFocusId)
+          if (!focused && savedFocus) {
+            var focusTarget = findFocusTargetWithFallback(content, savedFocus.id, savedFocus)
             if (focusTarget && typeof focusTarget.focus === 'function') {
               focusTarget.focus({ preventScroll: true })
             }
