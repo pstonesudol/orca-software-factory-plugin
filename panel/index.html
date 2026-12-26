@@ -10,28 +10,43 @@
     <title>Software Factory</title>
     <style>
       :root {
-        --sf-text: var(--foreground, #1f2328);
-        --sf-bg: var(--background, #ffffff);
-        --sf-muted: var(--muted-foreground, #59636e);
-        --sf-border: var(--border, #d0d7de);
-        --sf-surface: var(--card, #f6f8fa);
-        --sf-accent: var(--primary, #0969da);
-        --sf-ok: #1a7f37;
-        --sf-warn: #9a6700;
-        --sf-mint: #0a6e5c;
-        --sf-alert: #b42318;
+        --sf-text: var(--orca-foreground, #0a0a0a);
+        --sf-bg: var(--orca-background, #ffffff);
+        --sf-muted: var(--orca-muted-foreground, #737373);
+        --sf-border: var(--orca-border, #e5e5e5);
+        --sf-card: var(--orca-card, #f6f8fa);
+        --sf-card-text: var(--orca-card-foreground, #0a0a0a);
+        --sf-hover: var(--orca-accent, #f0f1f3);
+        --sf-hover-text: var(--orca-accent-foreground, #0a0a0a);
+        --sf-primary: var(--orca-primary, #171717);
+        --sf-primary-text: var(--orca-primary-foreground, #fafafa);
+        --sf-ring: var(--orca-ring, #737373);
+        --sf-radius: var(--orca-radius, 6px);
+        --sf-font: var(--orca-font-sans, system-ui, sans-serif);
+        --sf-mono: var(--orca-font-mono, ui-monospace, monospace);
+        --sf-danger: var(--orca-destructive, #b42318);
+        /* Orca passes no success or warning token to a frame, so these two are plugin-owned. */
+        --sf-ok: #166534;
+        --sf-warn: #854d0e;
       }
       html.dark {
-        --sf-text: var(--foreground, #e6edf3);
-        --sf-bg: var(--background, #0d1117);
-        --sf-muted: var(--muted-foreground, #8b949e);
-        --sf-border: var(--border, #30363d);
-        --sf-surface: var(--card, #161b22);
-        --sf-accent: var(--primary, #58a6ff);
-        --sf-ok: #3fb950;
-        --sf-warn: #d29922;
-        --sf-mint: #5eead4;
-        --sf-alert: #ff8f73;
+        --sf-text: var(--orca-foreground, #fafafa);
+        --sf-bg: var(--orca-background, #0a0a0a);
+        --sf-muted: var(--orca-muted-foreground, #a1a1a1);
+        --sf-border: var(--orca-border, #2a2a2a);
+        --sf-card: var(--orca-card, #161616);
+        --sf-card-text: var(--orca-card-foreground, #fafafa);
+        --sf-hover: var(--orca-accent, #1f1f1f);
+        --sf-hover-text: var(--orca-accent-foreground, #fafafa);
+        --sf-primary: var(--orca-primary, #e5e5e5);
+        --sf-primary-text: var(--orca-primary-foreground, #171717);
+        --sf-ring: var(--orca-ring, #a1a1a1);
+        --sf-radius: var(--orca-radius, 6px);
+        --sf-font: var(--orca-font-sans, system-ui, sans-serif);
+        --sf-mono: var(--orca-font-mono, ui-monospace, monospace);
+        --sf-danger: var(--orca-destructive, #ff8f73);
+        --sf-ok: #86efac;
+        --sf-warn: #fbbf24;
       }
       * {
         box-sizing: border-box;
@@ -45,10 +60,11 @@
       }
       html {
         scroll-padding-top: var(--sf-header-height, 72px);
+        background: var(--sf-bg);
       }
       body {
         padding: 12px;
-        font: 13px/1.45 system-ui, sans-serif;
+        font: 13px/1.4 var(--sf-font);
         color: var(--sf-text);
         background: var(--sf-bg);
         word-break: break-word;
@@ -64,8 +80,8 @@
         align-items: flex-start;
         justify-content: space-between;
         gap: 8px;
-        margin: 0 0 8px;
-        padding: 6px 0 8px;
+        margin: 0 0 4px;
+        padding: 2px 0 4px;
         background: var(--sf-bg);
         border-bottom: 1px solid var(--sf-border);
       }
@@ -78,27 +94,31 @@
       }
       h1 {
         margin: 0;
-        font-size: 15px;
-        font-weight: 600;
-        color: var(--sf-mint);
-      }
-      .last-updated {
-        margin-top: 2px;
-        color: var(--sf-muted);
-        font-size: 12px;
-      }
-      h2 {
-        margin: 0 0 6px;
         font-size: 13px;
         font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-text);
+      }
+      .last-updated {
+        margin-top: 1px;
+        color: var(--sf-muted);
+        font-size: 11px;
+        line-height: 1.2;
+      }
+      h2 {
+        margin: 0 0 4px;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.3;
       }
       p {
         margin: 0;
       }
       .status {
-        margin-top: 2px;
+        margin-top: 1px;
         color: var(--sf-muted);
-        font-size: 12px;
+        font-size: 11px;
+        line-height: 1.2;
       }
       .status[data-state='ok'] {
         color: var(--sf-ok);
@@ -111,26 +131,28 @@
       .status[data-state='timed-out'],
       .status[data-state='bad-output'],
       .status[data-state='unsupported-version'] {
-        color: var(--sf-alert);
+        color: var(--sf-danger);
       }
       .banner,
       .stale {
-        margin: 8px 0;
-        padding: 6px 8px;
+        margin: 3px 0;
+        padding: 2px 6px;
         border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        background: var(--sf-surface);
-        color: var(--sf-warn);
-        font-size: 12px;
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        font-size: 11px;
+        line-height: 1.2;
       }
       .notice {
-        margin: 8px 0;
-        padding: 8px 10px;
+        margin: 4px 0 6px;
+        padding: 6px 8px;
         border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        background: var(--sf-surface);
-        color: var(--sf-text);
-        font-size: 12px;
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        font-size: 11px;
+        line-height: 1.35;
       }
       .notice p + p {
         margin-top: 2px;
@@ -146,11 +168,12 @@
       }
       .notice-neutral {
         border-color: var(--sf-border);
-        color: var(--sf-text);
+        color: var(--sf-card-text);
       }
       .notice-not-installed {
         border: 1px dashed var(--sf-border);
         background: transparent;
+        color: var(--sf-text);
       }
       body.stale-data .line,
       body.stale-data .line .step-name,
@@ -160,7 +183,8 @@
       body.stale-data .tickets .title,
       body.stale-data .tickets .status-word,
       body.stale-data .tickets .meta,
-      body.stale-data .tickets .role-line {
+      body.stale-data .tickets .role-line,
+      body.stale-data .tickets .link {
         color: var(--sf-muted);
       }
       body.stale-data .step-active {
@@ -169,61 +193,117 @@
       body.stale-data [data-kind='so-far'] {
         display: none;
       }
+      body.stale-data .tickets .card:hover .card-top,
+      body.stale-data .tickets .card:hover .title,
+      body.stale-data .tickets .card:hover .status-word,
+      body.stale-data .tickets .card:hover .meta,
+      body.stale-data .tickets .card:hover .role-line,
+      body.stale-data .tickets .card:hover .link,
+      body.stale-data .tickets .card:hover .muted,
+      body.stale-data .tickets .card.selected .card-top,
+      body.stale-data .tickets .card.selected .title,
+      body.stale-data .tickets .card.selected .status-word,
+      body.stale-data .tickets .card.selected .meta,
+      body.stale-data .tickets .card.selected .role-line,
+      body.stale-data .tickets .card.selected .link,
+      body.stale-data .tickets .card.selected .muted {
+        color: var(--sf-hover-text);
+      }
       .filter-row {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 6px 8px;
-        margin: 8px 0;
+        gap: 4px 6px;
+        margin: 3px 0;
       }
       .filter-row label {
-        font-size: 12px;
+        font-size: 11px;
         color: var(--sf-muted);
+      }
+      select,
+      button {
+        font: inherit;
+        font-size: 12px;
+        line-height: 1.3;
+        color: var(--sf-text);
+        background: var(--sf-card);
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        padding: 2px 8px;
+        min-height: 26px;
       }
       select {
         flex: 1 1 140px;
         min-width: 0;
         max-width: 100%;
-        font: inherit;
         color: var(--sf-text);
-        background: var(--sf-surface);
-        border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        padding: 4px 6px;
+        background: var(--sf-bg);
+        padding: 1px 6px;
       }
       button {
-        font: inherit;
-        color: var(--sf-text);
-        background: var(--sf-surface);
-        border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        padding: 4px 8px;
         cursor: pointer;
+      }
+      button:hover {
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
       }
       button:disabled {
         color: var(--sf-muted);
+        background: var(--sf-bg);
+        border-color: var(--sf-border);
         cursor: default;
       }
+      button:disabled:hover {
+        color: var(--sf-muted);
+        background: var(--sf-bg);
+      }
+      .primary-button {
+        background: var(--sf-primary);
+        border-color: var(--sf-primary);
+        color: var(--sf-primary-text);
+        font-weight: 600;
+      }
+      .primary-button:hover {
+        background: var(--sf-primary);
+        border-color: var(--sf-primary);
+        color: var(--sf-primary-text);
+      }
       button.link {
+        min-height: 0;
         padding: 0;
         border: 0;
+        border-radius: 0;
         background: none;
-        color: var(--sf-accent);
-        text-decoration: underline;
+        font: inherit;
+        color: var(--sf-text);
+        text-decoration: none;
         text-align: left;
+      }
+      button.link::after {
+        content: "\2197";
+        display: inline-block;
+        margin-left: 0.2em;
+        font-size: 0.9em;
+        line-height: 1;
+      }
+      button.link:hover,
+      button.link:focus-visible {
+        background: none;
+        color: var(--sf-text);
+        text-decoration: underline;
       }
       button:focus-visible,
       select:focus-visible,
       summary:focus-visible {
-        outline: 2px solid var(--sf-accent);
+        outline: 2px solid var(--sf-ring);
         outline-offset: 2px;
       }
       .line {
-        margin: 8px 0 12px;
-        padding: 8px;
+        margin: 0 0 4px;
+        padding: 2px 4px;
         border: 1px solid var(--sf-border);
-        border-radius: 8px;
-        background: var(--sf-surface);
+        border-radius: var(--sf-radius);
+        background: var(--sf-bg);
       }
       .steps {
         margin: 0;
@@ -231,81 +311,166 @@
         list-style: none;
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
-        gap: 6px;
+        gap: 3px;
       }
       .step {
         min-width: 0;
-        padding: 6px;
+        padding: 2px 5px;
         border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        background: var(--sf-bg);
+        border-radius: var(--sf-radius);
+        background: transparent;
+        color: var(--sf-text);
+        font-size: 11px;
+        line-height: 1.2;
+      }
+      .step:hover {
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
       }
       .step-active {
-        border-color: var(--sf-accent);
+        border-color: var(--sf-text);
       }
       .step-name {
-        display: block;
-        font-size: 12px;
+        display: inline;
+        font-size: 11px;
         font-weight: 600;
         overflow-wrap: anywhere;
       }
       .step-count {
         display: inline-block;
-        margin-top: 2px;
-        font-size: 12px;
+        margin-left: 4px;
+        font-size: 11px;
         color: var(--sf-muted);
       }
       .step-keys {
         display: block;
         font-size: 11px;
+        line-height: 1.25;
         color: var(--sf-muted);
         overflow-wrap: anywhere;
       }
+      .step:hover .step-count,
+      .step:hover .step-keys {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .line .step:hover,
+      body.stale-data .line .step:hover .step-name,
+      body.stale-data .line .step:hover .step-count,
+      body.stale-data .line .step:hover .step-keys {
+        color: var(--sf-hover-text);
+      }
       .group {
-        margin-top: 14px;
+        margin-top: 4px;
+      }
+      .group-heading-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin: 0 0 2px;
+      }
+      .group-heading {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-muted);
+      }
+      .count-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 16px;
+        min-height: 16px;
+        padding: 0 4px;
+        border-radius: var(--sf-radius);
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1;
       }
       .tickets {
         margin: 0;
         padding: 0;
         list-style: none;
         display: grid;
-        gap: 8px;
+        gap: 1px;
       }
       .card {
         min-width: 0;
-        padding: 8px;
-        border: 1px solid var(--sf-border);
-        border-radius: 8px;
-        background: var(--sf-surface);
+        padding: 4px 6px;
+        border: 0;
+        border-radius: var(--sf-radius);
+        background: transparent;
+        color: var(--sf-text);
         word-break: break-word;
         overflow-wrap: anywhere;
+      }
+      .card:hover,
+      .card.selected {
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
       }
       .card-top {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
-        gap: 4px 8px;
+        gap: 1px 3px;
+        margin-top: 1px;
+        color: var(--sf-muted);
+        font-size: 11px;
+        line-height: 1.25;
       }
       .card .title {
-        margin: 4px 0;
+        margin: 0;
+        font-size: 13px;
         font-weight: 500;
+        line-height: 1.35;
         overflow-wrap: anywhere;
       }
       button.title {
         display: block;
         width: 100%;
+        min-height: 0;
         padding: 0;
         border: 0;
+        border-radius: 0;
         background: none;
         text-align: left;
+        font-weight: 500;
+        color: var(--sf-text);
         cursor: pointer;
       }
+      button.title:hover {
+        background: none;
+        color: var(--sf-hover-text);
+        text-decoration: underline;
+      }
+      .card:hover .card-top,
+      .card.selected .card-top,
+      .card:hover .title,
+      .card.selected .title,
+      .card:hover .link,
+      .card.selected .link,
+      .card:hover .meta,
+      .card.selected .meta,
+      .card:hover .role-line,
+      .card.selected .role-line,
+      .card:hover .muted,
+      .card.selected .muted,
+      .card:hover .status-word:not(.tone-owner):not(.tone-alert),
+      .card.selected .status-word:not(.tone-owner):not(.tone-alert) {
+        color: var(--sf-hover-text);
+      }
       .wide-tab-row {
-        margin: 0 0 10px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        margin: 0 0 6px;
       }
       .wide-tab-message {
-        margin-top: 4px;
+        margin-top: 0;
         color: var(--sf-muted);
         font-size: 11px;
       }
@@ -324,9 +489,10 @@
         min-width: 0;
       }
       .details-back-row {
-        margin-bottom: 8px;
+        margin-bottom: 6px;
       }
       .details {
+        color: var(--sf-text);
         word-break: break-word;
         overflow-wrap: anywhere;
       }
@@ -336,20 +502,25 @@
         font-size: 11px;
       }
       .details-title {
-        margin: 0 0 8px;
-        font-size: 16px;
+        margin: 0 0 6px;
+        font-size: 15px;
         font-weight: 600;
+        line-height: 1.3;
         overflow-wrap: anywhere;
       }
       .owner-box {
-        margin: 8px 0 12px;
-        padding: 10px;
+        margin: 6px 0 8px;
+        padding: 8px 10px;
         border: 1px solid var(--sf-border);
-        border-radius: 8px;
-        background: var(--sf-surface);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+      }
+      .owner-box .muted {
+        color: var(--sf-card-text);
       }
       .owner-box.needs-owner {
-        border-color: var(--sf-accent);
+        border-color: var(--sf-warn);
       }
       .owner-action {
         font-weight: 600;
@@ -359,15 +530,15 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 6px 10px;
-        margin-top: 8px;
+        gap: 4px 10px;
+        margin-top: 6px;
       }
       .roles {
-        margin: 8px 0;
+        margin: 6px 0;
         padding: 0;
         list-style: none;
         display: grid;
-        gap: 6px;
+        gap: 4px;
       }
       .role-entry {
         display: flex;
@@ -391,30 +562,32 @@
         font-size: 11px;
       }
       .earlier-total {
-        margin-top: 6px;
+        margin-top: 4px;
         color: var(--sf-muted);
-        font-size: 12px;
+        font-size: 11px;
       }
       .role-note {
-        margin-top: 6px;
+        margin-top: 4px;
       }
       .workspace-info {
-        margin-top: 10px;
-        padding-top: 8px;
+        margin-top: 8px;
+        padding-top: 6px;
         border-top: 1px solid var(--sf-border);
         display: grid;
         gap: 2px;
-        font-size: 12px;
+        font-size: 11px;
       }
       .details-placeholder {
-        padding: 10px;
+        padding: 8px 10px;
         border: 1px dashed var(--sf-border);
-        border-radius: 8px;
+        border-radius: var(--sf-radius);
+        color: var(--sf-muted);
+        font-size: 12px;
       }
       .meta,
       .role-line {
         font-size: 11px;
-        color: var(--sf-muted);
+        color: inherit;
       }
       .status-word {
         font-size: 11px;
@@ -422,35 +595,40 @@
         color: var(--sf-muted);
       }
       .tone-owner {
-        color: var(--sf-mint);
+        color: var(--sf-warn);
       }
       .tone-alert {
-        color: var(--sf-alert);
+        color: var(--sf-danger);
       }
       details.group > summary {
         cursor: pointer;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
-        padding: 4px 0;
+        padding: 2px 0;
+        color: var(--sf-muted);
       }
       details.group > .tickets {
-        margin-top: 8px;
+        margin-top: 2px;
       }
       .muted {
         color: var(--sf-muted);
+      }
+      .state-message .muted {
+        color: var(--sf-card-text);
       }
       .small {
         font-size: 11px;
       }
       .footer {
-        margin-top: 14px;
+        margin-top: 8px;
       }
       .state-message {
-        margin: 12px 0;
-        padding: 10px;
+        margin: 6px 0;
+        padding: 8px 10px;
         border: 1px solid var(--sf-border);
-        border-radius: 6px;
-        background: var(--sf-surface);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
       }
       @media (max-width: 720px) {
         .wide-layout {
@@ -463,6 +641,105 @@
         }
       }
     </style>
+    <style id="demo-theme-tokens">
+      /* Demo-only token stand-ins. Real Orca never sets data-demo-theme, so these rules stay inert there. */
+      html[data-demo-theme='orca'].light {
+        --orca-background: #ffffff;
+        --orca-foreground: #0a0a0a;
+        --orca-card: #f6f8fa;
+        --orca-card-foreground: #0a0a0a;
+        --orca-popover: #ffffff;
+        --orca-popover-foreground: #0a0a0a;
+        --orca-primary: #171717;
+        --orca-primary-foreground: #fafafa;
+        --orca-secondary: #f5f5f5;
+        --orca-secondary-foreground: #171717;
+        --orca-muted: #f5f5f5;
+        --orca-muted-foreground: #737373;
+        --orca-accent: #f0f1f3;
+        --orca-accent-foreground: #0a0a0a;
+        --orca-destructive: #b42318;
+        --orca-destructive-foreground: #ffffff;
+        --orca-border: #e5e5e5;
+        --orca-input: #e5e5e5;
+        --orca-ring: #737373;
+        --orca-radius: 0.625rem;
+        --orca-font-sans: system-ui, sans-serif;
+        --orca-font-mono: ui-monospace, monospace;
+      }
+      html[data-demo-theme='orca'].dark {
+        --orca-background: #0a0a0a;
+        --orca-foreground: #fafafa;
+        --orca-card: #161616;
+        --orca-card-foreground: #fafafa;
+        --orca-popover: #161616;
+        --orca-popover-foreground: #fafafa;
+        --orca-primary: #e5e5e5;
+        --orca-primary-foreground: #171717;
+        --orca-secondary: #1f1f1f;
+        --orca-secondary-foreground: #fafafa;
+        --orca-muted: #1f1f1f;
+        --orca-muted-foreground: #a1a1a1;
+        --orca-accent: #1f1f1f;
+        --orca-accent-foreground: #fafafa;
+        --orca-destructive: #ff8f73;
+        --orca-destructive-foreground: #0a0a0a;
+        --orca-border: #2a2a2a;
+        --orca-input: #2a2a2a;
+        --orca-ring: #a1a1a1;
+        --orca-radius: 0.625rem;
+        --orca-font-sans: system-ui, sans-serif;
+        --orca-font-mono: ui-monospace, monospace;
+      }
+      html[data-demo-theme='tokyo'].light {
+        --orca-background: #e6e7ed;
+        --orca-foreground: #343b59;
+        --orca-card: #d6d8df;
+        --orca-card-foreground: #343b59;
+        --orca-popover: #d6d8df;
+        --orca-popover-foreground: #363c4d;
+        --orca-primary: #426cb3;
+        --orca-primary-foreground: #ffffff;
+        --orca-secondary: #707280;
+        --orca-secondary-foreground: #f9f9fa;
+        --orca-muted: #e6e7ed;
+        --orca-muted-foreground: #656773;
+        --orca-accent: #e1e2e8;
+        --orca-accent-foreground: #363c4d;
+        --orca-destructive: #b42318;
+        --orca-destructive-foreground: #ffffff;
+        --orca-border: #c1c2c7;
+        --orca-input: #c1c2c7;
+        --orca-ring: #a3a4aa;
+        --orca-radius: 0.625rem;
+        --orca-font-sans: system-ui, sans-serif;
+        --orca-font-mono: ui-monospace, monospace;
+      }
+      html[data-demo-theme='tokyo'].dark {
+        --orca-background: #1a1b26;
+        --orca-foreground: #a9b1d6;
+        --orca-card: #16161e;
+        --orca-card-foreground: #a9b1d6;
+        --orca-popover: #16161e;
+        --orca-popover-foreground: #7b7f9b;
+        --orca-primary: #385191;
+        --orca-primary-foreground: #ffffff;
+        --orca-secondary: #3b3e52;
+        --orca-secondary-foreground: #a9b1d6;
+        --orca-muted: #14141b;
+        --orca-muted-foreground: #808497;
+        --orca-accent: #13131a;
+        --orca-accent-foreground: #a9b1d6;
+        --orca-destructive: #ff8f73;
+        --orca-destructive-foreground: #0a0a0a;
+        --orca-border: #101014;
+        --orca-input: #0f0f14;
+        --orca-ring: #4b4d5a;
+        --orca-radius: 0.625rem;
+        --orca-font-sans: system-ui, sans-serif;
+        --orca-font-mono: ui-monospace, monospace;
+      }
+    </style>
   </head>
   <body>
     <header id="app-header">
@@ -471,7 +748,7 @@
         <p id="last-updated" class="last-updated"></p>
         <p id="status-line" class="status" role="status">Reading factory status...</p>
       </div>
-      <button id="refresh" type="button">Refresh</button>
+      <button id="refresh" class="primary-button" type="button">Refresh</button>
     </header>
     <div id="notices"></div>
     <div id="demo-banner" class="banner" hidden>Sample data (demo mode)</div>
@@ -1384,6 +1661,7 @@
           if (!url) return el('span', 'muted', label)
           var button = el('button', 'link', label)
           button.type = 'button'
+          button.setAttribute('aria-label', label)
           button.setAttribute('data-focus-id', label + '|' + url)
           button.addEventListener('click', function () {
             openExternal(url)
@@ -1623,17 +1901,8 @@
         }
 
         function renderTicket(ticket, group, prAllowedHosts) {
-          var card = el('li', 'card card-' + group.key)
-          var top = el('div', 'card-top')
-          if (!ticket.titleMuted) {
-            top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
-          }
-          var wordClass = 'status-word'
-          if (group.tone === 'owner') wordClass += ' tone-owner'
-          if (group.tone === 'alert') wordClass += ' tone-alert'
-          top.appendChild(el('span', wordClass, ticket.word))
-          card.appendChild(top)
-
+          var selected = ticket.selectable === true && ticket.key === selectedKey
+          var card = el('li', 'card card-' + group.key + (selected ? ' selected' : ''))
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
           if (ticket.selectable === true) {
             var titleButton = el('button', titleClass, ticket.titleLabel)
@@ -1645,25 +1914,32 @@
             card.appendChild(titleButton)
           } else {
             card.appendChild(el('p', titleClass, ticket.titleLabel))
-            if (ticket.titleMuted && isText(ticket.issueUrl)) {
-              card.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
-            }
           }
 
+          var top = el('div', 'card-top')
+          if (!ticket.titleMuted) {
+            top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+          }
           var metaParts = []
           if (isText(ticket.repository)) metaParts.push(ticket.repository)
           if (isText(ticket.step)) metaParts.push(ticket.step)
           if (metaParts.length > 0) {
-            card.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
+            top.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
           }
-
-          card.appendChild(el('p', 'role-line', ticket.roleLine))
-
+          var wordClass = 'status-word'
+          if (group.tone === 'owner') wordClass += ' tone-owner'
+          if (group.tone === 'alert') wordClass += ' tone-alert'
+          top.appendChild(el('span', wordClass, ticket.word))
+          top.appendChild(el('p', 'role-line', ticket.roleLine))
+          if (ticket.titleMuted && isText(ticket.issueUrl)) {
+            top.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+          }
           if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
-            card.appendChild(linkButton('PR #' + ticket.prNumber, ticket.prUrl, prAllowedHosts))
+            top.appendChild(linkButton('PR #' + ticket.prNumber, ticket.prUrl, prAllowedHosts))
           } else if (isText(ticket.prUrl)) {
-            card.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
+            top.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
           }
+          card.appendChild(top)
           return card
         }
 
@@ -1715,7 +1991,10 @@
               details.className = 'group group-' + group.key
               details.setAttribute('data-group', group.key)
               if (openGroups[group.key]) details.open = true
-              var summary = el('summary', null, group.title + ' (' + group.tickets.length + ')')
+              var summary = el('summary', null)
+              summary.appendChild(el('span', 'group-title', group.title))
+              summary.appendChild(el('span', 'summary-space', ' '))
+              summary.appendChild(el('span', 'count-badge', '(' + group.tickets.length + ')'))
               summary.setAttribute('data-focus-id', 'summary|' + group.key)
               details.appendChild(summary)
               details.appendChild(renderTicketList(group, prAllowedHosts, stale))
@@ -1724,10 +2003,13 @@
             }
             var section = document.createElement('section')
             section.className = 'group group-' + group.key
+            var headingRow = el('div', 'group-heading-row')
             var headingClass = 'group-heading'
             if (group.tone === 'owner') headingClass += ' tone-owner'
             if (group.tone === 'alert') headingClass += ' tone-alert'
-            section.appendChild(el('h2', headingClass, group.title))
+            headingRow.appendChild(el('h2', headingClass, group.title))
+            headingRow.appendChild(el('span', 'count-badge', String(group.tickets.length)))
+            section.appendChild(headingRow)
             section.appendChild(renderTicketList(group, prAllowedHosts, stale))
             target.appendChild(section)
           })
@@ -1807,7 +2089,7 @@
 
         function renderWideTabRow() {
           var row = el('div', 'wide-tab-row')
-          var button = el('button', 'wide-tab-button', 'Open the wide tab')
+          var button = el('button', 'wide-tab-button primary-button', 'Open the wide tab')
           button.type = 'button'
           button.setAttribute('data-focus-id', 'wide-tab-button')
           if (tabBusy) button.disabled = true
@@ -2611,15 +2893,44 @@
         }
         // END DEMO DATA
 
+        function demoParams() {
+          try {
+            return new URLSearchParams(window.location.search)
+          } catch (error) {
+            return null
+          }
+        }
+
+        function applyDemoPreferences() {
+          var params = demoParams()
+          var root = document.documentElement
+          var theme = params && params.get('theme') === 'tokyo' ? 'tokyo' : 'orca'
+          if (root && typeof root.setAttribute === 'function') {
+            root.setAttribute('data-demo-theme', theme)
+          }
+          if (root && root.classList) {
+            if (!root.classList.contains('light') && !root.classList.contains('dark')) {
+              root.classList.add('light')
+            }
+          }
+          if (!params) return
+          var openKey = params.get('open')
+          if (isText(openKey)) selectedKey = openKey
+          var width = params.get('width')
+          if (isText(width) && /^[0-9]+$/.test(width)) {
+            var px = Number(width)
+            if (isFinite(px) && px > 0 && px <= 10000 && document.body && document.body.style) {
+              document.body.style.setProperty('max-width', px + 'px')
+            }
+          }
+        }
+
         function renderDemo() {
+          applyDemoPreferences()
           demoBanner.hidden = false
           refreshButton.disabled = true
-          var state = null
-          try {
-            state = new URLSearchParams(window.location.search).get('state')
-          } catch (error) {
-            state = null
-          }
+          var params = demoParams()
+          var state = params ? params.get('state') : null
           renderDataPayload(demoPayloadFor(isText(state) ? state : null), { demo: true })
         }
 
