@@ -3611,35 +3611,6 @@
               pr: '',
             }
           }
-          var bar = focusId.indexOf('|')
-          if (bar > 0) {
-            var label = focusId.slice(0, bar)
-            var rest = focusId.slice(bar + 1)
-            if (rest.indexOf('http://') === 0 || rest.indexOf('https://') === 0) {
-              if (label.indexOf('PR #') === 0) {
-                return {
-                  id: focusId,
-                  kind: 'pr',
-                  key: '',
-                  repository: '',
-                  pr: label.slice(4),
-                }
-              }
-              if (label === 'Pull request') {
-                return { id: focusId, kind: 'pr', key: '', repository: '', pr: '' }
-              }
-              if (label === 'Open ticket') {
-                return { id: focusId, kind: 'ticket', key: '', repository: '', pr: '' }
-              }
-              return {
-                id: focusId,
-                kind: 'ticket',
-                key: label,
-                repository: '',
-                pr: '',
-              }
-            }
-          }
           return null
         }
 
