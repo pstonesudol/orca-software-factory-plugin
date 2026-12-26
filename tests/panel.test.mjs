@@ -3547,6 +3547,14 @@ test('sticky header, warning status, stale data styles and no opacity dimming ar
   assert.match(styleSource, /body\.stale-data\s+\.tickets/s)
   assert.match(
     styleSource,
+    /body\.stale-data\s+\.tickets\s+\.card\s*\{[^}]*border-style:\s*dashed[^}]*border-color:\s*var\(--sf-muted\)/s,
+  )
+  assert.match(
+    styleSource,
+    /body\.stale-data\s+\.tickets\s+\.card:hover,\s*body\.stale-data\s+\.tickets\s+\.card\.selected\s*\{[^}]*border-color:\s*var\(--sf-hover-text\)/s,
+  )
+  assert.match(
+    styleSource,
     /body\.stale-data\s+\.line\s+\.step:hover\s+\.step-name[\s\S]*?color:\s*var\(--sf-hover-text\)/,
   )
   assert.match(styleSource, /\.owner-box\s+\.muted\s*\{[^}]*color:\s*var\(--sf-card-text\)/s)

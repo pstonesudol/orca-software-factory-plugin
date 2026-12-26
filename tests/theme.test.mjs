@@ -523,8 +523,17 @@ function propertyDeclarations(body) {
     const colon = part.indexOf(':')
     if (colon === -1) continue
     const property = part.slice(0, colon).trim().toLowerCase()
-    if (property !== 'color' && property !== 'background' && property !== 'background-color') continue
-    result[property === 'background-color' ? 'background' : property] = part.slice(colon + 1).trim()
+    const value = part.slice(colon + 1).trim()
+    if (property === 'color') result.color = value
+    else if (property === 'background' || property === 'background-color') result.background = value
+    else if (property === 'border') {
+      const styleMatch = value.match(/\b(solid|dashed|dotted|double|none)\b/)
+      if (styleMatch) result['border-style'] = styleMatch[1]
+      const colorMatch = value.match(/var\(--[a-z-]+\)|#[0-9a-fA-F]{3,8}/)
+      if (colorMatch) result['border-color'] = colorMatch[0]
+    } else if (property === 'border-color') result['border-color'] = value
+    else if (property === 'border-style') result['border-style'] = value
+    else if (property === 'box-shadow') result['box-shadow'] = value
   }
   return result
 }
@@ -573,9 +582,15 @@ function computedStyle(element) {
   matched.sort(compareCascade)
   let color = null
   let background = null
+  let borderColor = null
+  let borderStyle = null
+  let boxShadow = null
   for (const declaration of matched) {
     if (declaration.property === 'color') color = declaration.value
-    else background = declaration.value
+    else if (declaration.property === 'background') background = declaration.value
+    else if (declaration.property === 'border-color') borderColor = declaration.value
+    else if (declaration.property === 'border-style') borderStyle = declaration.value
+    else if (declaration.property === 'box-shadow') boxShadow = declaration.value
   }
   let computedColor = color
   if (!computedColor || computedColor === 'inherit') {
@@ -589,7 +604,13 @@ function computedStyle(element) {
   } else {
     computedBackground = 'var(--sf-bg)'
   }
-  return { color: computedColor, background: computedBackground }
+  return {
+    color: computedColor,
+    background: computedBackground,
+    borderColor: borderColor || 'none',
+    borderStyle: borderStyle || 'none',
+    boxShadow: boxShadow || 'none',
+  }
 }
 
 function scenarioElements() {
@@ -754,6 +775,64 @@ test('contrast pairs derived from the page styles cover muted text on card, hove
         `${theme.name} ${scenario.label} (${styleValues.color} on ${styleValues.background}) is ${ratio.toFixed(2)} to 1`,
       )
     }
+  }
+})
+
+test('a stale card differs from a fresh one in rest, hover and selected states in all four themes', () => {
+  const elementsByLabel = new Map(derivedScenarios.map((scenario) => [scenario.label, scenario.element]))
+  function cardFor(prefix, state) {
+    const title = elementsByLabel.get(`${prefix}card ${state} title`)
+    assert.ok(title && title.parent, `${prefix}card ${state} title exists`)
+    return title.parent
+  }
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    function resolveValue(raw) {
+      if (!raw || raw === 'none') return raw
+      const match = raw.match(/^var\((--sf-[a-z-]+)\)$/)
+      assert.ok(match, `${theme.name} resolves ${raw}`)
+      return hexFor(match[1])
+    }
+    function visual(element) {
+      const computed = computedStyle(element)
+      return {
+        color: resolveValue(computed.color),
+        background: resolveValue(computed.background),
+        borderColor: resolveValue(computed.borderColor),
+        borderStyle: computed.borderStyle,
+        boxShadow: computed.boxShadow,
+      }
+    }
+    for (const state of ['normal', 'hover', 'selected']) {
+      const fresh = visual(cardFor('', state))
+      const stale = visual(cardFor('stale-card ', state))
+      assert.notDeepEqual(
+        stale,
+        fresh,
+        `${theme.name} stale ${state} card differs from a fresh ${state} card`,
+      )
+      assert.equal(stale.borderStyle, 'dashed', `${theme.name} stale ${state} card has a dashed border`)
+      const borderContrast = contrastRatio(stale.borderColor, stale.background)
+      assert.ok(
+        borderContrast >= 3,
+        `${theme.name} stale ${state} card border (${stale.borderColor} on ${stale.background}) is ${borderContrast.toFixed(2)} to 1`,
+      )
+    }
+    const staleRest = visual(cardFor('stale-card ', 'normal'))
+    const staleHover = visual(cardFor('stale-card ', 'hover'))
+    const staleSelected = visual(cardFor('stale-card ', 'selected'))
+    assert.notDeepEqual(staleHover, staleRest, `${theme.name} stale hover is distinct from stale rest`)
+    assert.notDeepEqual(staleSelected, staleRest, `${theme.name} stale selected is distinct from stale rest`)
+    assert.notDeepEqual(staleSelected, staleHover, `${theme.name} stale selected is distinct from stale hover`)
   }
 })
 

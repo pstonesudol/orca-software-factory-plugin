@@ -431,6 +431,14 @@
       .card.selected .title {
         font-weight: 600;
       }
+      body.stale-data .tickets .card {
+        border-style: dashed;
+        border-color: var(--sf-muted);
+      }
+      body.stale-data .tickets .card:hover,
+      body.stale-data .tickets .card.selected {
+        border-color: var(--sf-hover-text);
+      }
       .card-top {
         display: flex;
         flex-wrap: wrap;
