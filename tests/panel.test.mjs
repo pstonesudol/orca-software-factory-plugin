@@ -4888,6 +4888,17 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
     assert.equal(panel.sessionOpenRequests[0].options.timeoutMs, 30000)
     const text = sessionsSectionText(panel.dom.content)
     assert.ok(text.includes(message), `${word} shows ${message}, got ${text}`)
+    const live = panel.dom.document.getElementById('session-status')
+    assert.ok(live, `${word} has the persistent live region`)
+    assert.equal(live.getAttribute('role'), 'status')
+    assert.equal(live.getAttribute('aria-live'), 'polite')
+    assert.equal(live.textContent, message, `${word} is announced through the persistent live region`)
+    assert.equal(
+      elements(panel.dom.content).some(
+        (node) => hasClass(node, 'session-message') && node.getAttribute('role') === 'status',
+      ),
+      false,
+    )
     if (word === 'workspace-missing') {
       assert.equal(
         sessionButtonsIn(panel.dom.content).some((node) => node.getAttribute('data-focus-id').endsWith('ctx_sample_run')),
@@ -4931,14 +4942,17 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
   }
 })
 
-test('Open workspace keeps keyboard focus through the busy render and after the answer, and announces the result', async () => {
+test('Open workspace keeps keyboard focus through the busy render and after the answer, and announces through one persistent live region twice', async () => {
   const snapshot = workspaceSnapshot()
-  const pendingOpen = deferred()
+  const pendingOpens = [deferred(), deferred()]
+  let openIndex = 0
   const panel = await startPanel({
     payload: okPayload(snapshot),
     sessionsRead: sampleSessionsAnswer('AA-1'),
     sessionOpen() {
-      return pendingOpen.promise
+      const entry = pendingOpens[openIndex]
+      openIndex += 1
+      return entry.promise
     },
   })
   titleButtonIn(panel.dom.content, 'AA-1').click()
@@ -4951,12 +4965,9 @@ test('Open workspace keeps keyboard focus through the busy render and after the 
   firstButton.focus()
   assert.equal(panel.dom.document.activeElement, firstButton)
 
-  const liveBefore = elements(panel.dom.content).find(
-    (node) =>
-      node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_sample_run' &&
-      hasClass(node, 'session-message'),
-  )
-  assert.ok(liveBefore, 'the live result region exists before the answer')
+  const liveBefore = panel.dom.document.getElementById('session-status')
+  assert.ok(liveBefore, 'the live region exists before the first press')
+  assert.equal(elements(panel.dom.content).includes(liveBefore), false, 'the live region is outside #content')
   assert.equal(liveBefore.getAttribute('role'), 'status')
   assert.equal(liveBefore.getAttribute('aria-live'), 'polite')
   assert.equal(liveBefore.textContent, '')
@@ -4970,23 +4981,34 @@ test('Open workspace keeps keyboard focus through the busy render and after the 
   assert.equal(busyButton.disabled, false)
   assert.equal(busyButton.getAttribute('aria-disabled'), 'true')
   assert.equal(panel.dom.document.activeElement, busyButton, 'focus stays on the pressed button while busy')
+  assert.equal(panel.dom.document.getElementById('session-status'), liveBefore, 'the same live region stays while busy')
+  assert.equal(liveBefore.textContent, '')
 
-  pendingOpen.resolve('opened')
+  pendingOpens[0].resolve('opened')
   await flush(3)
   const finalButton = sessionButtonsIn(panel.dom.content).find(
     (node) => node.getAttribute('data-focus-id') === focusId,
   )
   assert.ok(finalButton)
   assert.equal(panel.dom.document.activeElement, finalButton, 'focus returns to the button after the answer')
-  const liveRegion = elements(panel.dom.content).find(
-    (node) =>
-      node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_sample_run' &&
-      hasClass(node, 'session-message'),
+  assert.equal(panel.dom.document.getElementById('session-status'), liveBefore, 'the same live region stays after the answer')
+  assert.equal(liveBefore.textContent, 'Opened the workspace')
+
+  const secondFocusId = 'session-open|AA-1|ctx_sample_done'
+  const secondButton = sessionButtonsIn(panel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === secondFocusId,
   )
-  assert.ok(liveRegion)
-  assert.equal(liveRegion.getAttribute('role'), 'status')
-  assert.equal(liveRegion.getAttribute('aria-live'), 'polite')
-  assert.equal(liveRegion.textContent, 'Opened the workspace')
+  assert.ok(secondButton)
+  secondButton.focus()
+  secondButton.click()
+  await flush(3)
+  assert.equal(panel.sessionOpenRequests.length, 2)
+  assert.equal(panel.dom.document.getElementById('session-status'), liveBefore, 'the same live region is reused for the next press')
+  assert.equal(liveBefore.textContent, '', 'the live region clears while the next open is busy')
+  pendingOpens[1].resolve('opened')
+  await flush(3)
+  assert.equal(panel.dom.document.getElementById('session-status'), liveBefore, 'the same live region stays after the second answer')
+  assert.equal(liveBefore.textContent, 'Opened the workspace', 'the same message is announced again')
 })
 
 test('a vanished workspace removes the button and moves focus to the announced result', async () => {
@@ -5018,8 +5040,11 @@ test('a vanished workspace removes the button and moves focus to the announced r
   )
   assert.ok(result)
   assert.equal(result.textContent, 'This workspace no longer exists')
-  assert.equal(result.getAttribute('role'), 'status')
+  assert.equal(result.getAttribute('role'), null)
   assert.equal(panel.dom.document.activeElement, result)
+  const live = panel.dom.document.getElementById('session-status')
+  assert.ok(live)
+  assert.equal(live.textContent, 'This workspace no longer exists')
 })
 
 test('out of date data mutes the sessions section and keeps Open workspace working', async () => {

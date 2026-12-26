@@ -730,6 +730,16 @@
       .small {
         font-size: 11px;
       }
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
+      }
       .footer {
         margin-top: 8px;
       }
@@ -868,6 +878,7 @@
       <select id="repo-filter"></select>
     </div>
     <main id="content"></main>
+    <p id="session-status" class="visually-hidden" role="status" aria-live="polite"></p>
     <script>
       ;(function () {
         'use strict'
@@ -1981,6 +1992,7 @@
         var repoFilterSelect = document.getElementById('repo-filter')
         var notices = document.getElementById('notices')
         var content = document.getElementById('content')
+        var sessionStatus = document.getElementById('session-status')
 
         var busy = false
         var repoFilter = ''
@@ -2436,6 +2448,7 @@
           sessionsData = null
           sessionsOpenBusy = null
           sessionsOpenResults = {}
+          announceSession('')
         }
 
         function refreshSessionsView() {
@@ -2452,6 +2465,7 @@
           sessionsData = null
           sessionsOpenBusy = null
           sessionsOpenResults = {}
+          announceSession('')
           if (currentOptions && currentOptions.demo === true) {
             sessionsStatus = 'ok'
             return
@@ -2517,17 +2531,24 @@
             })
         }
 
+        function announceSession(message) {
+          if (!sessionStatus) return
+          sessionStatus.textContent = isText(message) ? message : ''
+        }
+
         function requestSessionOpen(issue, dispatchId) {
           if (!isText(issue) || !isText(dispatchId)) return
           if (sessionsOpenBusy !== null) return
           if (sessionsKey !== issue) return
           var buttonFocusId = 'session-open|' + issue + '|' + dispatchId
+          announceSession('')
           if (currentOptions && currentOptions.demo === true) {
             sessionsOpenResults[dispatchId] = {
               message: 'Sample data (demo mode)',
               state: null,
               hideButton: false,
             }
+            announceSession('Sample data (demo mode)')
             pendingFocus = buttonFocusId
             refreshSessionsView()
             return
@@ -2542,12 +2563,14 @@
             var answerWord = isText(word) ? word : 'read-failed'
             var previous = sessionsOpenResults[dispatchId] || {}
             var hideButton = previous.hideButton === true || sessionOpenHidesButton(answerWord)
+            var message = sessionOpenMessage(answerWord)
             sessionsOpenResults[dispatchId] = {
-              message: sessionOpenMessage(answerWord),
+              message: message,
               state:
                 answerWord === 'opened' || answerWord === 'opened-session-ended' ? null : 'error',
               hideButton: hideButton,
             }
+            announceSession(message)
             if (hideButton) pendingFocus = 'session-result|' + issue + '|' + dispatchId
             refreshSessionsView()
           }
@@ -2612,8 +2635,6 @@
               'session-message',
               record && isText(record.message) ? record.message : '',
             )
-            message.setAttribute('role', 'status')
-            message.setAttribute('aria-live', 'polite')
             message.setAttribute('tabindex', '-1')
             message.setAttribute('data-focus-id', 'session-result|' + ticketKey + '|' + dispatchId)
             if (record && record.state) message.setAttribute('data-state', record.state)

@@ -319,11 +319,18 @@ export function createPanelDocument() {
   const content = document.createElement('main')
   content.id = 'content'
 
+  const sessionStatus = document.createElement('p')
+  sessionStatus.id = 'session-status'
+  sessionStatus.className = 'visually-hidden'
+  sessionStatus.setAttribute('role', 'status')
+  sessionStatus.setAttribute('aria-live', 'polite')
+
   document.body.appendChild(header)
   document.body.appendChild(notices)
   document.body.appendChild(demoBanner)
   document.body.appendChild(filterRow)
   document.body.appendChild(content)
+  document.body.appendChild(sessionStatus)
 
   return {
     document,
@@ -337,6 +344,7 @@ export function createPanelDocument() {
     select,
     notices,
     content,
+    sessionStatus,
   }
 }
 
