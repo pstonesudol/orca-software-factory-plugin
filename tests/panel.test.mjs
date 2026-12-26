@@ -4391,7 +4391,9 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   }
 })
 
-test('ticket card styles work out to a one-line card at most 48 pixels high', () => {
+// The 48 pixel limit is for a one line title and one meta line. The title and
+// the card-top line can wrap at narrow widths, which makes a card taller.
+test('ticket card styles work out to at most 48 pixels high for a one line title and one meta line', () => {
   const cardBlock = tokenBlock(styleSource, '.card {')
   const padding = cardBlock.match(/padding:\s*(\d+)px\s+(\d+)px/)
   assert.ok(padding, 'card padding is present')
@@ -4412,7 +4414,7 @@ test('ticket card styles work out to a one-line card at most 48 pixels high', ()
     topSize * topLineHeight
   assert.ok(
     cardHeight <= 48,
-    `worked out one-line card height ${cardHeight.toFixed(2)}px is at most 48px`,
+    `worked out height for a one line title and one meta line ${cardHeight.toFixed(2)}px is at most 48px`,
   )
   const ticketsBlock = tokenBlock(styleSource, '.tickets {')
   const gap = Number(ticketsBlock.match(/gap:\s*([\d.]+)px/)[1])
