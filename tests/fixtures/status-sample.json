@@ -1,9 +1,15 @@
 {
   "schemaVersion": 1,
   "generatedAt": "2026-01-15T10:00:00Z",
-  "features": ["ticket-detail", "future-feature"],
+  "features": [
+    "ticket-detail",
+    "merge-line",
+    "future-feature"
+  ],
   "prompt": "You are an invented worker prompt that must never reach the panel.",
-  "unknownTopLevel": { "token": "invented-token-value" },
+  "unknownTopLevel": {
+    "token": "invented-token-value"
+  },
   "factory": {
     "enabled": true,
     "templateCommit": "abcdef0123456789abcdef",
@@ -116,7 +122,11 @@
       "lastProgressAt": "2026-01-15T09:55:00Z",
       "waitingSince": null,
       "timeoutAt": "2026-01-15T13:30:00Z",
-      "blockedBy": { "pr": null, "issue": "ZZ-100", "extra": "drop" },
+      "blockedBy": {
+        "pr": null,
+        "issue": "ZZ-100",
+        "extra": "drop"
+      },
       "review": {
         "route": "bot",
         "verdict": "approved",
@@ -164,7 +174,10 @@
       "lastProgressAt": "2026-01-15T08:30:00Z",
       "waitingSince": "2026-01-15T08:00:00Z",
       "timeoutAt": null,
-      "blockedBy": { "pr": 41, "issue": null },
+      "blockedBy": {
+        "pr": 41,
+        "issue": null
+      },
       "review": {
         "route": "worker-fallback",
         "verdict": "changes-requested",
@@ -177,8 +190,15 @@
         "state": null,
         "checks": null
       },
-      "worker": { "role": null, "live": false, "model": null },
-      "workspace": { "name": "zz-102-footer-link", "branch": "factory/ZZ-999" },
+      "worker": {
+        "role": null,
+        "live": false,
+        "model": null
+      },
+      "workspace": {
+        "name": "zz-102-footer-link",
+        "branch": "factory/ZZ-999"
+      },
       "rawLog": "invented raw log line"
     },
     {
@@ -199,11 +219,31 @@
       "lastProgressAt": null,
       "waitingSince": null,
       "timeoutAt": null,
-      "blockedBy": { "pr": null, "issue": null },
-      "review": { "route": null, "verdict": null, "approved": null, "waitUntil": null },
-      "pr": { "number": null, "url": null, "state": null, "checks": null },
-      "worker": { "role": null, "live": null, "model": null },
-      "workspace": { "name": "zz-103-unknown", "branch": "factory/ZZ-103" }
+      "blockedBy": {
+        "pr": null,
+        "issue": null
+      },
+      "review": {
+        "route": null,
+        "verdict": null,
+        "approved": null,
+        "waitUntil": null
+      },
+      "pr": {
+        "number": null,
+        "url": null,
+        "state": null,
+        "checks": null
+      },
+      "worker": {
+        "role": null,
+        "live": null,
+        "model": null
+      },
+      "workspace": {
+        "name": "zz-103-unknown",
+        "branch": "factory/ZZ-103"
+      }
     }
   ],
   "ownerQueue": [
@@ -223,11 +263,53 @@
       "unknown": "drop"
     }
   ],
+  "mergeLine": [
+    {
+      "place": 1,
+      "status": "merging",
+      "issue": "ZZ-102",
+      "repository": "example-site",
+      "pr": 43,
+      "waitingSince": "2026-01-15T08:00:00Z",
+      "prompt": "invented merge line prompt",
+      "path": "/Users/example/secret",
+      "extra": "drop"
+    },
+    {
+      "place": 2,
+      "status": "waiting",
+      "issue": "ZZ-101",
+      "repository": "example-app",
+      "pr": 42,
+      "waitingSince": "2026-01-15T09:30:00Z",
+      "token": "invented-merge-line-token"
+    }
+  ],
   "sweeps": [
-    { "name": "intake-sweep", "enabled": true, "lastRunAt": "2026-01-15T09:59:00Z", "lastStatus": "ok" },
-    { "name": "health-sweep", "enabled": true, "lastRunAt": "2026-01-15T09:58:00Z", "lastStatus": "failed" },
-    { "name": "idea-sweep", "enabled": false, "lastRunAt": null, "lastStatus": null },
-    { "name": "approval-sweep", "enabled": true, "lastRunAt": "2026-01-15T09:57:00Z", "lastStatus": "running" },
+    {
+      "name": "intake-sweep",
+      "enabled": true,
+      "lastRunAt": "2026-01-15T09:59:00Z",
+      "lastStatus": "ok"
+    },
+    {
+      "name": "health-sweep",
+      "enabled": true,
+      "lastRunAt": "2026-01-15T09:58:00Z",
+      "lastStatus": "failed"
+    },
+    {
+      "name": "idea-sweep",
+      "enabled": false,
+      "lastRunAt": null,
+      "lastStatus": null
+    },
+    {
+      "name": "approval-sweep",
+      "enabled": true,
+      "lastRunAt": "2026-01-15T09:57:00Z",
+      "lastStatus": "running"
+    },
     {
       "name": "score-summary-sweep",
       "enabled": true,
@@ -236,14 +318,44 @@
     }
   ],
   "recent": [
-    { "time": "2026-01-15T09:30:00Z", "issue": "ZZ-101", "type": "worker_start", "stage": "dev" },
-    { "time": "2026-01-15T08:10:00Z", "issue": "ZZ-102", "type": "merged", "stage": "merging" },
-    { "time": "2026-01-15T08:05:00Z", "issue": "ZZ-103", "type": "unknown", "stage": "dev" }
+    {
+      "time": "2026-01-15T09:30:00Z",
+      "issue": "ZZ-101",
+      "type": "worker_start",
+      "stage": "dev"
+    },
+    {
+      "time": "2026-01-15T08:10:00Z",
+      "issue": "ZZ-102",
+      "type": "merged",
+      "stage": "merging"
+    },
+    {
+      "time": "2026-01-15T08:05:00Z",
+      "issue": "ZZ-103",
+      "type": "unknown",
+      "stage": "dev"
+    }
   ],
   "sources": [
-    { "name": "factory-files", "state": "ok", "readAt": "2026-01-15T10:00:00Z", "message": null },
-    { "name": "orca", "state": "ok", "readAt": "2026-01-15T10:00:00Z", "message": null },
-    { "name": "linear", "state": "not-requested", "readAt": null, "message": "remote not requested" },
+    {
+      "name": "factory-files",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    },
+    {
+      "name": "orca",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    },
+    {
+      "name": "linear",
+      "state": "not-requested",
+      "readAt": null,
+      "message": "remote not requested"
+    },
     {
       "name": "forge",
       "state": "failed",

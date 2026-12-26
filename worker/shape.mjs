@@ -54,7 +54,9 @@ const SWEEP_NAMES = [
   'score-summary-sweep',
 ]
 
-const FEATURE_NAMES = ['ticket-detail']
+const FEATURE_NAMES = ['ticket-detail', 'merge-line']
+const MERGE_LINE_STATUSES = ['waiting', 'merging']
+const MERGE_LINE_MAX = 200
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -175,6 +177,36 @@ function plainObjects(value, max) {
 
 function mapList(value, mapItem) {
   return value === null ? null : value.map(mapItem)
+}
+
+function shapeMergeLine(raw) {
+  if (!Array.isArray(raw.mergeLine)) return null
+  if (raw.mergeLine.length > MERGE_LINE_MAX) return null
+  const status = enumOf(MERGE_LINE_STATUSES)
+  const line = []
+  for (const item of raw.mergeLine) {
+    if (!isPlainObject(item)) return null
+    const issue = issueKey(item.issue)
+    if (issue === null) return null
+    if (!Number.isSafeInteger(item.place) || item.place < 1) return null
+    const mergeStatus = status(item.status)
+    if (mergeStatus === null) return null
+    if (!Number.isSafeInteger(item.pr) || item.pr < 1) return null
+    let repository = null
+    if (item.repository !== null && item.repository !== undefined) {
+      repository = slug(item.repository)
+      if (repository === null) return null
+    }
+    line.push({
+      place: item.place,
+      status: mergeStatus,
+      issue,
+      repository,
+      pr: item.pr,
+      waitingSince: isoTimestamp(item.waitingSince),
+    })
+  }
+  return line
 }
 
 export function shapeStatus(raw) {
@@ -327,6 +359,7 @@ export function shapeStatus(raw) {
     schemaVersion: 1,
     generatedAt: isoTimestamp(raw.generatedAt),
     features,
+    mergeLine: shapeMergeLine(raw),
     factory,
     limits,
     repositories,
