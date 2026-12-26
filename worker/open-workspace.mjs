@@ -1,6 +1,6 @@
-// Finds the workspace for a ticket's factory branch and asks Orca to open it.
-// It never builds a workspace id and returns one word only, never an id, path,
-// name or branch.
+// Finds the workspace for a ticket's factory branch inside the ticket's
+// repository and asks Orca to open it. It never builds a workspace id and
+// returns one word only, never an id, path, name or branch.
 
 const REFS_HEADS = /^refs\/heads\//
 
@@ -8,14 +8,23 @@ function stripRefsHeads(value) {
   return typeof value === 'string' ? value.replace(REFS_HEADS, '') : value
 }
 
-function isLocalRow(row) {
-  return row.hostId === 'local' || row.hostId === null || row.hostId === undefined
+function rowInRepository(row, repository) {
+  const wanted = repository.toLowerCase()
+  if (typeof row.path === 'string') {
+    const parts = row.path.split(/[\\/]+/).filter(Boolean)
+    if (parts.length >= 2 && parts[parts.length - 2].toLowerCase() === wanted) return true
+  }
+  if (typeof row.project === 'string') {
+    const parts = row.project.split(/[\\/]+/).filter(Boolean)
+    if (parts.length >= 1 && parts[parts.length - 1].toLowerCase() === wanted) return true
+  }
+  return false
 }
 
-export async function openTicketWorkspace({ branch, workspaceName, hostCall } = {}) {
+export async function openTicketWorkspace({ branch, repository, hostCall } = {}) {
   if (typeof hostCall !== 'function') return 'unavailable'
   if (typeof branch !== 'string' || branch.length === 0) return 'workspace-missing'
-  if (typeof workspaceName !== 'string' || workspaceName.length === 0) workspaceName = null
+  if (typeof repository !== 'string' || repository.length === 0) return 'workspace-missing'
 
   let listing
   try {
@@ -32,24 +41,14 @@ export async function openTicketWorkspace({ branch, workspaceName, hostCall } = 
   }
 
   const wantedBranch = stripRefsHeads(branch)
-  let matches = listing.workspaces.filter((row) => {
+  const matches = listing.workspaces.filter((row) => {
     if (!row || typeof row !== 'object') return false
     if (row.kind !== 'worktree') return false
-    return stripRefsHeads(row.branch) === wantedBranch
+    if (stripRefsHeads(row.branch) !== wantedBranch) return false
+    return rowInRepository(row, repository)
   })
 
-  const localMatches = matches.filter(isLocalRow)
-  if (localMatches.length > 0) matches = localMatches
-
-  if (matches.length > 1) {
-    if (workspaceName !== null) {
-      const named = matches.filter((row) => row.name === workspaceName)
-      if (named.length === 1) matches = named
-      else return 'unavailable'
-    } else {
-      return 'unavailable'
-    }
-  }
+  if (matches.length > 1) return 'workspace-ambiguous'
 
   if (matches.length === 0) {
     return listing.truncated === true ? 'workspace-unchecked' : 'workspace-missing'
