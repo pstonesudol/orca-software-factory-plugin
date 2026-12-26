@@ -14,6 +14,14 @@ Under a repository filter, the page drops owner queue items it cannot attribute 
 
 The plugin contributes one HTML panel, one custom editor for the wide tab that reuses the same page file, and a small background worker. The worker runs the factory's own read-only status command, `~/.orca/software-factory/bin/status.sh --json`, by full path with fixed arguments, and passes an allow-listed snapshot to the page. An occasional background `status.sh --json --remote` read fills in ticket titles and ticket links without slowing the first display or the 60 second update. The page shows a seven step factory line at the top and the ticket list below it, grouped as Needs you, Stuck or at risk, Working, Waiting and a collapsed Done group, with a repository filter and the Refresh button. Choosing a ticket title shows its details: what the owner needs to do, safe links, the roles in factory order with current and estimated times, workspace and branch. In the side panel the details replace the list and a Back to the list button returns to it; in the wide tab the list and details sit side by side. The side panel also has an Open the wide tab button that asks the worker to run one fixed Orca command. It never approves, merges, retries, labels or releases anything.
 
+## Theme, look and density
+
+Both screens are HTML and use Orca's frame tokens: every `--sf-*` token reads an `--orca-` token with a fallback, so the page follows the owner's active theme, including a theme from a plugin, and changes with it without a reload or a `theme` listener. The page uses the `light`/`dark` class and the `--orca-` values Orca writes into its frame; `orca-plugin.json` gains no capability and keeps the same `engines.orca` bound. The only plugin-owned colours are success (`--sf-ok`, `#166534` light and `#86efac` dark) and warning (`--sf-warn`, `#854d0e` light and `#fbbf24` dark), because Orca passes no success or warning token to a frame; the values copy Orca's own tones and are darkened for light themes so they still reach 4.5 to 1 on a grey Tokyo Night canvas. Errors use `--orca-destructive` where it passes, otherwise normal text with a word. There is no green title and there are no blue link accents.
+
+Links use the foreground colour with an underline on hover and focus and a small external-link arrow marker, never `--orca-primary`, which is only a solid fill with `--orca-primary-foreground` on it. Muted text sits only on the page background; text on a card or hover/selected row uses the card or accent foreground. Every coloured meaning keeps its word next to it, focus rings use `--orca-ring` and never `outline: none`, and every text and background pair the page uses, including hover, selected, disabled and out of date states, reaches 4.5 to 1 in Orca default light and dark and Tokyo Night light and dark. `tests/theme.test.mjs` computes those pairs from `tests/fixtures/themes.json`. Other plugin themes cannot be guaranteed, because their colours are not ours.
+
+In the wide tab the list and details columns each keep a fixed `1fr` share, so the DEV-692 column board can replace the `.list-pane` region without touching the header, details or view model. With the default demo data at 1280x720 and nothing selected, the density pass mark is at least 8 tickets fully visible without scrolling, a one-line title row at most 48 pixels high (measured 40.3 pixels), the first ticket starting at most 200 pixels down (measured 183.8 pixels), all text at least 11 pixels, and long titles wrap rather than being cut off. At 320 pixels there is no sideways scrolling and nothing is cut off.
+
 ## What the worker does
 
 - For status reads it runs only `status.sh`, resolved from `os.homedir()` as `<home>/.orca/software-factory/bin/status.sh`. The fast read uses the fixed argument `--json` with no shell, a 20 second time limit and a 1 MB output limit. It is used for the first display, Refresh and the 60 second timer.
@@ -56,12 +64,13 @@ The three distinct states are `Factory not installed` (state `missing-command`, 
 | `worker/run-status.mjs` | Resolves the status command, builds the clean environment, runs `status.sh --json` (and `status.sh --json --remote` with its 60 second limit) with limits and classifies the outcome. |
 | `worker/titles.mjs` | Pure, import-free in-memory title store and timing policy for the background `--remote` read: remember, apply, and when to attempt. |
 | `worker/shape.mjs` | Output allow-list that rebuilds the status snapshot field by field. |
-| `panel/index.html` | Read-only side panel and wide tab page with a strict Content-Security-Policy and text-only rendering: sticky header with the last update time, out-of-date and state notices, factory line, grouped ticket list, ticket details, repository filter, Refresh, wide tab button, and demo snapshot with state variants including `no-title`. |
+| `panel/index.html` | Read-only side panel and wide tab page with a strict Content-Security-Policy and text-only rendering: sticky header with the last update time, out-of-date and state notices, factory line, grouped ticket rows with count badges, ticket details, repository filter, Refresh, wide tab button, and demo snapshot with state variants including `no-title`. Styled from Orca's `--orca-` theme tokens with fallbacks for demo mode and older Orca. |
 | `view/software-factory.factoryboard` | Small file opened in the custom editor so the same page renders as the wide tab. |
 | `scripts/validate-manifest.mjs` | Dependency-free manifest checker used by CI, including the custom editor contribution. |
+| `scripts/preview-server.mjs` | Development-only static preview server using Node built-ins only, bound to `127.0.0.1`; serves the worktree read-only for demo captures and is never loaded or referenced by the plugin. |
 | `tests/fake-dom.mjs` | Small dependency-free DOM stub so the panel script runs under `node --test`. |
-| `tests/manifest.test.mjs` | Node test that checks the manifest, custom editor, worker imports and panel constraints. |
-| `tests/panel.test.mjs` | Node tests for the panel view model, details, roles, times, links, surface layouts and rendered states on invented status data. |
+| `tests/manifest.test.mjs` | Node test that checks the manifest, custom editor, worker imports, panel constraints and that the preview server stays development-only. |
+| `tests/panel.test.mjs` | Node tests for the panel view model, details, roles, times, links, surface layouts, demo parameters and rendered states on invented status data. |
 | `tests/open-tab.test.mjs` | Node tests for the fixed wide tab command, its failures, `surface.read` and single-flight `tab.open`. |
 | `tests/run-status.test.mjs` | Node tests with a fake child process, file stat and clock, for both the fast and the `--remote` read. |
 | `tests/titles.test.mjs` | Node tests for remembering titles and links, merging them into a snapshot and the attempt timing rules. |
@@ -70,6 +79,8 @@ The three distinct states are `Factory not installed` (state `missing-command`, 
 | `tests/status-bar.test.mjs` | Node tests for the status bar wording, tone, clamping and stale or missing states. |
 | `tests/status-bar-worker.test.mjs` | Node tests for the worker timer refresh and `deactivate` cleanup. |
 | `tests/status-bar-kit.test.mjs` | Plugin test kit tests for the status bar host call, skipped when `orca/testing` cannot resolve. |
+| `tests/theme.test.mjs` | Node tests that every `--sf-*` token reads an `--orca-` token with a fallback, that no text uses `--orca-primary`, and that every text and background pair the page uses reaches 4.5 to 1 in Orca default light and dark and Tokyo Night light and dark. |
+| `tests/fixtures/themes.json` | Four invented token sets for those contrast tests (Orca default light and dark, Tokyo Night light and dark), each with a comment naming where its values came from. |
 | `tests/fixtures/status-sample.json` | Invented version 1 payload with hostile values the shaper must drop. |
 | `.github/workflows/ci.yml` | Runs the `validate` and `test` checks on pull requests and pushes to `main`. |
 | `SECURITY.md` | Security notes and how to report a problem. |
@@ -109,26 +120,33 @@ The request answers with a state such as `ok`, `missing-command`, `timed-out`, `
 
 To preview the panel while developing, run `orca plugin dev watch .`. Orca will ask for approval before loading the panel. The demo view at `panel/index.html?demo=1` uses one frozen, invented snapshot for screenshots and works without Orca; opening `panel/index.html` directly over `file://` also enters demo mode because a local file cannot reach a worker. Add `&surface=editor` to show the wide tab layout in demo mode; the surface parameter is ignored outside demo mode, where the worker reports the real surface. The demo snapshot covers all five groups and every step of the factory line, and the repository filter works in demo mode while Refresh stays disabled. Add `&state=stale`, `&state=source-failed`, `&state=off`, `&state=not-installed`, `&state=nothing-active` or `&state=no-title` to preview each dashboard state without touching a real factory: `stale` renders a timed-out payload with the sample as `lastGood`, `source-failed` fails `factory-files` and `orca`, `off` disables the factory, `not-installed` uses `missing-command` with no `lastGood`, `nothing-active` keeps only done claims and an empty owner queue, and `no-title` clears the title on one claim and one owner queue entry so the key-only rendering shows. Demo mode shows the sample's time with no age suffix and skips the 10 minute rule. The panel tests in `tests/panel.test.mjs` run against invented status data with the small DOM stub in `tests/fake-dom.mjs`, with no dependency or `package.json`.
 
-For screenshots, use these targets over a local `file://` URL, which enters demo mode on its own:
+Demo mode also accepts three parameters for captures, and only in demo mode: `&theme=orca` or `&theme=tokyo` (default `orca`) sets `data-demo-theme` on `<html>` and picks one of the four demo token blocks (`html[data-demo-theme='orca'|'tokyo'].light|.dark`); in real Orca `data-demo-theme` is never set, so the block is inert. Demo mode also adds `light` to `<html>` when neither `light` nor `dark` is present. `&open=<KEY>` opens that ticket's details on load (the hook the wide tab and later detail tabs use). `&width=320` caps the body width so a desktop capture looks like a 320 pixel side panel.
 
-```text
-panel/index.html?demo=1
-panel/index.html?demo=1&state=stale
-panel/index.html?demo=1&state=source-failed
-panel/index.html?demo=1&state=off
-panel/index.html?demo=1&state=not-installed
-panel/index.html?demo=1&state=nothing-active
-panel/index.html?demo=1&state=no-title
-panel/index.html?demo=1&surface=editor
-panel/index.html?demo=1&surface=editor&state=stale
-panel/index.html?demo=1&surface=editor&state=source-failed
-panel/index.html?demo=1&surface=editor&state=off
-panel/index.html?demo=1&surface=editor&state=not-installed
-panel/index.html?demo=1&surface=editor&state=nothing-active
-panel/index.html?demo=1&surface=editor&state=no-title
+For demo captures, run the dependency-free preview server from the worktree root. It uses Node built-ins only, binds to `127.0.0.1`, serves the worktree read-only, makes no network call out and is never loaded or referenced by the plugin:
+
+```sh
+node scripts/preview-server.mjs 8765
 ```
 
-Take each target in light and dark: 320 pixels wide for side panel targets and 1280 pixels wide for `surface=editor`, where dark means the class `dark` on the `html` element. The `stale` and `nothing-active` side panel targets are also worth a 390 pixel phone shot in light and dark. The `stale` targets in both surfaces should also be taken scrolled to the bottom of the long list in light and dark, to show the sticky header and last update time still on screen.
+The screenshot targets are served by that preview server. Dark means the class `dark` on `<html>` (swap it in with a DOM only eval, no localStorage or cookie, so the page keeps `"themePersists": false`):
+
+| Name | Target | Variants |
+| --- | --- | --- |
+| `panel-default` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320` | light, dark, phone |
+| `panel-details` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320&open=AA-1` | light, dark |
+| `panel-stale` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320&state=stale` | light, dark, phone |
+| `panel-off` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320&state=off` | light, dark |
+| `panel-not-installed` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320&state=not-installed` | light, dark |
+| `panel-nothing-active` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320&state=nothing-active` | light, dark, phone |
+| `panel-tokyo` | `http://127.0.0.1:8765/panel/index.html?demo=1&width=320&theme=tokyo` | light, dark |
+| `board-default` | `http://127.0.0.1:8765/panel/index.html?demo=1&surface=editor` | light, dark |
+| `board-details` | `http://127.0.0.1:8765/panel/index.html?demo=1&surface=editor&open=AA-1` | light, dark |
+| `board-stale` | `http://127.0.0.1:8765/panel/index.html?demo=1&surface=editor&state=stale` | light, dark |
+| `board-tokyo` | `http://127.0.0.1:8765/panel/index.html?demo=1&surface=editor&theme=tokyo` | light, dark |
+| `reference-orca-light` | `.orca/shots/orca-reference-light.png` | light |
+| `reference-orca-dark` | `.orca/shots/orca-reference-dark.png` | light |
+
+Phone variants are the harness's 390x844 mobile viewport; the `width=320` cap stays on, which is the 320 pixel case. The two reference entries are a picture of Orca's own controls drawn by Orca from a throwaway components panel outside this repository with the same invented tickets, captured with `orca plugin shot <dir> --theme light|dark --width 320`; `.orca/` is gitignored. Real `orca plugin shot` captures of this plugin show the owner's private ticket titles, so they are for checking only and never committed, attached or uploaded. In the pull request, show both screens in light and dark next to the reference pictures and list the owner's checks that need real Orca (overall look beside the real sidebar, one theme switch, one press of the wide tab button, one ticket link and one pull request link, a short keyboard pass) as still to do.
 
 ## License
 
