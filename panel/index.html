@@ -624,6 +624,75 @@
         color: var(--sf-muted);
         font-size: 12px;
       }
+      .sessions {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+        color: var(--sf-text);
+      }
+      .sessions-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .sessions-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+      }
+      .session-entry {
+        min-width: 0;
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        overflow-wrap: anywhere;
+      }
+      .session-facts {
+        color: var(--sf-card-text);
+        font-size: 11px;
+        line-height: 1.35;
+      }
+      .session-facts.muted {
+        color: var(--sf-card-muted);
+      }
+      .session-note {
+        margin-top: 2px;
+        color: var(--sf-card-muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .session-open {
+        margin-top: 4px;
+      }
+      .session-message,
+      .sessions-message,
+      .sessions-note {
+        margin-top: 3px;
+        color: var(--sf-card-text);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .session-message[data-state='error'] {
+        color: var(--sf-warn);
+      }
+      .sessions-message,
+      .sessions-note {
+        color: var(--sf-muted);
+      }
+      body.stale-data .sessions .sessions-title,
+      body.stale-data .sessions .sessions-message,
+      body.stale-data .sessions .sessions-note {
+        color: var(--sf-muted);
+      }
       .meta,
       .role-line {
         font-size: 11px;
@@ -1640,6 +1709,178 @@
         }
         // END FRESHNESS
 
+        // BEGIN SESSIONS
+        var SESSION_ROLE_NAMES = {
+          architect: 'Architect',
+          triage: 'Triage',
+          spec: 'Spec Validator',
+          'spec-validator': 'Spec Validator',
+          dev: 'Developer',
+          developer: 'Developer',
+          'pr-maintenance': 'PR Maintenance',
+          qa: 'QA Validator',
+          'qa-validator': 'QA Validator',
+          review: 'Code Reviewer',
+          reviewer: 'Code Reviewer',
+          'code-reviewer': 'Code Reviewer',
+        }
+
+        var SESSION_STAGE_NAMES = {
+          architect: 'Architect',
+          triage: 'Triage',
+          spec: 'Spec Validator',
+          dev: 'Developer',
+          fix: 'Fix',
+          'pr-maintenance': 'PR Maintenance',
+          qa: 'QA Validator',
+          review: 'Code Reviewer',
+          'idea-design': 'Idea design',
+          'idea-criteria': 'Idea criteria',
+          'awaiting-approval': 'Awaiting approval',
+          'ci-wait': 'CI wait',
+          'merge-queue': 'Merge queue',
+          merging: 'Merging',
+          done: 'Done',
+          released: 'Released',
+        }
+
+        var SESSION_MONTHS = [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'May',
+          'Jun',
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+          'Dec',
+        ]
+
+        var SESSION_OPEN_MESSAGES = {
+          opened: 'Opened the workspace',
+          'opened-session-ended': 'This session has ended. Opened its workspace.',
+          'workspace-missing': 'This workspace no longer exists',
+          'workspace-unchecked': 'The workspace could not be checked',
+          unsupported: 'Update the factory to use this',
+          'not-found': 'Sessions could not be read',
+          unavailable: 'Orca refused to open the workspace',
+          'timed-out': 'Opening the workspace timed out',
+          busy: 'Sessions could not be read',
+        }
+
+        function sesIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        function sessionRoleWord(role) {
+          if (!sesIsText(role)) return null
+          if (Object.prototype.hasOwnProperty.call(SESSION_ROLE_NAMES, role)) {
+            return SESSION_ROLE_NAMES[role]
+          }
+          return role
+        }
+
+        function sessionStageWord(stage) {
+          if (!sesIsText(stage)) return null
+          if (Object.prototype.hasOwnProperty.call(SESSION_STAGE_NAMES, stage)) {
+            return SESSION_STAGE_NAMES[stage]
+          }
+          return stage
+        }
+
+        function sessionRunningWord(running) {
+          if (running === 'yes') return 'Running'
+          if (running === 'no') return 'Finished'
+          return 'Running state unknown'
+        }
+
+        function sessionClockText(date) {
+          var hours = date.getHours()
+          var minutes = date.getMinutes()
+          var suffix = hours >= 12 ? 'PM' : 'AM'
+          var hour12 = hours % 12
+          if (hour12 === 0) hour12 = 12
+          return hour12 + ':' + (minutes < 10 ? '0' : '') + minutes + ' ' + suffix
+        }
+
+        function sessionStartedText(startedAt, generatedAt) {
+          if (!sesIsText(startedAt)) return null
+          var startMs = Date.parse(startedAt)
+          if (!isFinite(startMs)) return null
+          var date = new Date(startMs)
+          var nowMs = sesIsText(generatedAt) ? Date.parse(generatedAt) : NaN
+          var nowDate = new Date(isFinite(nowMs) ? nowMs : startMs)
+          var sameDay =
+            date.getFullYear() === nowDate.getFullYear() &&
+            date.getMonth() === nowDate.getMonth() &&
+            date.getDate() === nowDate.getDate()
+          var clock = sessionClockText(date)
+          if (sameDay) return 'started ' + clock
+          return 'started ' + SESSION_MONTHS[date.getMonth()] + ' ' + date.getDate() + ', ' + clock
+        }
+
+        function sessionFacts(session, generatedAt) {
+          var item = session && typeof session === 'object' ? session : {}
+          var facts = []
+          var roleWord = sessionRoleWord(item.role)
+          if (roleWord !== null) facts.push(roleWord)
+          facts.push(sessionRunningWord(item.running))
+          var stageWord = sessionStageWord(item.stage)
+          if (stageWord !== null && stageWord !== roleWord) facts.push(stageWord)
+          var started = sessionStartedText(item.startedAt, generatedAt)
+          if (started !== null) facts.push(started)
+          if (sesIsText(item.model)) facts.push(item.model)
+          return facts
+        }
+
+        function sessionOpenMessage(word) {
+          if (typeof word === 'string' && Object.prototype.hasOwnProperty.call(SESSION_OPEN_MESSAGES, word)) {
+            return SESSION_OPEN_MESSAGES[word]
+          }
+          return 'Sessions could not be read'
+        }
+
+        function sessionOpenHidesButton(word) {
+          return word === 'workspace-missing'
+        }
+
+        function sessionAnswerAccepted(answer, key) {
+          return (
+            !!answer &&
+            typeof answer === 'object' &&
+            sesIsText(key) &&
+            answer.issue === key
+          )
+        }
+
+        function sessionSectionMessage(state) {
+          if (state === 'unsupported') return 'Update the factory to use this'
+          if (
+            state === 'unavailable' ||
+            state === 'timed-out' ||
+            state === 'busy' ||
+            state === 'not-found' ||
+            state === 'failed'
+          ) {
+            return 'Sessions could not be read'
+          }
+          return null
+        }
+
+        function sessionHistoryNotes(data) {
+          var notes = []
+          var omitted = data && typeof data.sessionsOmitted === 'number' ? data.sessionsOmitted : 0
+          if (omitted > 0) notes.push(String(omitted) + ' older sessions are not shown')
+          if (data && data.historyState === 'incomplete') {
+            notes.push('Older sessions were not recorded')
+          }
+          return notes
+        }
+        // END SESSIONS
+
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
           pr: ['github.com', 'gitlab.com'],
@@ -1737,6 +1978,12 @@
         var tabMessageNode = null
         var tabButtonNode = null
         var editorDocumentRequested = false
+        var sessionsKey = null
+        var sessionsToken = 0
+        var sessionsStatus = 'idle'
+        var sessionsData = null
+        var sessionsOpenBusy = null
+        var sessionsOpenResults = {}
 
         function nowMs() {
           try {
@@ -2159,6 +2406,235 @@
           return row
         }
 
+        function discardSessions() {
+          if (sessionsKey === null && sessionsStatus === 'idle') return
+          sessionsToken += 1
+          sessionsKey = null
+          sessionsStatus = 'idle'
+          sessionsData = null
+          sessionsOpenBusy = null
+          sessionsOpenResults = {}
+        }
+
+        function refreshSessionsView() {
+          if (currentSnapshot === null) return
+          if (!isText(selectedKey)) return
+          if (sessionsKey !== selectedKey) return
+          renderCurrentSnapshot()
+        }
+
+        function updateSessionsForTicket(key) {
+          if (sessionsKey === key) return
+          sessionsToken += 1
+          sessionsKey = key
+          sessionsData = null
+          sessionsOpenBusy = null
+          sessionsOpenResults = {}
+          if (currentOptions && currentOptions.demo === true) {
+            sessionsStatus = 'ok'
+            return
+          }
+          sessionsStatus = 'reading'
+          var token = sessionsToken
+          var request
+          try {
+            if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request('sessions.read', { issue: key }, { timeoutMs: 30000 })
+          } catch (error) {
+            if (token === sessionsToken && sessionsKey === key) {
+              sessionsStatus = 'failed'
+              sessionsData = null
+              refreshSessionsView()
+            }
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (token !== sessionsToken || sessionsKey !== key) return
+              if (result && typeof result === 'object' && result.state === 'unsupported') {
+                sessionsStatus = 'unsupported'
+                sessionsData = null
+                refreshSessionsView()
+                return
+              }
+              if (!sessionAnswerAccepted(result, key)) return
+              if (result.state === 'ok') {
+                sessionsStatus = 'ok'
+                sessionsData = {
+                  sessions: Array.isArray(result.sessions) ? result.sessions : [],
+                  sessionsOmitted:
+                    typeof result.sessionsOmitted === 'number' ? result.sessionsOmitted : 0,
+                  historyState:
+                    typeof result.historyState === 'string' ? result.historyState : 'unknown',
+                  workspaceKnown: result.workspaceKnown === true,
+                }
+              } else {
+                sessionsStatus = 'failed'
+                sessionsData = null
+              }
+              refreshSessionsView()
+            })
+            .catch(function () {
+              if (token !== sessionsToken || sessionsKey !== key) return
+              sessionsStatus = 'failed'
+              sessionsData = null
+              refreshSessionsView()
+            })
+        }
+
+        function requestSessionOpen(issue, dispatchId) {
+          if (!isText(issue) || !isText(dispatchId)) return
+          if (sessionsOpenBusy !== null) return
+          if (sessionsKey !== issue) return
+          if (currentOptions && currentOptions.demo === true) {
+            sessionsOpenResults[dispatchId] = {
+              message: 'Sample data (demo mode)',
+              state: null,
+              hideButton: false,
+            }
+            refreshSessionsView()
+            return
+          }
+          var token = sessionsToken
+          sessionsOpenBusy = dispatchId
+          refreshSessionsView()
+          function finish(word) {
+            if (token !== sessionsToken || sessionsKey !== issue) return
+            if (sessionsOpenBusy === dispatchId) sessionsOpenBusy = null
+            var answerWord = isText(word) ? word : 'unavailable'
+            var previous = sessionsOpenResults[dispatchId] || {}
+            sessionsOpenResults[dispatchId] = {
+              message: sessionOpenMessage(answerWord),
+              state:
+                answerWord === 'opened' || answerWord === 'opened-session-ended' ? null : 'error',
+              hideButton: previous.hideButton === true || sessionOpenHidesButton(answerWord),
+            }
+            refreshSessionsView()
+          }
+          var request
+          try {
+            if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+              finish('unavailable')
+              return
+            }
+            request = window.orca.plugin.request(
+              'session.open',
+              { issue: issue, dispatchId: dispatchId },
+              { timeoutMs: 30000 },
+            )
+          } catch (error) {
+            finish('unavailable')
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (typeof result === 'string') finish(result)
+              else if (result && typeof result === 'object' && typeof result.state === 'string') {
+                finish(result.state)
+              } else finish('unavailable')
+            })
+            .catch(function () {
+              finish('unavailable')
+            })
+        }
+
+        function renderSessionEntry(session, ticketKey, generatedAt, workspaceKnown, stale) {
+          var item = el('li', 'session-entry')
+          var facts = sessionFacts(session, generatedAt)
+          item.appendChild(el('p', 'session-facts' + (stale ? ' muted' : ''), facts.join(' \u00b7 ')))
+          if (session && session.running === 'yes') {
+            item.appendChild(
+              el(
+                'p',
+                'session-note',
+                'Orca cannot open this session directly. Look for its chat in the workspace.',
+              ),
+            )
+          }
+          var dispatchId =
+            session && typeof session === 'object' && isText(session.dispatchId)
+              ? session.dispatchId
+              : null
+          if (workspaceKnown === true && dispatchId !== null) {
+            var record = sessionsOpenResults[dispatchId] || null
+            if (!record || record.hideButton !== true) {
+              var button = el('button', 'session-open', 'Open workspace')
+              button.type = 'button'
+              button.setAttribute('data-focus-id', 'session-open|' + ticketKey + '|' + dispatchId)
+              if (sessionsOpenBusy !== null) button.disabled = true
+              button.addEventListener('click', function () {
+                requestSessionOpen(ticketKey, dispatchId)
+              })
+              item.appendChild(button)
+            }
+            if (record && isText(record.message)) {
+              var message = el('p', 'session-message', record.message)
+              if (record.state) message.setAttribute('data-state', record.state)
+              item.appendChild(message)
+            }
+          }
+          return item
+        }
+
+        function renderSessionsContent(section, data, ticketKey, generatedAt, stale) {
+          var sessions = data && Array.isArray(data.sessions) ? data.sessions : []
+          if (sessions.length === 0) {
+            section.appendChild(el('p', 'sessions-message', 'No sessions recorded'))
+          } else {
+            var list = el('ul', 'sessions-list')
+            sessions.forEach(function (session) {
+              if (!session || typeof session !== 'object') return
+              list.appendChild(
+                renderSessionEntry(session, ticketKey, generatedAt, data.workspaceKnown === true, stale),
+              )
+            })
+            section.appendChild(list)
+          }
+          sessionHistoryNotes(data).forEach(function (note) {
+            section.appendChild(el('p', 'sessions-note', note))
+          })
+        }
+
+        function renderSessions(ticket, snapshot) {
+          var section = el('section', 'sessions')
+          section.setAttribute('data-sessions', ticket.key)
+          section.appendChild(el('h3', 'sessions-title', 'Sessions'))
+          var stale = currentFreshness !== null && currentFreshness.stale === true
+          var generatedAt = snapshot && isText(snapshot.generatedAt) ? snapshot.generatedAt : null
+          if (currentOptions && currentOptions.demo === true) {
+            var demoState = currentOptions.demoState
+            if (demoState === 'sessions-unsupported') demoState = 'unsupported'
+            else if (demoState === 'sessions-failed') demoState = 'failed'
+            var demoMessage = sessionSectionMessage(demoState)
+            if (demoMessage !== null) {
+              section.appendChild(el('p', 'sessions-message', demoMessage))
+              return section
+            }
+            renderSessionsContent(section, demoSessionsFor(ticket.key), ticket.key, generatedAt, stale)
+            return section
+          }
+          if (sessionsStatus === 'reading' || sessionsStatus === 'idle') {
+            section.appendChild(el('p', 'sessions-message', 'Reading sessions...'))
+            return section
+          }
+          if (sessionsStatus === 'unsupported') {
+            section.appendChild(el('p', 'sessions-message', 'Update the factory to use this'))
+            return section
+          }
+          if (sessionsStatus === 'failed') {
+            section.appendChild(el('p', 'sessions-message', 'Sessions could not be read'))
+            return section
+          }
+          if (sessionsKey !== ticket.key || !sessionsData) {
+            section.appendChild(el('p', 'sessions-message', 'Reading sessions...'))
+            return section
+          }
+          renderSessionsContent(section, sessionsData, ticket.key, generatedAt, stale)
+          return section
+        }
+
         function renderDetails(ticket, prAllowedHosts, snapshot) {
           var container = el('div', 'details')
           container.setAttribute('data-ticket', ticket.key)
@@ -2221,11 +2697,14 @@
             info.appendChild(el('p', null, 'Branch ' + textOr(ticket.branch, 'Not recorded')))
             container.appendChild(info)
           }
+          updateSessionsForTicket(ticket.key)
+          container.appendChild(renderSessions(ticket, snapshot))
           return container
         }
 
         function chooseTicket(key) {
           if (!isText(key)) return
+          if (selectedKey !== key) discardSessions()
           selectedKey = key
           if (currentSurface === 'panel') pendingFocus = 'back|' + key
           if (currentSnapshot !== null) renderCurrentSnapshot()
@@ -2233,6 +2712,7 @@
 
         function returnToList() {
           var key = selectedKey
+          if (selectedKey !== null) discardSessions()
           selectedKey = null
           pendingFocus = isText(key) ? 'title|' + key : null
           if (currentSnapshot !== null) renderCurrentSnapshot()
@@ -2309,7 +2789,10 @@
           currentModel = model
 
           var selectedTicket = findModelTicket(model, selectedKey)
-          if (!selectedTicket) selectedKey = null
+          if (!selectedTicket) {
+            if (selectedKey !== null) discardSessions()
+            selectedKey = null
+          }
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var stale = freshness.stale === true
 
@@ -2932,6 +3415,64 @@
             lastGood: { snapshot: snapshot, readAt: '2026-01-15T10:00:00Z' },
           }
         }
+
+        var DEMO_SESSIONS = {
+          'ZZ-101': {
+            state: 'ok',
+            issue: 'ZZ-101',
+            workspaceKnown: true,
+            sessionsOmitted: 0,
+            historyState: 'complete',
+            sessions: [
+              {
+                dispatchId: 'ctx_demo101c',
+                role: 'developer',
+                stage: 'dev',
+                model: 'example-provider/example-model',
+                startedAt: '2026-01-15T09:45:00Z',
+                running: 'yes',
+              },
+              {
+                dispatchId: 'ctx_demo101b',
+                role: 'architect',
+                stage: 'architect',
+                model: 'example-provider/example-model',
+                startedAt: '2026-01-15T09:10:00Z',
+                running: 'no',
+              },
+              {
+                dispatchId: 'ctx_demo101a',
+                role: 'triage',
+                stage: 'triage',
+                model: 'example-provider/example-model',
+                startedAt: '2026-01-15T09:00:00Z',
+                running: 'no',
+              },
+            ],
+          },
+          'ZZ-103': {
+            state: 'ok',
+            issue: 'ZZ-103',
+            workspaceKnown: true,
+            sessionsOmitted: 0,
+            historyState: 'complete',
+            sessions: [],
+          },
+        }
+
+        function demoSessionsFor(key) {
+          if (Object.prototype.hasOwnProperty.call(DEMO_SESSIONS, key)) {
+            return JSON.parse(JSON.stringify(DEMO_SESSIONS[key]))
+          }
+          return {
+            state: 'ok',
+            issue: key,
+            workspaceKnown: false,
+            sessionsOmitted: 0,
+            historyState: 'complete',
+            sessions: [],
+          }
+        }
         // END DEMO DATA
 
         function demoParams() {
@@ -2972,7 +3513,8 @@
           refreshButton.disabled = true
           var params = demoParams()
           var state = params ? params.get('state') : null
-          renderDataPayload(demoPayloadFor(isText(state) ? state : null), { demo: true })
+          var stateName = isText(state) ? state : null
+          renderDataPayload(demoPayloadFor(stateName), { demo: true, demoState: stateName })
         }
 
         function requestedDemoSurface() {

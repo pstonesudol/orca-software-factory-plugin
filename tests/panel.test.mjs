@@ -44,8 +44,29 @@ function loadFreshness() {
 
 const freshnessKit = loadFreshness()
 
+function loadSessions() {
+  const region = scriptSource.match(/\/\/ BEGIN SESSIONS([\s\S]*?)\/\/ END SESSIONS/)
+  assert.ok(region, 'sessions markers are present')
+  const factory = new Function(
+    `${region[1]}\nreturn { SESSION_OPEN_MESSAGES, sessionRoleWord, sessionStageWord, sessionRunningWord, sessionStartedText, sessionFacts, sessionOpenMessage, sessionOpenHidesButton, sessionAnswerAccepted, sessionSectionMessage, sessionHistoryNotes }`,
+  )
+  return factory()
+}
+
+const sessionsKit = loadSessions()
+
 function flush() {
   return new Promise((resolve) => setImmediate(resolve))
+}
+
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 function claim(overrides = {}) {
@@ -137,6 +158,21 @@ async function startPanel(options = {}) {
   const documentGets = []
   const surfaceRequests = []
   const tabRequests = []
+  const sessionsRequests = []
+  const sessionOpenRequests = []
+  function sessionReply(behavior, args, fallback) {
+    if (typeof behavior === 'function') return behavior(args)
+    if (Array.isArray(behavior)) {
+      const next = behavior.length > 1 ? behavior.shift() : behavior[0]
+      if (next === 'PENDING') return new Promise(function () {})
+      if (next instanceof Error) return Promise.reject(next)
+      return Promise.resolve(next)
+    }
+    if (behavior === 'PENDING') return new Promise(function () {})
+    if (behavior instanceof Error) return Promise.reject(behavior)
+    if (behavior === undefined) return Promise.resolve(fallback)
+    return Promise.resolve(behavior)
+  }
   const orca = options.noOrca
     ? undefined
     : {
@@ -162,6 +198,21 @@ async function startPanel(options = {}) {
               tabRequests.push({ method, args, options: requestOptions })
               if (options.tabError) return Promise.reject(new Error('tab refused'))
               return Promise.resolve(options.tabResponse ?? { state: 'opened' })
+            }
+            if (method === 'sessions.read') {
+              sessionsRequests.push({ method, args, options: requestOptions })
+              return sessionReply(options.sessionsRead, args, {
+                state: 'ok',
+                issue: args && args.issue,
+                sessions: [],
+                sessionsOmitted: 0,
+                historyState: 'complete',
+                workspaceKnown: false,
+              })
+            }
+            if (method === 'session.open') {
+              sessionOpenRequests.push({ method, args, options: requestOptions })
+              return sessionReply(options.sessionOpen, args, 'opened')
             }
             const next = payloads.length > 1 ? payloads.shift() : payloads[0]
             if (next === 'PENDING') return new Promise(function () {})
@@ -221,6 +272,8 @@ async function startPanel(options = {}) {
     documentGets,
     surfaceRequests,
     tabRequests,
+    sessionsRequests,
+    sessionOpenRequests,
     windowListeners,
     resizeObservers,
     window: windowObject,
@@ -4424,4 +4477,432 @@ test('ticket card styles work out to at most 48 pixels high for a one line title
     200 + eightCards <= 720,
     `eight cards take ${eightCards.toFixed(2)}px, fitting in 720px below a 200px start`,
   )
+})
+
+function sessionsSectionText(content) {
+  const section = elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'sessions'),
+  )
+  return section ? section.textContent : ''
+}
+
+function sessionButtonsIn(content) {
+  return elements(content).filter(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Open workspace',
+  )
+}
+
+function sampleSessionsAnswer(issue, overrides = {}) {
+  return {
+    state: 'ok',
+    issue,
+    sessionsOmitted: 0,
+    historyState: 'complete',
+    workspaceKnown: true,
+    sessions: [
+      {
+        dispatchId: 'ctx_sample_run',
+        role: 'developer',
+        stage: 'dev',
+        model: 'example-provider/example-model',
+        startedAt: '2026-02-01T11:30:00Z',
+        running: 'yes',
+      },
+      {
+        dispatchId: 'ctx_sample_done',
+        role: 'architect',
+        stage: 'architect',
+        model: 'example-provider/example-model',
+        startedAt: '2026-01-31T09:00:00Z',
+        running: 'no',
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function workspaceSnapshot() {
+  return baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'An invented sessions ticket',
+        workspace: { name: 'aa-1-work', branch: 'factory/AA-1' },
+      }),
+      claim({
+        issue: 'AA-2',
+        title: 'Another invented sessions ticket',
+        workspace: { name: 'aa-2-work', branch: 'factory/AA-2' },
+      }),
+    ],
+  })
+}
+
+test('sessions pure helpers word facts and fixed answer messages', () => {
+  assert.equal(sessionsKit.sessionRunningWord('yes'), 'Running')
+  assert.equal(sessionsKit.sessionRunningWord('no'), 'Finished')
+  assert.equal(sessionsKit.sessionRunningWord('unknown'), 'Running state unknown')
+  assert.equal(sessionsKit.sessionRunningWord(null), 'Running state unknown')
+  assert.equal(sessionsKit.sessionRoleWord('developer'), 'Developer')
+  assert.equal(sessionsKit.sessionStageWord('dev'), 'Developer')
+  assert.equal(sessionsKit.sessionStageWord('fix'), 'Fix')
+  assert.equal(sessionsKit.sessionRoleWord('custom-role'), 'custom-role')
+  assert.equal(sessionsKit.sessionRoleWord(null), null)
+  assert.match(sessionsKit.sessionStartedText('2026-02-01T11:30:00Z', '2026-02-01T12:00:00Z'), /^started /)
+  assert.equal(sessionsKit.sessionStartedText('not a time', '2026-02-01T12:00:00Z'), null)
+
+  const sameWord = sessionsKit.sessionFacts(
+    {
+      role: 'developer',
+      stage: 'dev',
+      running: 'yes',
+      startedAt: '2026-02-01T11:30:00Z',
+      model: 'example-provider/example-model',
+    },
+    '2026-02-01T12:00:00Z',
+  )
+  assert.equal(sameWord[0], 'Developer')
+  assert.equal(sameWord[1], 'Running')
+  assert.equal(sameWord.includes('Developer') && sameWord.filter((part) => part === 'Developer').length, 1)
+  assert.match(sameWord[2], /^started /)
+  assert.equal(sameWord[3], 'example-provider/example-model')
+
+  const different = sessionsKit.sessionFacts(
+    { role: 'architect', stage: 'dev', running: 'no' },
+    '2026-02-01T12:00:00Z',
+  )
+  assert.deepEqual(different, ['Architect', 'Finished', 'Developer'])
+
+  assert.equal(sessionsKit.sessionOpenMessage('opened'), 'Opened the workspace')
+  assert.equal(
+    sessionsKit.sessionOpenMessage('opened-session-ended'),
+    'This session has ended. Opened its workspace.',
+  )
+  assert.equal(sessionsKit.sessionOpenMessage('workspace-missing'), 'This workspace no longer exists')
+  assert.equal(
+    sessionsKit.sessionOpenMessage('workspace-unchecked'),
+    'The workspace could not be checked',
+  )
+  assert.equal(sessionsKit.sessionOpenMessage('unsupported'), 'Update the factory to use this')
+  assert.equal(
+    sessionsKit.sessionOpenMessage('unavailable'),
+    'Orca refused to open the workspace',
+  )
+  assert.equal(sessionsKit.sessionOpenMessage('timed-out'), 'Opening the workspace timed out')
+  assert.equal(sessionsKit.sessionOpenMessage('not-found'), 'Sessions could not be read')
+  assert.equal(sessionsKit.sessionOpenMessage('busy'), 'Sessions could not be read')
+  assert.equal(sessionsKit.sessionOpenHidesButton('workspace-missing'), true)
+  assert.equal(sessionsKit.sessionOpenHidesButton('opened'), false)
+  assert.equal(sessionsKit.sessionAnswerAccepted({ state: 'ok', issue: 'AA-1' }, 'AA-1'), true)
+  assert.equal(sessionsKit.sessionAnswerAccepted({ state: 'ok', issue: 'AA-2' }, 'AA-1'), false)
+  assert.equal(sessionsKit.sessionAnswerAccepted('AA-1', 'AA-1'), false)
+  assert.equal(sessionsKit.sessionSectionMessage('unsupported'), 'Update the factory to use this')
+  assert.equal(sessionsKit.sessionSectionMessage('unavailable'), 'Sessions could not be read')
+  assert.equal(sessionsKit.sessionSectionMessage('timed-out'), 'Sessions could not be read')
+  assert.equal(sessionsKit.sessionSectionMessage('busy'), 'Sessions could not be read')
+  assert.equal(sessionsKit.sessionSectionMessage('ok'), null)
+  assert.deepEqual(sessionsKit.sessionHistoryNotes({ sessionsOmitted: 4, historyState: 'incomplete' }), [
+    '4 older sessions are not shown',
+    'Older sessions were not recorded',
+  ])
+  assert.deepEqual(sessionsKit.sessionHistoryNotes({ sessionsOmitted: 0, historyState: 'complete' }), [])
+})
+
+test('sessions are read only when details open, with the exact issue payload and not on Refresh', async () => {
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: 'PENDING',
+  })
+  assert.equal(panel.sessionsRequests.length, 0)
+  assert.equal(sessionsSectionText(panel.dom.content), '')
+
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush()
+  assert.equal(panel.sessionsRequests.length, 1)
+  assert.deepEqual(panel.sessionsRequests[0].args, { issue: 'AA-1' })
+  assert.deepEqual(Object.keys(panel.sessionsRequests[0].args), ['issue'])
+  assert.equal(panel.sessionsRequests[0].options.timeoutMs, 30000)
+  assert.match(sessionsSectionText(panel.dom.content), /Sessions/)
+  assert.match(sessionsSectionText(panel.dom.content), /Reading sessions\.\.\./)
+
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(panel.sessionsRequests.length, 1)
+
+  backButtonIn(panel.dom.content).click()
+  await flush()
+  assert.equal(sessionsSectionText(panel.dom.content), '')
+  titleButtonIn(panel.dom.content, 'AA-2').click()
+  await flush()
+  assert.equal(panel.sessionsRequests.length, 2)
+  assert.deepEqual(panel.sessionsRequests[1].args, { issue: 'AA-2' })
+})
+
+test('a sessions answer renders plain session facts, notes and Open workspace without any resume', async () => {
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1', {
+      sessionsOmitted: 3,
+      historyState: 'incomplete',
+    }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const text = sessionsSectionText(panel.dom.content)
+  assert.match(text, /Sessions/)
+  assert.match(text, /Developer/)
+  assert.match(text, /Running/)
+  assert.match(text, /Finished/)
+  assert.match(text, /started /)
+  assert.match(text, /example-provider\/example-model/)
+  assert.match(
+    text,
+    /Orca cannot open this session directly\. Look for its chat in the workspace\./,
+  )
+  assert.match(text, /3 older sessions are not shown/)
+  assert.match(text, /Older sessions were not recorded/)
+  assert.equal(sessionButtonsIn(panel.dom.content).length, 2)
+  for (const button of sessionButtonsIn(panel.dom.content)) {
+    assert.equal(button.textContent, 'Open workspace')
+    assert.equal(button.disabled, false)
+  }
+  assert.doesNotMatch(panel.dom.content.textContent, /resume|retry|stop session/i)
+  assert.equal(
+    elements(panel.dom.content).some((node) => node.tagName === 'BUTTON' && /resume/i.test(node.textContent)),
+    false,
+  )
+  assert.equal(
+    elements(panel.dom.content).some(
+      (node) => hasClass(node, 'session-note') && node.textContent.includes('Orca cannot open'),
+    ),
+    true,
+  )
+})
+
+test('sessions show empty, unsupported and failed fixed messages', async () => {
+  const snapshot = workspaceSnapshot()
+
+  const empty = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1', { sessions: [] }),
+  })
+  titleButtonIn(empty.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(sessionsSectionText(empty.dom.content), /No sessions recorded/)
+  assert.equal(sessionButtonsIn(empty.dom.content).length, 0)
+
+  const unsupported = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: { state: 'unsupported' },
+  })
+  titleButtonIn(unsupported.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(sessionsSectionText(unsupported.dom.content), /Update the factory to use this/)
+  assert.equal(sessionButtonsIn(unsupported.dom.content).length, 0)
+
+  for (const state of ['unavailable', 'timed-out', 'busy', 'not-found']) {
+    const failed = await startPanel({
+      payload: okPayload(snapshot),
+      sessionsRead: { state, issue: 'AA-1', sessions: [], sessionsOmitted: 0, historyState: 'unknown', workspaceKnown: true },
+    })
+    titleButtonIn(failed.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.match(sessionsSectionText(failed.dom.content), /Sessions could not be read/)
+    assert.equal(sessionButtonsIn(failed.dom.content).length, 0)
+  }
+})
+
+test('a late sessions answer for another ticket is discarded and changing ticket starts a fresh read', async () => {
+  const snapshot = workspaceSnapshot()
+  const pending = {}
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead(args) {
+      const entry = deferred()
+      pending[args.issue] = entry
+      return entry.promise
+    },
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush()
+  const firstRead = pending['AA-1']
+
+  backButtonIn(panel.dom.content).click()
+  titleButtonIn(panel.dom.content, 'AA-2').click()
+  await flush()
+  assert.equal(panel.sessionsRequests.length, 2)
+  assert.equal(panel.sessionsRequests[1].args.issue, 'AA-2')
+
+  firstRead.resolve(sampleSessionsAnswer('AA-1'))
+  await flush(3)
+  assert.equal(sessionsSectionText(panel.dom.content).includes('ctx_sample_run'), false)
+  assert.match(sessionsSectionText(panel.dom.content), /Reading sessions\.\.\./)
+  assert.equal(sessionButtonsIn(panel.dom.content).length, 0)
+
+  pending['AA-2'].resolve({ state: 'ok', issue: 'AA-1', workspaceKnown: true, sessions: sampleSessionsAnswer('AA-1').sessions })
+  await flush(3)
+  assert.equal(sessionsSectionText(panel.dom.content).includes('Developer'), false)
+  assert.match(sessionsSectionText(panel.dom.content), /Reading sessions\.\.\./)
+
+  const wrong = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-2'),
+  })
+  titleButtonIn(wrong.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(sessionsSectionText(wrong.dom.content).includes('Developer'), false)
+  assert.match(sessionsSectionText(wrong.dom.content), /Reading sessions\.\.\./)
+})
+
+test('Open workspace sends exactly issue and dispatch id, disables one press at a time and shows a fixed message per answer', async () => {
+  const snapshot = workspaceSnapshot()
+  const entries = {
+    opened: 'Opened the workspace',
+    'opened-session-ended': 'This session has ended. Opened its workspace.',
+    'workspace-missing': 'This workspace no longer exists',
+    'workspace-unchecked': 'The workspace could not be checked',
+    unsupported: 'Update the factory to use this',
+    unavailable: 'Orca refused to open the workspace',
+    'timed-out': 'Opening the workspace timed out',
+    'not-found': 'Sessions could not be read',
+    busy: 'Sessions could not be read',
+  }
+  for (const [word, message] of Object.entries(entries)) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      sessionsRead: sampleSessionsAnswer('AA-1'),
+      sessionOpen: word,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    const button = sessionButtonsIn(panel.dom.content)[0]
+    button.click()
+    await flush(3)
+    assert.equal(panel.sessionOpenRequests.length, 1)
+    assert.deepEqual(panel.sessionOpenRequests[0].args, {
+      issue: 'AA-1',
+      dispatchId: 'ctx_sample_run',
+    })
+    assert.deepEqual(Object.keys(panel.sessionOpenRequests[0].args), ['issue', 'dispatchId'])
+    assert.equal(panel.sessionOpenRequests[0].options.timeoutMs, 30000)
+    const text = sessionsSectionText(panel.dom.content)
+    assert.ok(text.includes(message), `${word} shows ${message}, got ${text}`)
+    if (word === 'workspace-missing') {
+      assert.equal(
+        sessionButtonsIn(panel.dom.content).some((node) => node.getAttribute('data-focus-id').endsWith('ctx_sample_run')),
+        false,
+      )
+    }
+  }
+
+  const pendingOpen = deferred()
+  const busyPanel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionOpen() {
+      return pendingOpen.promise
+    },
+  })
+  titleButtonIn(busyPanel.dom.content, 'AA-1').click()
+  await flush(3)
+  const firstButton = sessionButtonsIn(busyPanel.dom.content).find((node) =>
+    node.getAttribute('data-focus-id').endsWith('ctx_sample_run'),
+  )
+  firstButton.click()
+  await flush(3)
+  assert.equal(busyPanel.sessionOpenRequests.length, 1)
+  const busyButtons = sessionButtonsIn(busyPanel.dom.content)
+  assert.equal(busyButtons.length, 2)
+  for (const node of busyButtons) assert.equal(node.disabled, true)
+  // A second press on another button while the first runs does not send another request.
+  busyButtons[1].click()
+  await flush(3)
+  assert.equal(busyPanel.sessionOpenRequests.length, 1)
+  pendingOpen.resolve('opened')
+  await flush(3)
+  assert.match(sessionsSectionText(busyPanel.dom.content), /Opened the workspace/)
+  for (const node of sessionButtonsIn(busyPanel.dom.content)) assert.equal(node.disabled, false)
+})
+
+test('out of date data mutes the sessions section and keeps Open workspace working', async () => {
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payloads: [
+      {
+        state: 'timed-out',
+        reason: 'sample-timeout',
+        readAt: '2026-02-01T12:05:00Z',
+        snapshot: null,
+        lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+      },
+    ],
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionOpen: 'opened',
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  const facts = elements(panel.dom.content).find((node) => hasClass(node, 'session-facts'))
+  assert.ok(facts)
+  assert.equal(hasClass(facts, 'muted'), true)
+  const button = sessionButtonsIn(panel.dom.content)[0]
+  assert.equal(button.disabled, false)
+  button.click()
+  await flush(3)
+  assert.match(sessionsSectionText(panel.dom.content), /Opened the workspace/)
+})
+
+test('demo mode shows invented sessions in both surfaces, opens with the demo line and renders both new states', async () => {
+  const side = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&width=320&open=ZZ-101' },
+  })
+  assert.match(sessionsSectionText(side.dom.content), /Sessions/)
+  assert.match(sessionsSectionText(side.dom.content), /Running/)
+  assert.match(sessionsSectionText(side.dom.content), /Finished/)
+  assert.match(sessionsSectionText(side.dom.content), /ctx_demo|Developer/)
+  assert.equal(sessionButtonsIn(side.dom.content).length, 3)
+  assert.equal(
+    sessionsSectionText(side.dom.content).includes('Orca cannot open this session directly.'),
+    true,
+  )
+  sessionButtonsIn(side.dom.content)[0].click()
+  await flush(2)
+  assert.match(sessionsSectionText(side.dom.content), /Sample data \(demo mode\)/)
+  assert.equal(side.requests.some((item) => item.method === 'sessions.read' || item.method === 'session.open'), false)
+
+  const wide = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&open=ZZ-101' },
+  })
+  assert.equal(hasClass(wide.dom.content, 'wide-layout'), false)
+  assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')))
+  assert.equal(sessionButtonsIn(wide.dom.content).length, 3)
+  assert.match(sessionsSectionText(wide.dom.content), /Developer/)
+
+  const none = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&open=ZZ-103' },
+  })
+  assert.match(sessionsSectionText(none.dom.content), /No sessions recorded/)
+  assert.equal(sessionButtonsIn(none.dom.content).length, 0)
+
+  const unsupported = await startPanel({
+    noOrca: true,
+    location: {
+      protocol: 'https:',
+      search: '?demo=1&width=320&open=ZZ-101&state=sessions-unsupported',
+    },
+  })
+  assert.match(sessionsSectionText(unsupported.dom.content), /Update the factory to use this/)
+  assert.equal(sessionButtonsIn(unsupported.dom.content).length, 0)
+
+  const failed = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&open=ZZ-101&state=sessions-failed' },
+  })
+  assert.match(sessionsSectionText(failed.dom.content), /Sessions could not be read/)
+  assert.equal(sessionButtonsIn(failed.dom.content).length, 0)
 })
