@@ -2056,6 +2056,9 @@
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
           top.appendChild(el('span', wordClass, ticket.word))
+          if (ticket.needsOwner === true && ticket.ownerCounted !== true) {
+            top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
+          }
           top.appendChild(el('p', 'role-line', ticket.roleLine))
           if (ticket.titleMuted && isText(ticket.issueUrl)) {
             top.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))

@@ -4708,6 +4708,55 @@ test('Needs you column follows the status bar when the panel infers owner need f
   assert.equal(placement['Q-ONLY'], 'other')
 })
 
+test('a queue entry without a claim that the status bar does not count stays in Other and says it needs the owner', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'B-1', stage: 'dev', status: 'working', needsOwner: false })],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'Q-1',
+        title: 'Choose an invented option',
+        since: null,
+        url: null,
+      },
+      {
+        type: 'approve-merge',
+        issue: 'Q-2',
+        title: 'Approve an invented merge',
+        since: null,
+        url: null,
+      },
+    ],
+  })
+  const statusText = statusBarItemFor(okPayload(snapshot), now).text
+  const match = statusText.match(/(\d+) needs? you/)
+  assert.ok(match, `status bar count in ${statusText}`)
+  assert.equal(Number(match[1]), 0)
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor', now })
+  const columns = boardColumns(wide.dom.content)
+  const needsYou = columns.find((column) => column.getAttribute('data-column') === 'needs-you')
+  assert.ok(needsYou)
+  assert.equal(
+    elements(needsYou).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  assert.equal(elements(needsYou).some((node) => node.textContent === 'No tickets'), true)
+  const other = columns.find((column) => column.getAttribute('data-column') === 'other')
+  assert.ok(other)
+  assert.match(other.textContent, /Choose an invented option/)
+  assert.match(other.textContent, /Approve an invented merge/)
+  for (const key of ['Q-1', 'Q-2']) {
+    const card = cardByKey(other, key)
+    assert.ok(card, `queue card ${key} is in Other`)
+    assert.equal(
+      elements(card).some((node) => node.textContent === 'Needs the owner'),
+      true,
+      `queue card ${key} says in words that it needs the owner`,
+    )
+  }
+})
+
 test('wide tab renders board columns with headings, counts, empty column text and no drag attributes', async () => {
   const snapshot = baseSnapshot({
     claims: [
