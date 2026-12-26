@@ -133,6 +133,35 @@ test('worker files import only Node built-ins from the allowed list and their ow
   }
 })
 
+test('preview server is development only, uses Node built-ins and is not referenced by the plugin', () => {
+  const source = readFileSync(new URL('../scripts/preview-server.mjs', import.meta.url), 'utf8')
+  const specifiers = [
+    ...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"]/g),
+  ].map((match) => match[1] || match[2])
+  assert.ok(specifiers.length > 0, 'preview server has imports')
+  for (const specifier of specifiers) {
+    assert.ok(specifier.startsWith('node:'), `preview server imports a Node built-in: ${specifier}`)
+  }
+  assert.doesNotMatch(source, /\bimport\s*\(/)
+  assert.doesNotMatch(source, /\brequire\s*\(/)
+
+  const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
+  const manifest = readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /preview-server/)
+  assert.doesNotMatch(manifest, /preview-server/)
+  for (const file of [
+    'worker/index.mjs',
+    'worker/open-tab.mjs',
+    'worker/run-status.mjs',
+    'worker/shape.mjs',
+    'worker/status-bar.mjs',
+    'worker/titles.mjs',
+  ]) {
+    const worker = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(worker, /preview-server/, `${file} does not reference the preview server`)
+  }
+})
+
 function writePlugin(dir, manifest, extraFiles = {}) {
   mkdirSync(join(dir, 'panel'), { recursive: true })
   mkdirSync(join(dir, 'view'), { recursive: true })
