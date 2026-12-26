@@ -2018,6 +2018,7 @@
         var sessionsData = null
         var sessionsOpenBusy = null
         var sessionsOpenResults = {}
+        var renderingSnapshot = false
 
         function nowMs() {
           try {
@@ -2452,6 +2453,7 @@
         }
 
         function refreshSessionsView() {
+          if (renderingSnapshot) return
           if (currentSnapshot === null) return
           if (!isText(selectedKey)) return
           if (sessionsKey !== selectedKey) return
@@ -2857,6 +2859,15 @@
         }
 
         function renderSnapshotWithFreshness(snapshot, freshness) {
+          renderingSnapshot = true
+          try {
+            renderSnapshotBody(snapshot, freshness)
+          } finally {
+            renderingSnapshot = false
+          }
+        }
+
+        function renderSnapshotBody(snapshot, freshness) {
           var savedFocusId = focusedLinkId()
           var detailsViewShown = containsClass(content, 'details-view')
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()

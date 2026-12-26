@@ -4760,6 +4760,80 @@ test('sessions.read and session.open deadlines cover waiting behind a detail rea
   assert.match(sessionsSectionText(openPanel.dom.content), /Sessions could not be read/)
 })
 
+test('a sessions request that fails at once or has no bridge renders one details view and one Sessions section', async () => {
+  const snapshot = workspaceSnapshot()
+  const cases = [
+    {
+      name: 'throws synchronously',
+      options: {
+        sessionsRead() {
+          throw new Error('sync read failure')
+        },
+      },
+      breakBridge: false,
+    },
+    {
+      name: 'missing bridge',
+      options: { sessionsRead: sampleSessionsAnswer('AA-1') },
+      breakBridge: true,
+    },
+  ]
+  for (const item of cases) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      ...item.options,
+    })
+    if (item.breakBridge) panel.window.orca.plugin = undefined
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    const detailsViews = elements(panel.dom.content).filter((node) => hasClass(node, 'details-view'))
+    const sessionSections = elements(panel.dom.content).filter(
+      (node) => node.tagName === 'SECTION' && hasClass(node, 'sessions'),
+    )
+    assert.equal(detailsViews.length, 1, `${item.name} renders one details view`)
+    assert.equal(sessionSections.length, 1, `${item.name} renders one Sessions section`)
+    assert.equal(
+      (sessionsSectionText(panel.dom.content).match(/Sessions could not be read/g) || []).length,
+      1,
+      `${item.name} renders the failure message once`,
+    )
+  }
+})
+
+test('an Open workspace press that fails at once or has no bridge renders one details view and one Sessions section', async () => {
+  const snapshot = workspaceSnapshot()
+  for (const mode of ['throws', 'missing']) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      sessionsRead: sampleSessionsAnswer('AA-1'),
+      sessionOpen() {
+        throw new Error('sync open failure')
+      },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    if (mode === 'missing') panel.window.orca.plugin = undefined
+    const button = sessionButtonsIn(panel.dom.content).find((node) =>
+      node.getAttribute('data-focus-id').endsWith('ctx_sample_run'),
+    )
+    assert.ok(button)
+    button.click()
+    await flush(3)
+    const detailsViews = elements(panel.dom.content).filter((node) => hasClass(node, 'details-view'))
+    const sessionSections = elements(panel.dom.content).filter(
+      (node) => node.tagName === 'SECTION' && hasClass(node, 'sessions'),
+    )
+    assert.equal(detailsViews.length, 1, `${mode} renders one details view`)
+    assert.equal(sessionSections.length, 1, `${mode} renders one Sessions section`)
+    assert.equal(
+      (sessionsSectionText(panel.dom.content).match(/Sessions could not be read/g) || []).length,
+      1,
+      `${mode} renders the failure message once`,
+    )
+    assert.equal(panel.sessionOpenRequests.length, mode === 'throws' ? 1 : 0)
+  }
+})
+
 test('a sessions answer renders plain session facts, notes and Open workspace without any resume', async () => {
   const snapshot = workspaceSnapshot()
   const panel = await startPanel({
