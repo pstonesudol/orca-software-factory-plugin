@@ -7193,6 +7193,292 @@ test('board keeps old column placement and its message when mergeLine is null or
   assert.match(missingNeedsYou.textContent, /Owner claim/)
 })
 
+test('board merge line card takes the entry PR number when the matched claim has none and keeps only a link for that number', async () => {
+  const snapshot = mergeLineSnapshot({
+    claims: [
+      claim({
+        issue: 'N-1',
+        repository: 'alpha',
+        title: 'Number from entry',
+        stage: 'merging',
+        status: 'merging',
+        pr: {
+          number: null,
+          url: 'https://github.com/example-org/alpha/pull/10',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'N-2',
+        repository: 'alpha',
+        title: 'Link for another number',
+        stage: 'merging',
+        status: 'merging',
+        pr: {
+          number: null,
+          url: 'https://github.com/example-org/alpha/pull/99',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'N-3',
+        repository: 'alpha',
+        title: 'Link on an unknown host',
+        stage: 'merging',
+        status: 'merging',
+        pr: {
+          number: null,
+          url: 'https://unknown.example/alpha/pull/12',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'K-1',
+        repository: 'alpha',
+        title: 'Known number and link',
+        stage: 'merging',
+        status: 'merging',
+        pr: {
+          number: 13,
+          url: 'https://github.com/example-org/alpha/pull/13',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'N-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'N-2', repository: 'alpha', pr: 11, place: 2, status: 'waiting' }),
+      mergeLineEntry({ issue: 'N-3', repository: 'alpha', pr: 12, place: 3, status: 'waiting' }),
+      mergeLineEntry({ issue: 'K-1', repository: 'alpha', pr: 13, place: 4, status: 'waiting' }),
+    ],
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const merging = model.columns.find((column) => column.key === 'merging')
+  const tickets = new Map(merging.tickets.map((ticket) => [ticket.key, ticket]))
+  assert.equal(tickets.get('N-1').prNumber, 10)
+  assert.equal(tickets.get('N-1').prUrl, 'https://github.com/example-org/alpha/pull/10')
+  assert.equal(tickets.get('N-2').prNumber, 11)
+  assert.equal(tickets.get('N-2').prUrl, null)
+  assert.equal(tickets.get('N-3').prNumber, 12)
+  assert.equal(tickets.get('N-3').prUrl, 'https://unknown.example/alpha/pull/12')
+  assert.equal(tickets.get('K-1').prNumber, 13)
+  assert.equal(tickets.get('K-1').prUrl, 'https://github.com/example-org/alpha/pull/13')
+  const sideModel = model.mergeLine.entries
+  assert.deepEqual(
+    sideModel.map((entry) => [entry.key, entry.prNumber, entry.prUrl]),
+    [
+      ['N-1', 10, 'https://github.com/example-org/alpha/pull/10'],
+      ['N-2', 11, null],
+      ['N-3', 12, 'https://unknown.example/alpha/pull/12'],
+      ['K-1', 13, 'https://github.com/example-org/alpha/pull/13'],
+    ],
+  )
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const mergingColumn = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  const card = (key) => cardByKey(mergingColumn, key)
+  const numberFromEntry = card('N-1')
+  const numberLink = elements(numberFromEntry).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #10',
+  )
+  assert.ok(numberLink, 'board shows PR #10 as a link from the claim link for PR 10')
+  assert.equal(numberLink.getAttribute('data-focus-id'), 'merge-pr|N-1|alpha|10')
+  numberLink.click()
+  assert.deepEqual(
+    wide.hostCalls.map((call) => [call.name, call.args.url]),
+    [['shell.openExternal', 'https://github.com/example-org/alpha/pull/10']],
+  )
+
+  const otherNumber = card('N-2')
+  assert.equal(
+    elements(otherNumber).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #11'),
+    false,
+  )
+  assert.equal(
+    elements(otherNumber).some((node) => node.tagName === 'BUTTON' && node.textContent === 'Pull request'),
+    false,
+  )
+  assert.ok(
+    elements(otherNumber).some(
+      (node) => node.tagName === 'SPAN' && hasClass(node, 'muted') && node.textContent === 'PR #11',
+    ),
+  )
+
+  const unknownHost = card('N-3')
+  assert.equal(
+    elements(unknownHost).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #12'),
+    false,
+  )
+  assert.ok(
+    elements(unknownHost).some(
+      (node) => node.tagName === 'SPAN' && hasClass(node, 'muted') && node.textContent === 'PR #12',
+    ),
+  )
+
+  const knownNumber = card('K-1')
+  assert.ok(
+    elements(knownNumber).some(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #13',
+    ),
+  )
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const section = mergeLineSection(panel.dom.content)
+  const sideCards = mergeLineCards(section)
+  assert.ok(
+    elements(sideCards[0]).some(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #10',
+    ),
+  )
+  assert.equal(
+    elements(sideCards[1]).some(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #11',
+    ),
+    false,
+  )
+  assert.ok(
+    elements(sideCards[1]).some(
+      (node) => node.tagName === 'SPAN' && node.textContent === 'PR #11',
+    ),
+  )
+
+  const out = mergeLineSnapshot({
+    claims: snapshot.claims,
+    mergeLine: [],
+  })
+  const entering = await startPanel({
+    payloads: [okPayload(out), okPayload(snapshot), okPayload(out)],
+    surface: 'editor',
+  })
+  focusById(entering.dom.content, 'title|N-1').focus()
+  entering.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(entering), 'merge-title|N-1|alpha|10')
+  assert.ok(focusById(entering.dom.content, 'merge-pr|N-1|alpha|10'))
+  entering.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(entering), 'title|N-1')
+
+  const linkEntering = await startPanel({
+    payloads: [okPayload(out), okPayload(snapshot)],
+    surface: 'editor',
+  })
+  const listPrFocus = 'Pull request|https://github.com/example-org/alpha/pull/10'
+  focusById(linkEntering.dom.content, listPrFocus).focus()
+  linkEntering.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(linkEntering), 'merge-pr|N-1|alpha|10')
+})
+
+test('merge line entries without claims count as active work without double counting matched claims or queue entries', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const lineOnly = mergeLineSnapshot({
+    claims: [],
+    ownerQueue: [],
+    mergeLine: [
+      mergeLineEntry({ issue: 'L-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'L-2', repository: 'beta', pr: 20, place: 1, status: 'waiting' }),
+    ],
+  })
+  const model = viewModel.buildViewModel(lineOnly, '')
+  assert.equal(model.activeBeforeFilter, 2)
+  assert.equal(model.activeAfterFilter, 2)
+  assert.equal(statusBarItemFor(okPayload(lineOnly), now).text, 'Factory 2/4, 0 need you')
+  const page = await startPanel({ payload: okPayload(lineOnly), now })
+  assert.doesNotMatch(page.dom.notices.textContent, /Nothing active/)
+  assert.doesNotMatch(page.dom.notices.textContent, /no work in progress/)
+  assert.match(mergeLineSection(page.dom.content).textContent, /L-1/)
+
+  const alphaModel = viewModel.buildViewModel(lineOnly, 'alpha')
+  assert.equal(alphaModel.activeBeforeFilter, 2)
+  assert.equal(alphaModel.activeAfterFilter, 1)
+  page.dom.select.value = 'alpha'
+  page.dom.select.dispatchEvent('change')
+  assert.doesNotMatch(page.dom.notices.textContent, /Nothing active/)
+  assert.doesNotMatch(page.dom.notices.textContent, /no work in progress/)
+  assert.match(mergeLineSection(page.dom.content).textContent, /L-1/)
+  assert.doesNotMatch(mergeLineSection(page.dom.content).textContent, /L-2/)
+
+  const betaOnly = mergeLineSnapshot({
+    claims: [],
+    ownerQueue: [],
+    mergeLine: [
+      mergeLineEntry({ issue: 'L-2', repository: 'beta', pr: 20, place: 1, status: 'waiting' }),
+    ],
+  })
+  const hiddenModel = viewModel.buildViewModel(betaOnly, 'alpha')
+  assert.equal(hiddenModel.activeBeforeFilter, 1)
+  assert.equal(hiddenModel.activeAfterFilter, 0)
+  const hidden = await startPanel({ payload: okPayload(betaOnly), now })
+  hidden.dom.select.value = 'alpha'
+  hidden.dom.select.dispatchEvent('change')
+  assert.match(hidden.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(
+    mergeLineSection(hidden.dom.content).textContent,
+    /1 merge line entry is hidden by the repository filter\./,
+  )
+
+  const matched = mergeLineSnapshot({
+    claims: [
+      claim({ issue: 'M-1', repository: 'alpha', stage: 'merging', status: 'merging' }),
+    ],
+    ownerQueue: [],
+    mergeLine: [
+      mergeLineEntry({ issue: 'M-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+    ],
+  })
+  const matchedModel = viewModel.buildViewModel(matched, '')
+  assert.equal(matchedModel.activeBeforeFilter, 1)
+  assert.equal(matchedModel.activeAfterFilter, 1)
+
+  const mixed = mergeLineSnapshot({
+    claims: [
+      claim({ issue: 'M-1', repository: 'alpha', stage: 'merging', status: 'merging' }),
+    ],
+    ownerQueue: [],
+    mergeLine: [
+      mergeLineEntry({ issue: 'M-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+      mergeLineEntry({ issue: 'U-1', repository: 'alpha', pr: 11, place: 2, status: 'waiting' }),
+    ],
+  })
+  assert.equal(viewModel.buildViewModel(mixed, '').activeBeforeFilter, 2)
+  assert.equal(viewModel.buildViewModel(mixed, '').activeAfterFilter, 2)
+  assert.equal(viewModel.buildViewModel(mixed, 'beta').activeBeforeFilter, 2)
+  assert.equal(viewModel.buildViewModel(mixed, 'beta').activeAfterFilter, 0)
+
+  const queueOnly = mergeLineSnapshot({
+    claims: [],
+    ownerQueue: [
+      {
+        type: 'approve-merge',
+        issue: 'Q-1',
+        title: 'Queue line ticket',
+        since: null,
+        url: null,
+      },
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'Q-1', repository: 'alpha', pr: 42, place: 1, status: 'merging' }),
+    ],
+  })
+  const queueModel = viewModel.buildViewModel(queueOnly, '')
+  assert.equal(queueModel.activeBeforeFilter, 1)
+  assert.equal(queueModel.activeAfterFilter, 1)
+  assert.equal(viewModel.buildViewModel(queueOnly, 'alpha').activeAfterFilter, 1)
+
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.match(
+    readme,
+    /merge line entries without a claim count as active work/i,
+  )
+})
+
 test('merge line and list cards keep separate focus ids without place and refresh and Back return to the card opened or focused', async () => {
   const claims = [
     claim({

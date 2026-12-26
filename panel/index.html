@@ -1431,6 +1431,25 @@
           return 'Needs you'
         }
 
+        function mergeClaimPrLink(claim, entryPr) {
+          if (!claim || !vmIsText(claim.prUrl)) return null
+          if (entryPr === null || entryPr === undefined) return null
+          if (claim.prNumber !== null && claim.prNumber !== undefined) {
+            return claim.prNumber === entryPr ? claim.prUrl : null
+          }
+          var url = claim.prUrl
+          var query = url.indexOf('?')
+          if (query !== -1) url = url.slice(0, query)
+          var hash = url.indexOf('#')
+          if (hash !== -1) url = url.slice(0, hash)
+          while (url.length > 0 && url.charAt(url.length - 1) === '/') {
+            url = url.slice(0, -1)
+          }
+          var slash = url.lastIndexOf('/')
+          if (slash === -1) return null
+          return url.slice(slash + 1) === String(entryPr) ? claim.prUrl : null
+        }
+
         function buildViewModel(snapshot, repoFilter) {
           var snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
           var repositories = Array.isArray(snap.repositories) ? snap.repositories : []
@@ -1469,6 +1488,7 @@
 
           var activeBeforeFilter = 0
           var activeIssueKeys = {}
+          var countedQueueBeforeIssues = {}
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object') return
             if (groupForClaim(claim) === 'done') return
@@ -1493,10 +1513,12 @@
               })
               if (matchingDone) {
                 activeBeforeFilter += 1
+                if (issue) countedQueueBeforeIssues[issue] = true
                 return
               }
             }
             activeBeforeFilter += 1
+            if (issue) countedQueueBeforeIssues[issue] = true
           })
 
           var claimIssueKeys = {}
@@ -1653,11 +1675,15 @@
           var mergeLineReadable = mergeLineSupported && Array.isArray(snap.mergeLine)
           var rawMergeLine = mergeLineReadable ? snap.mergeLine : []
           var mergeRepositoryTotals = {}
+          var rawMergeIssueCounts = {}
           rawMergeLine.forEach(function (item) {
             if (!item || typeof item !== 'object') return
             var repo = vmIsText(item.repository) ? item.repository : null
             var totalKey = repo === null ? '\u0000null' : 'r:' + repo
             mergeRepositoryTotals[totalKey] = (mergeRepositoryTotals[totalKey] || 0) + 1
+            if (vmIsText(item.issue)) {
+              rawMergeIssueCounts[item.issue] = (rawMergeIssueCounts[item.issue] || 0) + 1
+            }
           })
           var mergeEntries = []
           var shownEntryClaims = []
@@ -1686,6 +1712,7 @@
             }
             var claimTitle =
               matchedClaim && vmIsText(matchedClaim.title) ? matchedClaim.title : null
+            var entryPrNumber = item.pr !== undefined && item.pr !== null ? item.pr : null
             var entry = {
               place: item.place,
               repository: repository,
@@ -1696,10 +1723,33 @@
               selectable: hasRealKey && matchedClaim !== null,
               status: vmIsText(item.status) ? item.status : null,
               merging: item.status === 'merging',
-              prNumber: item.pr !== undefined && item.pr !== null ? item.pr : null,
-              prUrl: matchedClaim && vmIsText(matchedClaim.prUrl) ? matchedClaim.prUrl : null,
+              prNumber: entryPrNumber,
+              prUrl: mergeClaimPrLink(matchedClaim, entryPrNumber),
               waitingSince: vmIsText(item.waitingSince) ? item.waitingSince : null,
             }
+            var hasActiveRawClaim = false
+            if (hasRealKey) {
+              for (var rawClaimIndex = 0; rawClaimIndex < claims.length; rawClaimIndex += 1) {
+                var rawClaim = claims[rawClaimIndex]
+                if (!rawClaim || typeof rawClaim !== 'object') continue
+                if (rawClaim.issue !== item.issue) continue
+                if (repository !== null) {
+                  if (rawClaim.repository !== repository) continue
+                } else {
+                  var rawClaimPr = rawClaim.pr && typeof rawClaim.pr === 'object' ? rawClaim.pr : {}
+                  if (rawClaimPr.number !== item.pr) continue
+                }
+                if (groupForClaim(rawClaim) !== 'done') {
+                  hasActiveRawClaim = true
+                  break
+                }
+              }
+            }
+            var hasCountedRawQueue =
+              hasRealKey &&
+              countedQueueBeforeIssues[item.issue] === true &&
+              rawMergeIssueCounts[item.issue] === 1
+            if (!hasActiveRawClaim && !hasCountedRawQueue) activeBeforeFilter += 1
             if (filter && repository !== filter) {
               mergeHiddenByFilter += 1
               return
@@ -1790,6 +1840,19 @@
               columnBuckets[columnForTicket(ticket)].push(cloneBoardTicket(ticket))
             })
           })
+          mergeEntries.forEach(function (entry, entryIndex) {
+            var matchedClaim = shownEntryClaims[entryIndex]
+            var matchedQueue = queueEntryMatches[entryIndex] || null
+            if (matchedClaim) {
+              if (matchedClaim.group === 'done') activeAfterFilter += 1
+              return
+            }
+            if (matchedQueue) {
+              if (filter) activeAfterFilter += 1
+              return
+            }
+            activeAfterFilter += 1
+          })
           if (mergeLineReadable) {
             var lineCards = mergeEntries.map(function (entry, entryIndex) {
               var matchedClaim = shownEntryClaims[entryIndex]
@@ -1797,6 +1860,10 @@
               var card = null
               if (matchedClaim) {
                 card = cloneBoardTicket(matchedClaim)
+                if (card.prNumber === null || card.prNumber === undefined) {
+                  card.prNumber = entry.prNumber
+                }
+                card.prUrl = entry.prUrl
               } else if (matchedQueue) {
                 card = cloneBoardTicket(matchedQueue)
                 card.repository = entry.repository === null ? '' : entry.repository
