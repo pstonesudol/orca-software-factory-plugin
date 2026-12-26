@@ -259,13 +259,15 @@
         background: var(--sf-hover);
         color: var(--sf-hover-text);
       }
-      button:disabled {
+      button:disabled,
+      button[aria-disabled="true"] {
         color: var(--sf-muted);
         background: var(--sf-bg);
         border-color: var(--sf-border);
         cursor: default;
       }
-      button:disabled:hover {
+      button:disabled:hover,
+      button[aria-disabled="true"]:hover {
         color: var(--sf-muted);
         background: var(--sf-bg);
       }

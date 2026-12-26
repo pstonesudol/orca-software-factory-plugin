@@ -670,6 +670,17 @@ function scenarioElements() {
     add(`${prefix}primary button hover`, node('button', ['primary-button'], body, { states: ['hover'] }))
     add(`${prefix}disabled button`, node('button', ['primary-button'], body, { states: ['disabled'] }))
     add(`${prefix}disabled button hover`, node('button', ['primary-button'], body, { states: ['disabled', 'hover'] }))
+    add(
+      `${prefix}aria-disabled button`,
+      node('button', ['primary-button'], body, { attrs: { 'aria-disabled': 'true' } }),
+    )
+    add(
+      `${prefix}aria-disabled button hover`,
+      node('button', ['primary-button'], body, {
+        states: ['hover'],
+        attrs: { 'aria-disabled': 'true' },
+      }),
+    )
     add(`${prefix}link on canvas`, node('button', ['link'], body))
     add(`${prefix}link on canvas hover`, node('button', ['link'], body, { states: ['hover'] }))
 
@@ -783,6 +794,21 @@ test('contrast pairs derived from the page styles cover muted text on card, hove
       )
     }
   }
+})
+
+test('button[aria-disabled="true"] is styled like a disabled button in all four themes', () => {
+  const elementsByLabel = new Map(derivedScenarios.map((scenario) => [scenario.label, scenario.element]))
+  for (const [disabledLabel, ariaLabel] of [
+    ['disabled button', 'aria-disabled button'],
+    ['disabled button hover', 'aria-disabled button hover'],
+  ]) {
+    const disabled = elementsByLabel.get(disabledLabel)
+    const ariaDisabled = elementsByLabel.get(ariaLabel)
+    assert.ok(disabled, `${disabledLabel} exists`)
+    assert.ok(ariaDisabled, `${ariaLabel} exists`)
+    assert.deepEqual(computedStyle(ariaDisabled), computedStyle(disabled), ariaLabel)
+  }
+  assert.match(styleSource, /button\[aria-disabled="true"\]/)
 })
 
 test('a stale card differs from a fresh one in rest, hover and selected states in all four themes', () => {
