@@ -16,6 +16,7 @@
         --sf-border: var(--orca-border, #e5e5e5);
         --sf-card: var(--orca-card, #f6f8fa);
         --sf-card-text: var(--orca-card-foreground, #0a0a0a);
+        --sf-card-muted: var(--orca-card-foreground, #0a0a0a);
         --sf-hover: var(--orca-accent, #f0f1f3);
         --sf-hover-text: var(--orca-accent-foreground, #0a0a0a);
         --sf-primary: var(--orca-primary, #171717);
@@ -36,6 +37,7 @@
         --sf-border: var(--orca-border, #2a2a2a);
         --sf-card: var(--orca-card, #161616);
         --sf-card-text: var(--orca-card-foreground, #fafafa);
+        --sf-card-muted: var(--orca-muted-foreground, #a1a1a1);
         --sf-hover: var(--orca-accent, #1f1f1f);
         --sf-hover-text: var(--orca-accent-foreground, #fafafa);
         --sf-primary: var(--orca-primary, #e5e5e5);
@@ -186,6 +188,16 @@
       body.stale-data .tickets .role-line,
       body.stale-data .tickets .link {
         color: var(--sf-muted);
+      }
+      body.stale-data .tickets .card,
+      body.stale-data .tickets .card .card-top,
+      body.stale-data .tickets .card .title,
+      body.stale-data .tickets .card .status-word,
+      body.stale-data .tickets .card .meta,
+      body.stale-data .tickets .card .role-line,
+      body.stale-data .tickets .card .link,
+      body.stale-data .tickets .card .muted {
+        color: var(--sf-card-muted);
       }
       body.stale-data .step-active {
         border-color: var(--sf-border);
@@ -394,15 +406,15 @@
         padding: 0;
         list-style: none;
         display: grid;
-        gap: 1px;
+        gap: 6px;
       }
       .card {
         min-width: 0;
-        padding: 4px 6px;
-        border: 0;
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
         border-radius: var(--sf-radius);
-        background: transparent;
-        color: var(--sf-text);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
         word-break: break-word;
         overflow-wrap: anywhere;
       }
@@ -410,6 +422,14 @@
       .card.selected {
         background: var(--sf-hover);
         color: var(--sf-hover-text);
+        border-color: var(--sf-ring);
+      }
+      .card.selected {
+        border-color: var(--sf-hover-text);
+        box-shadow: inset 3px 0 0 0 var(--sf-hover-text);
+      }
+      .card.selected .title {
+        font-weight: 600;
       }
       .card-top {
         display: flex;
@@ -417,7 +437,7 @@
         align-items: center;
         gap: 1px 3px;
         margin-top: 1px;
-        color: var(--sf-muted);
+        color: var(--sf-card-muted);
         font-size: 11px;
         line-height: 1.25;
       }
@@ -426,7 +446,17 @@
         font-size: 13px;
         font-weight: 500;
         line-height: 1.35;
+        color: var(--sf-card-text);
         overflow-wrap: anywhere;
+      }
+      .card .title.muted {
+        color: var(--sf-card-muted);
+      }
+      .card .muted {
+        color: var(--sf-card-muted);
+      }
+      .card .link {
+        color: var(--sf-card-text);
       }
       button.title {
         display: block;
@@ -438,7 +468,7 @@
         background: none;
         text-align: left;
         font-weight: 500;
-        color: var(--sf-text);
+        color: var(--sf-card-text);
         cursor: pointer;
       }
       button.title:hover {
@@ -450,6 +480,8 @@
       .card.selected .card-top,
       .card:hover .title,
       .card.selected .title,
+      .card:hover .title.muted,
+      .card.selected .title.muted,
       .card:hover .link,
       .card.selected .link,
       .card:hover .meta,
@@ -592,7 +624,7 @@
       .status-word {
         font-size: 11px;
         font-weight: 600;
-        color: var(--sf-muted);
+        color: var(--sf-card-muted);
       }
       .tone-owner {
         color: var(--sf-warn);
@@ -1907,6 +1939,7 @@
           if (ticket.selectable === true) {
             var titleButton = el('button', titleClass, ticket.titleLabel)
             titleButton.type = 'button'
+            if (selected) titleButton.setAttribute('aria-current', 'true')
             titleButton.setAttribute('data-focus-id', 'title|' + ticket.key)
             titleButton.addEventListener('click', function () {
               chooseTicket(ticket.key)
@@ -1994,7 +2027,7 @@
               var summary = el('summary', null)
               summary.appendChild(el('span', 'group-title', group.title))
               summary.appendChild(el('span', 'summary-space', ' '))
-              summary.appendChild(el('span', 'count-badge', '(' + group.tickets.length + ')'))
+              summary.appendChild(el('span', 'count-badge', String(group.tickets.length)))
               summary.setAttribute('data-focus-id', 'summary|' + group.key)
               details.appendChild(summary)
               details.appendChild(renderTicketList(group, prAllowedHosts, stale))

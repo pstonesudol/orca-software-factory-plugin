@@ -2049,7 +2049,7 @@ test('a file URL falls back to the demo view without a worker', async () => {
   assert.equal(panel.dom.filterRow.hidden, false)
   assert.match(panel.dom.content.textContent, /ZZ-101/)
   assert.match(panel.dom.content.textContent, /Stuck or at risk/)
-  assert.match(panel.dom.content.textContent, /Done \(/)
+  assert.match(panel.dom.content.textContent, /Done \d/)
 })
 
 function titleButtonIn(content, key) {
@@ -4358,9 +4358,12 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   assert.match(hoverSelectedBlock[1], /background:\s*var\(--sf-hover\)/)
   assert.match(hoverSelectedBlock[1], /color:\s*var\(--sf-hover-text\)/)
   assert.match(hoverSelectedBlock[1], /border-color:\s*var\(--sf-ring\)/)
-  const selectedBlock = tokenBlock(styleSource, '.card.selected {')
-  assert.match(selectedBlock, /border-color:\s*var\(--sf-hover-text\)/)
-  assert.match(selectedBlock, /box-shadow:\s*inset\s+\d+px\s+0\s+0\s+0\s+var\(--sf-hover-text\)/)
+  const selectedMatch = styleSource
+    .slice(hoverSelectedBlock.index + hoverSelectedBlock[0].length)
+    .match(/\.card\.selected\s*\{([^}]*)\}/s)
+  assert.ok(selectedMatch, 'selected card rule is present')
+  assert.match(selectedMatch[1], /border-color:\s*var\(--sf-hover-text\)/)
+  assert.match(selectedMatch[1], /box-shadow:\s*inset\s+\d+px\s+0\s+0\s+0\s+var\(--sf-hover-text\)/)
   assert.match(styleSource, /\.card\.selected\s+\.title\s*\{[^}]*font-weight:\s*600/s)
   const ticketsBlock = tokenBlock(styleSource, '.tickets {')
   assert.match(ticketsBlock, /gap:\s*6px/)
