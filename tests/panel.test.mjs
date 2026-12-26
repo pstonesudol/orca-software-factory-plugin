@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { DETAIL_TIMEOUT_MS } from '../worker/run-detail.mjs'
+import { CLOSE_FALLBACK_MS, KILL_GRACE_MS } from '../worker/run-status.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
 import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
 import { createPanelDocument, walk } from './fake-dom.mjs'
@@ -173,6 +175,29 @@ async function startPanel(options = {}) {
     if (behavior === undefined) return Promise.resolve(fallback)
     return Promise.resolve(behavior)
   }
+  function withRequestTimeout(result, requestOptions) {
+    if (options.enforceRequestTimeout !== true) return result
+    const timeoutMs =
+      requestOptions && typeof requestOptions.timeoutMs === 'number'
+        ? requestOptions.timeoutMs
+        : null
+    if (timeoutMs === null) return result
+    return new Promise(function (resolve, reject) {
+      const timer = setTimeout(function () {
+        reject(new Error('request timed out'))
+      }, timeoutMs)
+      Promise.resolve(result).then(
+        function (value) {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        function (error) {
+          clearTimeout(timer)
+          reject(error)
+        },
+      )
+    })
+  }
   const orca = options.noOrca
     ? undefined
     : {
@@ -201,18 +226,24 @@ async function startPanel(options = {}) {
             }
             if (method === 'sessions.read') {
               sessionsRequests.push({ method, args, options: requestOptions })
-              return sessionReply(options.sessionsRead, args, {
-                state: 'ok',
-                issue: args && args.issue,
-                sessions: [],
-                sessionsOmitted: 0,
-                historyState: 'complete',
-                workspaceKnown: false,
-              })
+              return withRequestTimeout(
+                sessionReply(options.sessionsRead, args, {
+                  state: 'ok',
+                  issue: args && args.issue,
+                  sessions: [],
+                  sessionsOmitted: 0,
+                  historyState: 'complete',
+                  workspaceKnown: false,
+                }),
+                requestOptions,
+              )
             }
             if (method === 'session.open') {
               sessionOpenRequests.push({ method, args, options: requestOptions })
-              return sessionReply(options.sessionOpen, args, 'opened')
+              return withRequestTimeout(
+                sessionReply(options.sessionOpen, args, 'opened'),
+                requestOptions,
+              )
             }
             const next = payloads.length > 1 ? payloads.shift() : payloads[0]
             if (next === 'PENDING') return new Promise(function () {})
@@ -4659,7 +4690,7 @@ test('sessions are read only when details open, with the exact issue payload and
   assert.equal(panel.sessionsRequests.length, 1)
   assert.deepEqual(panel.sessionsRequests[0].args, { issue: 'AA-1' })
   assert.deepEqual(Object.keys(panel.sessionsRequests[0].args), ['issue'])
-  assert.equal(panel.sessionsRequests[0].options.timeoutMs, 30000)
+  assert.equal(panel.sessionsRequests[0].options.timeoutMs, 60000)
   assert.match(sessionsSectionText(panel.dom.content), /Sessions/)
   assert.match(sessionsSectionText(panel.dom.content), /Reading sessions\.\.\./)
 
@@ -4674,6 +4705,59 @@ test('sessions are read only when details open, with the exact issue payload and
   await flush()
   assert.equal(panel.sessionsRequests.length, 2)
   assert.deepEqual(panel.sessionsRequests[1].args, { issue: 'AA-2' })
+})
+
+test('sessions.read and session.open deadlines cover waiting behind a detail read and then running one', async (t) => {
+  const longestDetailRead = DETAIL_TIMEOUT_MS + KILL_GRACE_MS + CLOSE_FALLBACK_MS
+  const longestQueuedRequest = longestDetailRead * 2
+  const snapshot = workspaceSnapshot()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+
+  const readPanel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: 'PENDING',
+    enforceRequestTimeout: true,
+  })
+  titleButtonIn(readPanel.dom.content, 'AA-1').click()
+  await flush(3)
+  const readTimeout = readPanel.sessionsRequests[0].options.timeoutMs
+  assert.ok(
+    readTimeout > longestQueuedRequest,
+    `sessions.read deadline ${readTimeout} covers ${longestQueuedRequest}`,
+  )
+  t.mock.timers.tick(longestQueuedRequest)
+  await flush(3)
+  assert.match(sessionsSectionText(readPanel.dom.content), /Reading sessions\.\.\./)
+  t.mock.timers.tick(readTimeout - longestQueuedRequest)
+  await flush(3)
+  assert.match(sessionsSectionText(readPanel.dom.content), /Sessions could not be read/)
+
+  const openPanel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionOpen: 'PENDING',
+    enforceRequestTimeout: true,
+  })
+  titleButtonIn(openPanel.dom.content, 'AA-1').click()
+  await flush(3)
+  sessionButtonsIn(openPanel.dom.content)[0].click()
+  await flush(3)
+  const openTimeout = openPanel.sessionOpenRequests[0].options.timeoutMs
+  assert.ok(
+    openTimeout > longestQueuedRequest,
+    `session.open deadline ${openTimeout} covers ${longestQueuedRequest}`,
+  )
+  t.mock.timers.tick(longestQueuedRequest)
+  await flush(3)
+  assert.equal(openPanel.sessionOpenRequests.length, 1)
+  const busyButton = sessionButtonsIn(openPanel.dom.content).find((node) =>
+    node.getAttribute('data-focus-id').endsWith('ctx_sample_run'),
+  )
+  assert.equal(busyButton.getAttribute('aria-disabled'), 'true')
+  assert.doesNotMatch(sessionsSectionText(openPanel.dom.content), /Sessions could not be read/)
+  t.mock.timers.tick(openTimeout - longestQueuedRequest)
+  await flush(3)
+  assert.match(sessionsSectionText(openPanel.dom.content), /Sessions could not be read/)
 })
 
 test('a sessions answer renders plain session facts, notes and Open workspace without any resume', async () => {
@@ -4885,7 +4969,7 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
       dispatchId: 'ctx_sample_run',
     })
     assert.deepEqual(Object.keys(panel.sessionOpenRequests[0].args), ['issue', 'dispatchId'])
-    assert.equal(panel.sessionOpenRequests[0].options.timeoutMs, 30000)
+    assert.equal(panel.sessionOpenRequests[0].options.timeoutMs, 60000)
     const text = sessionsSectionText(panel.dom.content)
     assert.ok(text.includes(message), `${word} shows ${message}, got ${text}`)
     const live = panel.dom.document.getElementById('session-status')

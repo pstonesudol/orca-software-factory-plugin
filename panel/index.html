@@ -2477,7 +2477,7 @@
             if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
               throw new Error('no worker')
             }
-            request = window.orca.plugin.request('sessions.read', { issue: key }, { timeoutMs: 30000 })
+            request = window.orca.plugin.request('sessions.read', { issue: key }, { timeoutMs: 60000 })
           } catch (error) {
             if (token === sessionsToken && sessionsKey === key) {
               sessionsStatus = 'failed'
@@ -2583,7 +2583,7 @@
             request = window.orca.plugin.request(
               'session.open',
               { issue: issue, dispatchId: dispatchId },
-              { timeoutMs: 30000 },
+              { timeoutMs: 60000 },
             )
           } catch (error) {
             finish('read-failed')
