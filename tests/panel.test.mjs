@@ -422,7 +422,7 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const labels = groupNodes.map((node) => {
     if (node.tagName === 'DETAILS') {
       const summary = elements(node).find((child) => child.tagName === 'SUMMARY')
-      return summary.textContent.replace(/ \(\d+\)$/, '')
+      return summary.textContent.replace(/ \d+$/, '')
     }
     const heading = elements(node).find((child) => child.tagName === 'H2')
     return heading.textContent
@@ -435,7 +435,7 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const details = elements(first.dom.content).filter((node) => node.tagName === 'DETAILS')
   assert.equal(details.length, 1)
   const summary = elements(details[0]).find((node) => node.tagName === 'SUMMARY')
-  assert.equal(summary.textContent, 'Done (1)')
+  assert.equal(summary.textContent, 'Done 1')
   assert.equal(details[0].open, false)
   assert.equal(details[0].hasAttribute('open'), false)
 
@@ -1561,6 +1561,14 @@ test('an untitled card shows its key once, keeps its link reachable and titled c
 test('a missing ticket title renders its key muted and stays selectable', async () => {
   const buttonTitleBlock = tokenBlock(styleSource, 'button.title {')
   assert.doesNotMatch(buttonTitleBlock, /color:\s*inherit/i)
+  assert.match(buttonTitleBlock, /color:\s*var\(--sf-card-text\)/)
+  const mutedTitleBlock = styleSource.match(/\.card\s+\.title\.muted\s*\{([^}]*)\}/s)
+  assert.ok(mutedTitleBlock, 'the muted title rule is present')
+  assert.match(mutedTitleBlock[1], /color:\s*var\(--sf-card-muted\)/)
+  assert.match(
+    styleSource,
+    /\.card:hover\s+\.title\.muted[\s\S]*?color:\s*var\(--sf-hover-text\)/,
+  )
   const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: null })] })
   const panel = await startPanel({ payload: okPayload(snapshot) })
   const card = cardByKey(panel.dom.content, 'AA-1')
@@ -4301,8 +4309,10 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   const details = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
   assert.ok(details)
   const summary = elements(details).find((node) => node.tagName === 'SUMMARY')
-  assert.equal(summary.textContent, 'Done (1)')
-  assert.ok(elements(summary).some((node) => hasClass(node, 'count-badge')))
+  assert.equal(summary.textContent, 'Done 1')
+  const summaryBadge = elements(summary).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(summaryBadge)
+  assert.equal(summaryBadge.textContent, '1')
 
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'list-pane')))
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-pane')))
@@ -4326,18 +4336,34 @@ test('group headings have count badges and ticket rows carry the compact Orca st
     elements(top).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #7'),
   )
 
-  titleButtonIn(panel.dom.content, 'AA-1').click()
+  const restingTitle = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.equal(restingTitle.getAttribute('aria-current'), null)
+  restingTitle.click()
   const selectedCard = cardByKey(panel.dom.content, 'AA-1')
   assert.ok(selectedCard)
   assert.equal(hasClass(selectedCard, 'selected'), true)
+  const selectedTitle = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.equal(selectedTitle.getAttribute('aria-current'), 'true')
 
   const cardBlock = tokenBlock(styleSource, '.card {')
-  assert.match(cardBlock, /border:\s*0/)
+  assert.match(cardBlock, /padding:\s*6px\s+8px/)
+  assert.match(cardBlock, /border:\s*1px solid var\(--sf-border\)/)
   assert.match(cardBlock, /border-radius:\s*var\(--sf-radius\)/)
-  assert.match(
-    styleSource,
-    /\.card:hover,\s*\.card\.selected\s*\{[^}]*background:\s*var\(--sf-hover\)/s,
+  assert.match(cardBlock, /background:\s*var\(--sf-card\)/)
+  assert.match(cardBlock, /color:\s*var\(--sf-card-text\)/)
+  const hoverSelectedBlock = styleSource.match(
+    /\.card:hover,\s*\.card\.selected\s*\{([^}]*)\}/s,
   )
+  assert.ok(hoverSelectedBlock, 'hover and selected card rule is present')
+  assert.match(hoverSelectedBlock[1], /background:\s*var\(--sf-hover\)/)
+  assert.match(hoverSelectedBlock[1], /color:\s*var\(--sf-hover-text\)/)
+  assert.match(hoverSelectedBlock[1], /border-color:\s*var\(--sf-ring\)/)
+  const selectedBlock = tokenBlock(styleSource, '.card.selected {')
+  assert.match(selectedBlock, /border-color:\s*var\(--sf-hover-text\)/)
+  assert.match(selectedBlock, /box-shadow:\s*inset\s+\d+px\s+0\s+0\s+0\s+var\(--sf-hover-text\)/)
+  assert.match(styleSource, /\.card\.selected\s+\.title\s*\{[^}]*font-weight:\s*600/s)
+  const ticketsBlock = tokenBlock(styleSource, '.tickets {')
+  assert.match(ticketsBlock, /gap:\s*6px/)
   const badgeBlock = tokenBlock(styleSource, '.count-badge {')
   assert.match(badgeBlock, /border-radius:\s*var\(--sf-radius\)/)
   assert.match(badgeBlock, /background:\s*var\(--sf-hover\)/)
@@ -4352,4 +4378,37 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   for (const match of styleSource.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
     assert.ok(Number(match[1]) >= 11, `font size ${match[1]}px is at least 11px`)
   }
+})
+
+test('ticket card styles work out to a one-line card at most 48 pixels high', () => {
+  const cardBlock = tokenBlock(styleSource, '.card {')
+  const padding = cardBlock.match(/padding:\s*(\d+)px\s+(\d+)px/)
+  assert.ok(padding, 'card padding is present')
+  const border = cardBlock.match(/border:\s*(\d+)px solid var\(--sf-border\)/)
+  assert.ok(border, 'card border is present')
+  const titleBlock = tokenBlock(styleSource, '.card .title {')
+  const titleSize = Number(titleBlock.match(/font-size:\s*([\d.]+)px/)[1])
+  const titleLineHeight = Number(titleBlock.match(/line-height:\s*([\d.]+)/)[1])
+  const topBlock = tokenBlock(styleSource, '.card-top {')
+  const topSize = Number(topBlock.match(/font-size:\s*([\d.]+)px/)[1])
+  const topLineHeight = Number(topBlock.match(/line-height:\s*([\d.]+)/)[1])
+  const topMargin = Number(topBlock.match(/margin-top:\s*([\d.]+)px/)[1])
+  const cardHeight =
+    Number(padding[1]) * 2 +
+    Number(border[1]) * 2 +
+    titleSize * titleLineHeight +
+    topMargin +
+    topSize * topLineHeight
+  assert.ok(
+    cardHeight <= 48,
+    `worked out one-line card height ${cardHeight.toFixed(2)}px is at most 48px`,
+  )
+  const ticketsBlock = tokenBlock(styleSource, '.tickets {')
+  const gap = Number(ticketsBlock.match(/gap:\s*([\d.]+)px/)[1])
+  assert.equal(gap, 6)
+  const eightCards = cardHeight * 8 + gap * 7
+  assert.ok(
+    200 + eightCards <= 720,
+    `eight cards take ${eightCards.toFixed(2)}px, fitting in 720px below a 200px start`,
+  )
 })

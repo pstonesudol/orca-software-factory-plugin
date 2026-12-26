@@ -144,6 +144,7 @@ test('every text and background pair the page uses reaches 4.5 to 1 in all four 
     const muted = resolved('--sf-muted')
     const card = resolved('--sf-card')
     const cardText = resolved('--sf-card-text')
+    const cardMuted = resolved('--sf-card-muted')
     const hover = resolved('--sf-hover')
     const hoverText = resolved('--sf-hover-text')
     const primary = resolved('--sf-primary')
@@ -156,6 +157,11 @@ test('every text and background pair the page uses reaches 4.5 to 1 in all four 
     assert.equal(text, tokens['--orca-foreground'], `${theme.name} foreground token`)
     assert.equal(muted, tokens['--orca-muted-foreground'], `${theme.name} muted token`)
     assert.equal(card, tokens['--orca-card'], `${theme.name} card token`)
+    if (dark) {
+      assert.equal(cardMuted, muted, `${theme.name} card muted uses the muted token in dark themes`)
+    } else {
+      assert.equal(cardMuted, cardText, `${theme.name} card muted falls back to card text in light themes`)
+    }
     assert.equal(hover, tokens['--orca-accent'], `${theme.name} hover token`)
     assert.equal(danger, tokens['--orca-destructive'], `${theme.name} danger token`)
 
@@ -167,6 +173,8 @@ test('every text and background pair the page uses reaches 4.5 to 1 in all four 
     pair('card text', cardText, card)
     pair('links on the canvas', text, bg)
     pair('links on a card', text, card)
+    pair('card muted text on a card', cardMuted, card)
+    pair('card muted text on a hover or selected card', cardMuted, hover)
     pair('muted text', muted, bg)
     pair('hover and selected row text', hoverText, hover)
     pair('hover row link', text, hover)
@@ -704,6 +712,57 @@ test('contrast pairs derived from the page styles cover muted text on card, hove
       )
     }
   }
+})
+
+test('card text uses card and hover tones instead of muted text on card fills', () => {
+  const elementsByLabel = new Map(derivedScenarios.map((scenario) => [scenario.label, scenario.element]))
+  function styleFor(label) {
+    const element = elementsByLabel.get(label)
+    assert.ok(element, `derived scenario ${label} exists`)
+    return computedStyle(element)
+  }
+  for (const label of [
+    'card normal top',
+    'card normal muted title',
+    'card normal fallback muted link',
+    'card normal meta',
+    'card normal default word',
+    'stale-card card normal top',
+    'stale-card card normal muted title',
+    'stale-card card normal fallback muted link',
+  ]) {
+    assert.equal(styleFor(label).color, 'var(--sf-card-muted)', `${label} uses the card muted tone`)
+  }
+  for (const label of [
+    'card normal key link',
+    'card normal title',
+  ]) {
+    assert.equal(styleFor(label).color, 'var(--sf-card-text)', `${label} uses the card text tone`)
+  }
+  for (const label of [
+    'card hover top',
+    'card hover muted title',
+    'card hover fallback muted link',
+    'card hover meta',
+    'card hover default word',
+    'card hover key link',
+    'card hover title',
+    'card selected top',
+    'card selected muted title',
+    'card selected fallback muted link',
+    'card selected meta',
+    'card selected default word',
+    'card selected key link',
+    'card selected title',
+    'stale-card card hover muted title',
+    'stale-card card selected muted title',
+  ]) {
+    assert.equal(styleFor(label).color, 'var(--sf-hover-text)', `${label} uses the hover text tone`)
+  }
+  assert.equal(styleFor('card normal owner word').color, 'var(--sf-warn)')
+  assert.equal(styleFor('card normal alert word').color, 'var(--sf-danger)')
+  assert.equal(styleFor('card hover owner word').color, 'var(--sf-warn)')
+  assert.equal(styleFor('card selected alert word').color, 'var(--sf-danger)')
 })
 
 test('derived styles find muted fallback text on card fills, row hover, selected and stale step hover', () => {
