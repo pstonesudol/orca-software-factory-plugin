@@ -381,6 +381,36 @@ test('session.open re-checks the session and reports ended, unknown, gone, missi
   await flush()
   assert.equal(await truncated.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'workspace-unchecked')
 
+  const truncatedWithMatch = makeHarness({
+    hostCall(method) {
+      if (method === 'workspace.list') {
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'workspace-secret-id-101',
+              kind: 'worktree',
+              name: 'zz-101-banner',
+              path: '/tmp/example-app/zz-101-banner',
+              branch: 'factory/ZZ-101',
+              hostId: 'local',
+            },
+          ],
+          truncated: true,
+        })
+      }
+      return Promise.resolve({ opened: true })
+    },
+  })
+  await flush()
+  assert.equal(
+    await truncatedWithMatch.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }),
+    'workspace-unchecked',
+  )
+  assert.equal(
+    truncatedWithMatch.hostCalls.some((call) => call.method === 'workspace.open'),
+    false,
+  )
+
   const refused = makeHarness({
     hostCall(method) {
       if (method === 'workspace.list') return Promise.resolve({ workspaces: [], truncated: false })

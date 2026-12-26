@@ -45,6 +45,8 @@ export async function openTicketWorkspace({ branch, repository, hostCall } = {})
     return 'unavailable'
   }
 
+  if (listing.truncated === true) return 'workspace-unchecked'
+
   const wantedBranch = stripRefsHeads(branch)
   const matches = listing.workspaces.filter((row) => {
     if (!row || typeof row !== 'object') return false
@@ -52,9 +54,7 @@ export async function openTicketWorkspace({ branch, repository, hostCall } = {})
     return stripRefsHeads(row.branch) === wantedBranch
   })
 
-  if (matches.length === 0) {
-    return listing.truncated === true ? 'workspace-unchecked' : 'workspace-missing'
-  }
+  if (matches.length === 0) return 'workspace-missing'
 
   const local = matches.filter(isLocalRow)
   let candidates = local.length > 0 ? local : matches

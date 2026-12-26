@@ -267,6 +267,19 @@ test('no branch match gives workspace-missing with a complete list and workspace
   )
 })
 
+test('a truncated workspace list opens nothing even when one row matches and answers workspace-unchecked', async () => {
+  const host = hostWith([worktree()], { truncated: true })
+  const answer = await openTicketWorkspace({
+    branch: 'factory/ZZ-101',
+    repository: 'example-app',
+    hostCall: host.hostCall,
+  })
+  assert.equal(answer, 'workspace-unchecked')
+  assert.equal(host.calls.length, 1)
+  assert.equal(host.calls[0].method, 'workspace.list')
+  assert.equal(host.calls.some((call) => call.method === 'workspace.open'), false)
+})
+
 test('a missing branch opens nothing, and missing repository no longer blocks a branch match', async () => {
   const noBranch = hostWith([worktree()])
   assert.equal(
