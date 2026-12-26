@@ -73,16 +73,26 @@ export async function runTicketDetail(deps = {}) {
     args: detailArgs(issue, repository),
     timeoutMs: DETAIL_TIMEOUT_MS,
     maxOutputBytes: MAX_DETAIL_OUTPUT_BYTES,
+    errorExitJson: true,
   })
 
-  if (result.state === 'ok') {
+  if (result.state === 'ok' || result.state === 'command-error') {
     const shaped = shapeTicketDetail(result.payload)
-    if (!shaped) {
+    if (!shaped || (result.state === 'command-error' && !shaped.error)) {
       return {
         state: 'bad-output',
-        reason: 'shape-rejected',
+        reason: result.state === 'command-error' ? 'exit-code' : 'shape-rejected',
         shaped: null,
         schemaVersion: null,
+        durationMs: result.durationMs,
+      }
+    }
+    if (result.state === 'command-error') {
+      return {
+        state: 'command-error',
+        reason: shaped.error.code,
+        shaped,
+        schemaVersion: 1,
         durationMs: result.durationMs,
       }
     }

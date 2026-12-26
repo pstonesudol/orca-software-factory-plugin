@@ -311,6 +311,68 @@ test('missing command, bad output and unsupported version keep the status outcom
   assert.equal((await runTicketDetail(rejectedShape.deps)).state, 'unsupported-version')
 })
 
+test('real non-zero exits carry the script error JSON and bad error output fails', async () => {
+  const cases = [
+    [1, 'factory-unreadable'],
+    [3, 'not-found'],
+    [4, 'ambiguous'],
+  ]
+  for (const [code, errorCode] of cases) {
+    const payload = {
+      schemaVersion: 1,
+      generatedAt: '2026-01-15T10:00:00Z',
+      error: {
+        code: errorCode,
+        message: 'invented error message /Users/example/secret',
+        repositories: errorCode === 'ambiguous' ? ['example-app', 'other-app'] : null,
+      },
+    }
+    const run = baseDeps({
+      behaviors: (child) => {
+        child.stdout.emit('data', JSON.stringify(payload))
+        child.stderr.emit('data', 'invented error message /Users/example/secret')
+        child.emit('close', code)
+      },
+    })
+    const result = await runTicketDetail(run.deps)
+    assert.equal(result.state, 'command-error')
+    assert.equal(result.reason, errorCode)
+    assert.equal(result.schemaVersion, 1)
+    assert.deepEqual(result.shaped.error, { code: errorCode })
+    assert.equal(JSON.stringify(result).includes('/Users/example/secret'), false)
+  }
+
+  const unknownExit = baseDeps({
+    behaviors: (child) => {
+      child.stdout.emit('data', JSON.stringify({ schemaVersion: 1, error: { code: 'not-found' } }))
+      child.emit('close', 2)
+    },
+  })
+  const unknownResult = await runTicketDetail(unknownExit.deps)
+  assert.equal(unknownResult.state, 'command-error')
+  assert.equal(unknownResult.reason, 'not-found')
+
+  const badErrorJson = baseDeps({
+    behaviors: (child) => {
+      child.stdout.emit('data', 'not json')
+      child.emit('close', 3)
+    },
+  })
+  const badErrorResult = await runTicketDetail(badErrorJson.deps)
+  assert.equal(badErrorResult.state, 'bad-output')
+  assert.equal(badErrorResult.reason, 'exit-code')
+
+  const noError = baseDeps({
+    behaviors: (child) => {
+      child.stdout.emit('data', JSON.stringify({ schemaVersion: 1, issue: 'ZZ-101' }))
+      child.emit('close', 3)
+    },
+  })
+  const noErrorResult = await runTicketDetail(noError.deps)
+  assert.equal(noErrorResult.state, 'bad-output')
+  assert.equal(noErrorResult.reason, 'exit-code')
+})
+
 test('detail timeout has the 20 second limit, signals the group and holds until close', async () => {
   const { deps, spawning, fakeClock, killed } = baseDeps({
     behaviors: () => {},

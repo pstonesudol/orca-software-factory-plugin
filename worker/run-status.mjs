@@ -83,6 +83,7 @@ export async function runJsonCommand(deps = {}) {
   const timeoutMs = typeof deps.timeoutMs === 'number' ? deps.timeoutMs : TIMEOUT_MS
   const maxOutputBytes =
     typeof deps.maxOutputBytes === 'number' ? deps.maxOutputBytes : MAX_OUTPUT_BYTES
+  const errorExitJson = deps.errorExitJson === true
 
   const makeResult = (state, reason, payload = null, schemaVersion = null) => ({
     state,
@@ -293,7 +294,22 @@ export async function runJsonCommand(deps = {}) {
         return
       }
       if (code !== 0) {
-        settle(makeResult('bad-output', 'exit-code'))
+        if (!errorExitJson) {
+          settle(makeResult('bad-output', 'exit-code'))
+          return
+        }
+        let parsed
+        try {
+          parsed = JSON.parse(Buffer.concat(stdoutChunks).toString('utf8'))
+        } catch {
+          settle(makeResult('bad-output', 'exit-code'))
+          return
+        }
+        if (!isPlainObject(parsed) || parsed.schemaVersion !== 1) {
+          settle(makeResult('bad-output', 'exit-code'))
+          return
+        }
+        settle(makeResult('command-error', 'exit-code', parsed, 1))
         return
       }
       let parsed
