@@ -4357,7 +4357,7 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   assert.ok(hoverSelectedBlock, 'hover and selected card rule is present')
   assert.match(hoverSelectedBlock[1], /background:\s*var\(--sf-hover\)/)
   assert.match(hoverSelectedBlock[1], /color:\s*var\(--sf-hover-text\)/)
-  assert.match(hoverSelectedBlock[1], /border-color:\s*var\(--sf-ring\)/)
+  assert.match(hoverSelectedBlock[1], /border-color:\s*var\(--sf-hover-text\)/)
   const selectedMatch = styleSource
     .slice(hoverSelectedBlock.index + hoverSelectedBlock[0].length)
     .match(/\.card\.selected\s*\{([^}]*)\}/s)

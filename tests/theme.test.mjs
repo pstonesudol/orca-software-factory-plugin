@@ -205,6 +205,49 @@ test('every text and background pair the page uses reaches 4.5 to 1 in all four 
   }
 })
 
+test('focus outlines and card hover borders reach at least 3 to 1 against all four fills in all four themes', () => {
+  const focusBlock = tokenBlock(styleSource, 'button:focus-visible')
+  assert.match(focusBlock, /outline:\s*2px solid var\(--sf-text\)/)
+  assert.doesNotMatch(focusBlock, /--sf-ring/)
+  const hoverSelectedBlock = styleSource.match(
+    /\.card:hover,\s*\.card\.selected\s*\{([^}]*)\}/s,
+  )
+  assert.ok(hoverSelectedBlock, 'hover and selected card rule is present')
+  assert.match(hoverSelectedBlock[1], /border-color:\s*var\(--sf-hover-text\)/)
+  assert.doesNotMatch(hoverSelectedBlock[1], /--sf-ring/)
+
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    const fills = [
+      ['page', hexFor('--sf-bg')],
+      ['card', hexFor('--sf-card')],
+      ['hover', hexFor('--sf-hover')],
+      ['selected', hexFor('--sf-hover')],
+    ]
+    for (const [fillLabel, fill] of fills) {
+      const focusRatio = contrastRatio(hexFor('--sf-text'), fill)
+      assert.ok(
+        focusRatio >= 3,
+        `${theme.name} focus outline (--sf-text) on the ${fillLabel} fill is ${focusRatio.toFixed(2)} to 1`,
+      )
+      const borderRatio = contrastRatio(hexFor('--sf-hover-text'), fill)
+      assert.ok(
+        borderRatio >= 3,
+        `${theme.name} card hover border (--sf-hover-text) on the ${fillLabel} fill is ${borderRatio.toFixed(2)} to 1`,
+      )
+    }
+  }
+})
+
 function splitSelectorList(text) {
   const parts = []
   let depth = 0
