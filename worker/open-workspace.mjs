@@ -1,6 +1,6 @@
-// Finds the workspace for a ticket's factory branch inside the ticket's
-// repository and asks Orca to open it. It never builds a workspace id and
-// returns one word only, never an id, path, name or branch.
+// Finds the workspace for a ticket's factory branch and asks Orca to open it.
+// It never builds a workspace id and returns one word only, never an id, path,
+// name or branch.
 
 const REFS_HEADS = /^refs\/heads\//
 
@@ -9,6 +9,7 @@ function stripRefsHeads(value) {
 }
 
 function rowInRepository(row, repository) {
+  if (typeof repository !== 'string' || repository.length === 0) return false
   const wanted = repository.toLowerCase()
   if (typeof row.path === 'string') {
     const parts = row.path.split(/[\\/]+/).filter(Boolean)
@@ -21,10 +22,14 @@ function rowInRepository(row, repository) {
   return false
 }
 
+function isLocalRow(row) {
+  if (typeof row.hostId !== 'string' || row.hostId.length === 0) return true
+  return row.hostId === 'local'
+}
+
 export async function openTicketWorkspace({ branch, repository, hostCall } = {}) {
   if (typeof hostCall !== 'function') return 'unavailable'
   if (typeof branch !== 'string' || branch.length === 0) return 'workspace-missing'
-  if (typeof repository !== 'string' || repository.length === 0) return 'workspace-missing'
 
   let listing
   try {
@@ -44,17 +49,25 @@ export async function openTicketWorkspace({ branch, repository, hostCall } = {})
   const matches = listing.workspaces.filter((row) => {
     if (!row || typeof row !== 'object') return false
     if (row.kind !== 'worktree') return false
-    if (stripRefsHeads(row.branch) !== wantedBranch) return false
-    return rowInRepository(row, repository)
+    return stripRefsHeads(row.branch) === wantedBranch
   })
-
-  if (matches.length > 1) return 'workspace-ambiguous'
 
   if (matches.length === 0) {
     return listing.truncated === true ? 'workspace-unchecked' : 'workspace-missing'
   }
 
-  const row = matches[0]
+  const local = matches.filter(isLocalRow)
+  let candidates = local.length > 0 ? local : matches
+
+  if (candidates.length > 1 && typeof repository === 'string' && repository.length > 0) {
+    const inRepository = candidates.filter((row) => rowInRepository(row, repository))
+    if (inRepository.length === 1) candidates = inRepository
+    else if (inRepository.length > 1) candidates = inRepository
+  }
+
+  if (candidates.length !== 1) return 'workspace-ambiguous'
+
+  const row = candidates[0]
   if (typeof row.id !== 'string' || row.id.length === 0) return 'unavailable'
 
   let opened

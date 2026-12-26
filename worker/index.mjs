@@ -256,13 +256,9 @@ export default function activate(orca, deps = {}) {
   function workspaceKnownFor(claim) {
     return Boolean(
       claim &&
-        typeof claim.repository === 'string' &&
-        claim.repository.length > 0 &&
         claim.workspace &&
         typeof claim.workspace.branch === 'string' &&
-        claim.workspace.branch.length > 0 &&
-        typeof claim.workspace.name === 'string' &&
-        claim.workspace.name.length > 0,
+        claim.workspace.branch.length > 0,
     )
   }
 
