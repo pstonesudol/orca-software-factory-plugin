@@ -686,6 +686,12 @@
       .session-message[data-state='error'] {
         color: var(--sf-warn);
       }
+      .sessions .sessions-ticket-message {
+        color: var(--sf-text);
+      }
+      .sessions .sessions-ticket-message[data-state='error'] {
+        color: var(--sf-warn);
+      }
       .sessions-message,
       .sessions-note {
         color: var(--sf-muted);
@@ -1865,6 +1871,15 @@
           return word === 'workspace-missing'
         }
 
+        function sessionOpenIsTicketWide(word) {
+          return (
+            word === 'workspace-missing' ||
+            word === 'workspace-unchecked' ||
+            word === 'workspace-ambiguous' ||
+            word === 'unavailable'
+          )
+        }
+
         function sessionAnswerAccepted(answer, key) {
           return (
             !!answer &&
@@ -2018,6 +2033,7 @@
         var sessionsData = null
         var sessionsOpenBusy = null
         var sessionsOpenResults = {}
+        var sessionsOpenTicket = null
         var renderingSnapshot = false
 
         function nowMs() {
@@ -2449,6 +2465,7 @@
           sessionsData = null
           sessionsOpenBusy = null
           sessionsOpenResults = {}
+          sessionsOpenTicket = null
           announceSession('')
         }
 
@@ -2467,6 +2484,7 @@
           sessionsData = null
           sessionsOpenBusy = null
           sessionsOpenResults = {}
+          sessionsOpenTicket = null
           announceSession('')
           if (currentOptions && currentOptions.demo === true) {
             sessionsStatus = 'ok'
@@ -2563,17 +2581,32 @@
             if (token !== sessionsToken || sessionsKey !== issue) return
             if (sessionsOpenBusy === dispatchId) sessionsOpenBusy = null
             var answerWord = isText(word) ? word : 'read-failed'
-            var previous = sessionsOpenResults[dispatchId] || {}
-            var hideButton = previous.hideButton === true || sessionOpenHidesButton(answerWord)
             var message = sessionOpenMessage(answerWord)
-            sessionsOpenResults[dispatchId] = {
-              message: message,
-              state:
-                answerWord === 'opened' || answerWord === 'opened-session-ended' ? null : 'error',
-              hideButton: hideButton,
-            }
+            var state =
+              answerWord === 'opened' || answerWord === 'opened-session-ended' ? null : 'error'
             announceSession(message)
-            if (hideButton) pendingFocus = 'session-result|' + issue + '|' + dispatchId
+            if (sessionOpenIsTicketWide(answerWord)) {
+              var hideAll = sessionOpenHidesButton(answerWord)
+              sessionsOpenTicket = {
+                message: message,
+                state: state,
+                hideButton: hideAll,
+              }
+              if (Object.prototype.hasOwnProperty.call(sessionsOpenResults, dispatchId)) {
+                delete sessionsOpenResults[dispatchId]
+              }
+              if (hideAll) pendingFocus = 'session-result|' + issue
+            } else {
+              sessionsOpenTicket = null
+              var previous = sessionsOpenResults[dispatchId] || {}
+              var hideButton = previous.hideButton === true || sessionOpenHidesButton(answerWord)
+              sessionsOpenResults[dispatchId] = {
+                message: message,
+                state: state,
+                hideButton: hideButton,
+              }
+              if (hideButton) pendingFocus = 'session-result|' + issue + '|' + dispatchId
+            }
             refreshSessionsView()
           }
           var request
@@ -2622,7 +2655,8 @@
               : null
           if (workspaceKnown === true && dispatchId !== null) {
             var record = sessionsOpenResults[dispatchId] || null
-            if (!record || record.hideButton !== true) {
+            var hideAll = sessionsOpenTicket !== null && sessionsOpenTicket.hideButton === true
+            if (!hideAll && (!record || record.hideButton !== true)) {
               var button = el('button', 'session-open', 'Open workspace')
               button.type = 'button'
               button.setAttribute('data-focus-id', 'session-open|' + ticketKey + '|' + dispatchId)
@@ -2632,15 +2666,13 @@
               })
               item.appendChild(button)
             }
-            var message = el(
-              'p',
-              'session-message',
-              record && isText(record.message) ? record.message : '',
-            )
-            message.setAttribute('tabindex', '-1')
-            message.setAttribute('data-focus-id', 'session-result|' + ticketKey + '|' + dispatchId)
-            if (record && record.state) message.setAttribute('data-state', record.state)
-            item.appendChild(message)
+            if (record && isText(record.message)) {
+              var message = el('p', 'session-message', record.message)
+              message.setAttribute('tabindex', '-1')
+              message.setAttribute('data-focus-id', 'session-result|' + ticketKey + '|' + dispatchId)
+              if (record.state) message.setAttribute('data-state', record.state)
+              item.appendChild(message)
+            }
           }
           return item
         }
@@ -2668,6 +2700,19 @@
               )
             })
             section.appendChild(list)
+          }
+          if (sessionsOpenTicket !== null && isText(sessionsOpenTicket.message)) {
+            var ticketMessage = el(
+              'p',
+              'session-message sessions-ticket-message',
+              sessionsOpenTicket.message,
+            )
+            ticketMessage.setAttribute('tabindex', '-1')
+            ticketMessage.setAttribute('data-focus-id', 'session-result|' + ticketKey)
+            if (sessionsOpenTicket.state) {
+              ticketMessage.setAttribute('data-state', sessionsOpenTicket.state)
+            }
+            section.appendChild(ticketMessage)
           }
           sessionHistoryNotes(data).forEach(function (note) {
             section.appendChild(el('p', 'sessions-note', note))

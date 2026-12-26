@@ -50,7 +50,7 @@ function loadSessions() {
   const region = scriptSource.match(/\/\/ BEGIN SESSIONS([\s\S]*?)\/\/ END SESSIONS/)
   assert.ok(region, 'sessions markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { SESSION_OPEN_MESSAGES, sessionRoleWord, sessionStageWord, sessionRunningWord, sessionStartedText, sessionFacts, sessionOpenMessage, sessionOpenHidesButton, sessionAnswerAccepted, sessionSectionMessage, sessionHistoryNotes }`,
+    `${region[1]}\nreturn { SESSION_OPEN_MESSAGES, sessionRoleWord, sessionStageWord, sessionRunningWord, sessionStartedText, sessionFacts, sessionOpenMessage, sessionOpenHidesButton, sessionOpenIsTicketWide, sessionAnswerAccepted, sessionSectionMessage, sessionHistoryNotes }`,
   )
   return factory()
 }
@@ -4636,7 +4636,17 @@ test('sessions pure helpers word facts and fixed answer messages', () => {
   assert.equal(sessionsKit.sessionOpenMessage('not-found'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionOpenMessage('busy'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionOpenHidesButton('workspace-missing'), true)
+  assert.equal(sessionsKit.sessionOpenHidesButton('workspace-unchecked'), false)
+  assert.equal(sessionsKit.sessionOpenHidesButton('workspace-ambiguous'), false)
+  assert.equal(sessionsKit.sessionOpenHidesButton('unavailable'), false)
   assert.equal(sessionsKit.sessionOpenHidesButton('opened'), false)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('workspace-missing'), true)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('workspace-unchecked'), true)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('workspace-ambiguous'), true)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('unavailable'), true)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('session-not-listed'), false)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('opened-session-ended'), false)
+  assert.equal(sessionsKit.sessionOpenIsTicketWide('opened'), false)
   assert.equal(sessionsKit.sessionAnswerAccepted({ state: 'ok', issue: 'AA-1' }, 'AA-1'), true)
   assert.equal(sessionsKit.sessionAnswerAccepted({ state: 'ok', issue: 'AA-2' }, 'AA-1'), false)
   assert.equal(sessionsKit.sessionAnswerAccepted('AA-1', 'AA-1'), false)
@@ -5058,10 +5068,9 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
       false,
     )
     if (word === 'workspace-missing') {
-      assert.equal(
-        sessionButtonsIn(panel.dom.content).some((node) => node.getAttribute('data-focus-id').endsWith('ctx_sample_run')),
-        false,
-      )
+      assert.equal(sessionButtonsIn(panel.dom.content).length, 0)
+    } else {
+      assert.equal(sessionButtonsIn(panel.dom.content).length, 2)
     }
   }
 
@@ -5169,40 +5178,209 @@ test('Open workspace keeps keyboard focus through the busy render and after the 
   assert.equal(liveBefore.textContent, 'Opened the workspace', 'the same message is announced again')
 })
 
-test('a vanished workspace removes the button and moves focus to the announced result', async () => {
+function threeSessionAnswer(issue, overrides = {}) {
+  return sampleSessionsAnswer(issue, {
+    sessions: [
+      {
+        dispatchId: 'ctx_three_one',
+        role: 'developer',
+        stage: 'dev',
+        model: 'example-provider/example-model',
+        startedAt: '2026-02-01T11:30:00Z',
+        running: 'yes',
+      },
+      {
+        dispatchId: 'ctx_three_two',
+        role: 'qa',
+        stage: 'qa',
+        model: 'example-provider/example-model',
+        startedAt: '2026-02-01T11:10:00Z',
+        running: 'no',
+      },
+      {
+        dispatchId: 'ctx_three_three',
+        role: 'architect',
+        stage: 'architect',
+        model: 'example-provider/example-model',
+        startedAt: '2026-02-01T10:00:00Z',
+        running: 'no',
+      },
+    ],
+    ...overrides,
+  })
+}
+
+test('a vanished workspace removes every Open workspace button, shows one message, survives Refresh and resets when details reopen', async () => {
   const snapshot = workspaceSnapshot()
   const panel = await startPanel({
     payload: okPayload(snapshot),
-    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionsRead: threeSessionAnswer('AA-1'),
     sessionOpen: 'workspace-missing',
   })
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
+  assert.equal(sessionButtonsIn(panel.dom.content).length, 3)
   const button = sessionButtonsIn(panel.dom.content).find(
-    (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_sample_run',
+    (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_three_two',
   )
   assert.ok(button)
   button.focus()
   button.click()
   await flush(3)
+  assert.equal(sessionButtonsIn(panel.dom.content).length, 0)
   assert.equal(
-    sessionButtonsIn(panel.dom.content).some((node) =>
-      node.getAttribute('data-focus-id').endsWith('ctx_sample_run'),
-    ),
-    false,
+    sessionsSectionText(panel.dom.content).split('This workspace no longer exists').length - 1,
+    1,
+  )
+  assert.equal(
+    elements(panel.dom.content).filter((node) => hasClass(node, 'session-message')).length,
+    1,
   )
   const result = elements(panel.dom.content).find(
-    (node) =>
-      node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_sample_run' &&
-      hasClass(node, 'session-message'),
+    (node) => node.getAttribute('data-focus-id') === 'session-result|AA-1',
   )
   assert.ok(result)
   assert.equal(result.textContent, 'This workspace no longer exists')
+  assert.equal(result.getAttribute('tabindex'), '-1')
   assert.equal(result.getAttribute('role'), null)
   assert.equal(panel.dom.document.activeElement, result)
   const live = panel.dom.document.getElementById('session-status')
   assert.ok(live)
   assert.equal(live.textContent, 'This workspace no longer exists')
+
+  panel.dom.refresh.click()
+  await flush(3)
+  assert.equal(sessionButtonsIn(panel.dom.content).length, 0)
+  assert.equal(
+    sessionsSectionText(panel.dom.content).split('This workspace no longer exists').length - 1,
+    1,
+  )
+
+  backButtonIn(panel.dom.content).click()
+  await flush(3)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(panel.sessionsRequests.length, 2)
+  assert.equal(sessionButtonsIn(panel.dom.content).length, 3)
+  assert.equal(
+    sessionsSectionText(panel.dom.content).includes('This workspace no longer exists'),
+    false,
+  )
+})
+
+test('ticket wide workspace errors keep every button, show one section message and keep focus on the pressed button', async () => {
+  const snapshot = workspaceSnapshot()
+  const cases = {
+    'workspace-unchecked': 'The workspace could not be checked',
+    'workspace-ambiguous': 'More than one workspace matches this ticket',
+    unavailable: 'Orca refused to open the workspace',
+  }
+  for (const [word, message] of Object.entries(cases)) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      sessionsRead: threeSessionAnswer('AA-1'),
+      sessionOpen: word,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.equal(sessionButtonsIn(panel.dom.content).length, 3)
+    const button = sessionButtonsIn(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_three_one',
+    )
+    assert.ok(button)
+    button.focus()
+    button.click()
+    await flush(3)
+    assert.equal(sessionButtonsIn(panel.dom.content).length, 3, `${word} keeps every button`)
+    const text = sessionsSectionText(panel.dom.content)
+    assert.equal(text.split(message).length - 1, 1, `${word} shows one message`)
+    assert.equal(
+      elements(panel.dom.content).filter((node) => hasClass(node, 'session-message')).length,
+      1,
+    )
+    const result = elements(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-result|AA-1',
+    )
+    assert.ok(result)
+    assert.equal(result.textContent, message)
+    assert.equal(hasClass(result, 'session-message'), true)
+    assert.equal(result.getAttribute('data-state'), 'error')
+    assert.equal(
+      elements(panel.dom.content).some(
+        (node) =>
+          hasClass(node, 'session-entry') &&
+          elements(node).some((child) => child.textContent === message),
+      ),
+      false,
+      `${word} is not repeated on a session card`,
+    )
+    const live = panel.dom.document.getElementById('session-status')
+    assert.equal(live.textContent, message)
+    const refocused = sessionButtonsIn(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_three_one',
+    )
+    assert.equal(panel.dom.document.activeElement, refocused)
+
+    const second = sessionButtonsIn(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_three_two',
+    )
+    second.click()
+    await flush(3)
+    assert.equal(panel.sessionOpenRequests.length, 2)
+    assert.equal(
+      sessionsSectionText(panel.dom.content).split(message).length - 1,
+      1,
+      `${word} still appears once after a second press`,
+    )
+    assert.equal(sessionButtonsIn(panel.dom.content).length, 3)
+  }
+})
+
+test('session only answers stay on the pressed session card and keep every button', async () => {
+  const snapshot = workspaceSnapshot()
+  const cases = {
+    'session-not-listed': 'This session is no longer listed. Refresh and try again.',
+    'opened-session-ended': 'This session has ended. Opened its workspace.',
+  }
+  for (const [word, message] of Object.entries(cases)) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      sessionsRead: threeSessionAnswer('AA-1'),
+      sessionOpen: word,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    const button = sessionButtonsIn(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_three_one',
+    )
+    assert.ok(button)
+    button.focus()
+    button.click()
+    await flush(3)
+    assert.equal(sessionButtonsIn(panel.dom.content).length, 3)
+    const result = elements(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_three_one',
+    )
+    assert.ok(result)
+    assert.equal(result.textContent, message)
+    assert.equal(
+      elements(panel.dom.content).some(
+        (node) => node.getAttribute('data-focus-id') === 'session-result|AA-1',
+      ),
+      false,
+      `${word} is not shown as a ticket wide message`,
+    )
+    const entries = elements(panel.dom.content).filter((node) => hasClass(node, 'session-entry'))
+    assert.equal(entries.length, 3)
+    assert.ok(elements(entries[0]).includes(result), `${word} is on its own session card`)
+    assert.equal(entries[1].textContent.includes(message), false)
+    const live = panel.dom.document.getElementById('session-status')
+    assert.equal(live.textContent, message)
+    const refocused = sessionButtonsIn(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_three_one',
+    )
+    assert.equal(panel.dom.document.activeElement, refocused)
+  }
 })
 
 test('out of date data mutes the sessions section and keeps Open workspace working', async () => {
