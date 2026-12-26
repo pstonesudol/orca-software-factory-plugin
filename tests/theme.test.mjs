@@ -740,7 +740,17 @@ function scenarioElements() {
     add(`${prefix}earlier total`, node('p', ['earlier-total'], details))
     add(`${prefix}role note`, node('p', ['muted', 'small', 'role-note'], details))
     add(`${prefix}workspace line`, node('p', [], details))
-    add(`${prefix}details placeholder`, node('p', ['details-placeholder', 'muted'], details))
+    const board = node('div', ['board'], content)
+    const boardColumn = node('section', ['board-column', 'board-column-planning'], board)
+    add(`${prefix}board column heading`, node('h2', ['column-heading'], boardColumn))
+    add(`${prefix}board column count badge`, node('span', ['count-badge'], boardColumn))
+    add(`${prefix}board column empty text`, node('p', ['column-empty', 'muted', 'small'], boardColumn))
+    const boardTickets = node('ul', stale ? ['tickets', 'muted'] : ['tickets'], boardColumn)
+    const boardCard = node('li', ['card', 'card-working'], boardTickets)
+    const boardTop = node('div', ['card-top'], boardCard)
+    add(`${prefix}board card inside column title`, node('button', ['title'], boardCard))
+    add(`${prefix}board card inside column meta`, node('p', ['meta'], boardTop))
+    add(`${prefix}board card inside column word`, node('span', ['status-word'], boardTop))
 
     const stateMessage = node('div', ['state-message'], content)
     add(`${prefix}state message`, node('p', [], stateMessage))
@@ -935,6 +945,26 @@ test('derived styles find muted fallback text on card fills, row hover, selected
   ]) {
     assert.ok(labels.includes(label), `derived scenarios include ${label}`)
   }
+})
+
+test('wide layout uses one full width region and board columns keep readable tokens', () => {
+  const wide = tokenBlock(styleSource, '.wide-layout {')
+  assert.match(wide, /grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.doesNotMatch(wide, /minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/)
+  assert.match(wide, /width:\s*100%/)
+  const board = tokenBlock(styleSource, '.board {')
+  assert.match(board, /display:\s*grid/)
+  assert.match(board, /grid-auto-flow:\s*column/)
+  assert.match(board, /grid-auto-columns:\s*minmax\(220px,\s*1fr\)/)
+  assert.match(board, /overflow-x:\s*auto/)
+  const column = tokenBlock(styleSource, '.board-column {')
+  assert.match(column, /min-width:\s*0/)
+  assert.match(column, /background:\s*var\(--sf-bg\)/)
+  assert.match(column, /color:\s*var\(--sf-text\)/)
+  const heading = tokenBlock(styleSource, '.column-heading {')
+  assert.match(heading, /color:\s*var\(--sf-text\)/)
+  assert.match(heading, /overflow-wrap:\s*anywhere/)
+  assert.match(tokenBlock(styleSource, '.column-empty {'), /color:\s*var\(--sf-muted\)/)
 })
 
 test('demo theme token blocks match the fixture for Orca and Tokyo Night in light and dark', () => {

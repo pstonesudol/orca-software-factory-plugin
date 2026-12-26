@@ -521,12 +521,46 @@
       }
       .wide-layout {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 12px;
+        grid-template-columns: minmax(0, 1fr);
         align-items: start;
+        width: 100%;
+        min-width: 0;
       }
-      .list-pane,
-      .details-pane,
+      .board {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(220px, 1fr);
+        gap: 8px;
+        overflow-x: auto;
+        align-items: start;
+        min-width: 0;
+      }
+      .board-column {
+        min-width: 0;
+        padding: 6px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-bg);
+        color: var(--sf-text);
+      }
+      .column-heading-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+        margin: 0 0 6px;
+      }
+      .column-heading {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-text);
+        overflow-wrap: anywhere;
+      }
+      .column-empty {
+        color: var(--sf-muted);
+      }
       .details {
         min-width: 0;
       }
@@ -618,13 +652,6 @@
         display: grid;
         gap: 2px;
         font-size: 11px;
-      }
-      .details-placeholder {
-        padding: 8px 10px;
-        border: 1px dashed var(--sf-border);
-        border-radius: var(--sf-radius);
-        color: var(--sf-muted);
-        font-size: 12px;
       }
       .sessions {
         margin-top: 10px;
@@ -756,11 +783,6 @@
         border-radius: var(--sf-radius);
         background: var(--sf-card);
         color: var(--sf-card-text);
-      }
-      @media (max-width: 720px) {
-        .wide-layout {
-          grid-template-columns: minmax(0, 1fr);
-        }
       }
       @media (max-width: 420px) {
         body {
@@ -937,6 +959,15 @@
           { key: 'done', title: 'Done', tone: null },
         ]
 
+        var COLUMN_DEFS = [
+          { key: 'planning', title: 'Planning' },
+          { key: 'building', title: 'Building' },
+          { key: 'checking', title: 'Checking and fixing' },
+          { key: 'needs-you', title: 'Needs you' },
+          { key: 'merging', title: 'Merging' },
+          { key: 'other', title: 'Other' },
+        ]
+
         var STATUS_WORDS = {
           working: 'Working',
           'at-risk': 'At risk',
@@ -1024,6 +1055,33 @@
           if (status === 'done') return 'done'
           if (claim.stage === 'released') return 'done'
           return 'stuck'
+        }
+
+        // The status bar counts only claims whose needsOwner field is exactly true.
+        // The "Needs you" column follows that rule so both counts agree for the
+        // same snapshot; anything the panel groups there for another reason stays
+        // in the column of its step with its status word.
+        function isKnownStatus(status) {
+          return vmIsText(status) && Object.prototype.hasOwnProperty.call(STATUS_WORDS, status)
+        }
+
+        function boardWordForTicket(ticket) {
+          var t = ticket && typeof ticket === 'object' ? ticket : null
+          if (!t) return 'Unknown'
+          if (vmIsText(t.claimWord)) return t.claimWord
+          return t.word
+        }
+
+        function columnForTicket(ticket) {
+          var t = ticket && typeof ticket === 'object' ? ticket : null
+          if (!t) return 'other'
+          if (t.group === 'needs-you' && t.ownerCounted === true) return 'needs-you'
+          if (!isKnownStatus(t.status)) return 'other'
+          if (t.step === 'Architect' || t.step === 'Spec Validator') return 'planning'
+          if (t.step === 'Developer') return 'building'
+          if (t.step === 'QA Validator' || t.step === 'Code Reviewer') return 'checking'
+          if (t.step === 'Merging') return 'merging'
+          return 'other'
         }
 
         function statusWord(status) {
@@ -1369,8 +1427,10 @@
               group: groupKey,
               status: vmIsText(claim.status) ? claim.status : null,
               word: wordForClaim(claim),
+              claimWord: wordForClaim(claim),
               roleLine: roleLine(claim),
               needsOwner: groupKey === 'needs-you',
+              ownerCounted: claim.needsOwner === true,
               issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
               prNumber:
                 pr.number !== null && pr.number !== undefined ? pr.number : null,
@@ -1445,8 +1505,10 @@
               group: 'needs-you',
               status: vmIsText(item.type) ? item.type : null,
               word: queueWord(item.type),
+              claimWord: null,
               roleLine: 'No one is working on it',
               needsOwner: true,
+              ownerCounted: false,
               issueUrl: vmIsText(item.url) ? item.url : null,
               prNumber: null,
               prUrl: null,
@@ -1485,9 +1547,35 @@
             activeAfterFilter += buckets[def.key].length
           })
 
+          var columnBuckets = {}
+          COLUMN_DEFS.forEach(function (def) {
+            columnBuckets[def.key] = []
+          })
+          GROUP_DEFS.forEach(function (def) {
+            if (def.key === 'done') return
+            buckets[def.key].forEach(function (ticket) {
+              var boardTicket = {}
+              Object.keys(ticket).forEach(function (name) {
+                boardTicket[name] = ticket[name]
+              })
+              boardTicket.word = boardWordForTicket(ticket)
+              columnBuckets[columnForTicket(ticket)].push(boardTicket)
+            })
+          })
+          var columns = COLUMN_DEFS.map(function (def) {
+            var tickets = columnBuckets[def.key]
+            return {
+              key: def.key,
+              title: def.title,
+              tickets: tickets,
+              count: tickets.length,
+            }
+          })
+
           return {
             steps: steps,
             groups: groups,
+            columns: columns,
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
             filter: filter,
@@ -2020,6 +2108,8 @@
         var currentSurface = 'panel'
         var selectedKey = null
         var savedOpenGroups = {}
+        var savedBoardScrollLeft = null
+        var savedBoardScrollTop = null
         var pendingFocus = null
         var tabBusy = false
         var tabMessage = ''
@@ -2230,17 +2320,27 @@
           if (isText(text)) content.appendChild(el('p', 'muted small footer', text))
         }
 
-        function renderTicketList(group, prAllowedHosts, stale) {
+        function renderTicketList(group, prAllowedHosts, stale, options) {
           var list = el('ul', 'tickets' + (stale ? ' muted' : ''))
           group.tickets.forEach(function (ticket) {
-            list.appendChild(renderTicket(ticket, group, prAllowedHosts))
+            list.appendChild(renderTicket(ticket, group, prAllowedHosts, options))
           })
           return list
         }
 
-        function renderTicket(ticket, group, prAllowedHosts) {
+        function groupToneFor(key) {
+          for (var index = 0; index < GROUP_DEFS.length; index += 1) {
+            if (GROUP_DEFS[index].key === key) return GROUP_DEFS[index].tone
+          }
+          return null
+        }
+
+        function renderTicket(ticket, group, prAllowedHosts, options) {
+          var opts = options && typeof options === 'object' ? options : {}
           var selected = ticket.selectable === true && ticket.key === selectedKey
-          var card = el('li', 'card card-' + group.key + (selected ? ' selected' : ''))
+          var cardGroupKey = isText(ticket.group) ? ticket.group : group.key
+          var cardTone = groupToneFor(cardGroupKey)
+          var card = el('li', 'card card-' + cardGroupKey + (selected ? ' selected' : ''))
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
           if (ticket.selectable === true) {
             var titleButton = el('button', titleClass, ticket.titleLabel)
@@ -2266,9 +2366,14 @@
             top.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
           }
           var wordClass = 'status-word'
-          if (group.tone === 'owner') wordClass += ' tone-owner'
-          if (group.tone === 'alert') wordClass += ' tone-alert'
-          top.appendChild(el('span', wordClass, ticket.word))
+          if (cardTone === 'owner') wordClass += ' tone-owner'
+          if (cardTone === 'alert') wordClass += ' tone-alert'
+          top.appendChild(
+            el('span', wordClass, opts.board === true ? boardWordForTicket(ticket) : ticket.word),
+          )
+          if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
+            top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
+          }
           top.appendChild(el('p', 'role-line', ticket.roleLine))
           if (ticket.titleMuted && isText(ticket.issueUrl)) {
             top.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
@@ -2353,6 +2458,10 @@
             target.appendChild(section)
           })
 
+          renderOwnerQueueHiddenNote(target, model)
+        }
+
+        function renderOwnerQueueHiddenNote(target, model) {
           if (model.ownerQueueHidden > 0) {
             var count = model.ownerQueueHidden
             target.appendChild(
@@ -2366,6 +2475,52 @@
               ),
             )
           }
+        }
+
+        function renderBoardInto(target, model, prAllowedHosts, stale) {
+          if (model.ticketsUnavailable) {
+            var unavailable = el('div', 'state-message')
+            unavailable.appendChild(el('p', null, 'Tickets unavailable'))
+            target.appendChild(unavailable)
+            return null
+          }
+          if (model.ownerQueueReadable === false) {
+            var ownerQueueUnavailable = el('div', 'state-message')
+            ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
+            target.appendChild(ownerQueueUnavailable)
+          }
+
+          var board = el('div', 'board')
+          board.setAttribute('role', 'region')
+          board.setAttribute('aria-label', 'Factory board')
+          model.columns.forEach(function (column) {
+            if (column.key === 'other' && column.count === 0) return
+            var section = el(
+              'section',
+              'board-column board-column-' + column.key + (stale ? ' muted' : ''),
+            )
+            section.setAttribute('data-column', column.key)
+            var headingRow = el('div', 'column-heading-row')
+            headingRow.appendChild(el('h2', 'column-heading', column.title))
+            headingRow.appendChild(el('span', 'count-badge', String(column.count)))
+            section.appendChild(headingRow)
+            if (column.count === 0) {
+              section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
+            } else {
+              section.appendChild(
+                renderTicketList(
+                  { key: column.key, tickets: column.tickets, tone: null },
+                  prAllowedHosts,
+                  stale,
+                  { board: true },
+                ),
+              )
+            }
+            board.appendChild(section)
+          })
+          target.appendChild(board)
+          renderOwnerQueueHiddenNote(target, model)
+          return board
         }
 
         function wideTabMessageFor(state) {
@@ -2445,9 +2600,9 @@
           tabMessageNode = message
         }
 
-        function renderBackButton(key) {
+        function renderBackButton(key, label) {
           var row = el('div', 'details-back-row')
-          var back = el('button', 'back-button', 'Back to the list')
+          var back = el('button', 'back-button', isText(label) ? label : 'Back to the list')
           back.type = 'button'
           back.setAttribute('data-focus-id', 'back|' + key)
           back.addEventListener('click', function () {
@@ -2838,7 +2993,7 @@
           if (!isText(key)) return
           if (selectedKey !== key) discardSessions()
           selectedKey = key
-          if (currentSurface === 'panel') pendingFocus = 'back|' + key
+          pendingFocus = 'back|' + key
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
@@ -2897,6 +3052,19 @@
           return false
         }
 
+        function findByClass(node, name) {
+          if (!node) return null
+          if (node.nodeType === 1 && typeof node.classList === 'object' && node.classList.contains(name)) {
+            return node
+          }
+          var children = node.childNodes ? node.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var found = findByClass(children[index], name)
+            if (found) return found
+          }
+          return null
+        }
+
         function captureOpenGroups() {
           var open = {}
           collectOpenGroups(content, open)
@@ -2916,7 +3084,17 @@
           var savedFocusId = focusedLinkId()
           var detailsViewShown = containsClass(content, 'details-view')
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
-          if (!detailsViewShown) savedOpenGroups = openGroups
+          if (!detailsViewShown) {
+            savedOpenGroups = openGroups
+            var currentBoard = findByClass(content, 'board')
+            if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
+              savedBoardScrollLeft = currentBoard.scrollLeft
+            }
+            var docRoot = document.documentElement
+            if (docRoot && typeof docRoot.scrollTop === 'number') {
+              savedBoardScrollTop = docRoot.scrollTop
+            }
+          }
           currentSnapshot = snapshot
           currentFreshness = freshness
           tabMessageNode = null
@@ -2942,7 +3120,7 @@
             renderNav(content, model, stale)
             if (selectedTicket) {
               var detailsView = el('div', 'details-view')
-              detailsView.appendChild(renderBackButton(selectedTicket.key))
+              detailsView.appendChild(renderBackButton(selectedTicket.key, 'Back to the list'))
               detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
               content.appendChild(detailsView)
             } else {
@@ -2952,19 +3130,25 @@
           } else {
             renderNav(content, model, stale)
             var layout = el('div', 'wide-layout')
-            var listPane = el('div', 'list-pane')
-            renderListInto(listPane, model, prAllowedHosts, openGroups, stale)
-            var detailPane = el('div', 'details-pane')
             if (selectedTicket) {
-              detailPane.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
-            } else {
-              detailPane.appendChild(
-                el('p', 'details-placeholder muted', 'Choose a ticket to see its details.'),
+              var wideDetailsView = el('div', 'details-view')
+              wideDetailsView.appendChild(
+                renderBackButton(selectedTicket.key, 'Back to the board'),
               )
+              wideDetailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
+              layout.appendChild(wideDetailsView)
+              content.appendChild(layout)
+            } else {
+              var boardNode = renderBoardInto(layout, model, prAllowedHosts, stale)
+              content.appendChild(layout)
+              if (boardNode && savedBoardScrollLeft !== null) {
+                boardNode.scrollLeft = savedBoardScrollLeft
+              }
+              if (savedBoardScrollTop !== null) {
+                var boardRoot = document.documentElement
+                if (boardRoot) boardRoot.scrollTop = savedBoardScrollTop
+              }
             }
-            layout.appendChild(listPane)
-            layout.appendChild(detailPane)
-            content.appendChild(layout)
             renderFooter(freshness)
           }
 
@@ -2976,13 +3160,19 @@
             pendingFocus = null
             var pendingTarget = findFocusTarget(content, requested)
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
-              pendingTarget.focus()
+              if (surface === 'editor' && requested.indexOf('title|') === 0) {
+                pendingTarget.focus({ preventScroll: true })
+              } else {
+                pendingTarget.focus()
+              }
               focused = true
             }
           }
           if (!focused && savedFocusId) {
             var focusTarget = findFocusTarget(content, savedFocusId)
-            if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
+            if (focusTarget && typeof focusTarget.focus === 'function') {
+              focusTarget.focus({ preventScroll: true })
+            }
           }
         }
 
@@ -3521,6 +3711,15 @@
             })
             idle.ownerQueue = []
             return idle
+          }
+          if (state === 'unknown-stage') {
+            var unknownStage = demoSnapshotClone()
+            if (unknownStage.claims.length > 0) {
+              unknownStage.claims[0].stage = 'mystery-stage'
+              unknownStage.claims[0].status = 'mystery-status'
+              unknownStage.claims[0].needsOwner = false
+            }
+            return unknownStage
           }
           return demoSnapshotClone()
         }
