@@ -54,6 +54,8 @@ const SWEEP_NAMES = [
   'score-summary-sweep',
 ]
 
+const FEATURE_NAMES = ['ticket-detail']
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -178,6 +180,13 @@ function mapList(value, mapItem) {
 export function shapeStatus(raw) {
   if (!isPlainObject(raw) || raw.schemaVersion !== 1) return null
 
+  const feature = enumOf(FEATURE_NAMES)
+  const features = Array.isArray(raw.features)
+    ? raw.features
+        .slice(0, 20)
+        .map(feature)
+        .filter((item) => item !== null)
+    : null
   const stage = enumOf(STAGES)
   const status = enumOf(STATUSES)
   const forge = enumOf(['github', 'gitlab'])
@@ -317,6 +326,7 @@ export function shapeStatus(raw) {
   return {
     schemaVersion: 1,
     generatedAt: isoTimestamp(raw.generatedAt),
+    features,
     factory,
     limits,
     repositories,

@@ -10,6 +10,7 @@ const sample = JSON.parse(
 const expected = {
   schemaVersion: 1,
   generatedAt: '2026-01-15T10:00:00Z',
+  features: ['ticket-detail'],
   factory: { enabled: true, templateCommit: 'abcdef012345' },
   limits: {
     slots: 4,
@@ -394,6 +395,26 @@ test('a payload with schemaVersion 2 and non-object payloads return null', () =>
   for (const payload of [null, undefined, [], 'text', 42, true]) {
     assert.equal(shapeStatus(payload), null)
   }
+})
+
+test('features keeps only known slugs and missing or unreadable features becomes null', () => {
+  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail'])
+  assert.deepEqual(
+    shapeStatus({
+      schemaVersion: 1,
+      features: ['ticket-detail', 'unknown-feature', 'ticket-detail', 42, '/Users/example'],
+    }).features,
+    ['ticket-detail', 'ticket-detail'],
+  )
+  assert.equal(shapeStatus({ schemaVersion: 1 }).features, null)
+  assert.equal(shapeStatus({ schemaVersion: 1, features: null }).features, null)
+  assert.equal(shapeStatus({ schemaVersion: 1, features: 'ticket-detail' }).features, null)
+  assert.equal(shapeStatus({ schemaVersion: 1, features: {} }).features, null)
+  const many = shapeStatus({
+    schemaVersion: 1,
+    features: Array.from({ length: 30 }, () => 'ticket-detail'),
+  })
+  assert.equal(many.features.length, 20)
 })
 
 test('branch survives only when it equals factory/<issue>', () => {

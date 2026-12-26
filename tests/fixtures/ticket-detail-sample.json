@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-01-15T10:00:00Z",
+  "issue": "ZZ-101",
+  "repository": "example-app",
+  "stage": "dev",
+  "prompt": "invented prompt that must never reach the panel",
+  "unknownTopLevel": { "secret": "invented-top-secret" },
+  "sessions": [
+    {
+      "dispatchId": "ctx_sample_101a",
+      "role": "developer",
+      "stage": "dev",
+      "model": "example-provider/example-model",
+      "startedAt": "2026-01-15T09:30:00Z",
+      "running": "yes",
+      "prompt": "invented worker prompt",
+      "terminalId": "term_invented_1",
+      "logLine": "invented log line",
+      "path": "/Users/example/secret"
+    },
+    {
+      "dispatchId": "ctx_sample_101b",
+      "role": "architect",
+      "stage": "architect",
+      "model": "example-provider/example-model",
+      "startedAt": "2026-01-15T09:00:00Z",
+      "running": "no",
+      "message": "invented message text"
+    },
+    {
+      "dispatchId": "ctx_sample_101c",
+      "role": "triage",
+      "stage": "triage",
+      "model": "example-provider/example-model",
+      "startedAt": "2026-01-15T08:45:00Z",
+      "running": "unknown",
+      "rawLog": "invented raw output"
+    }
+  ],
+  "sessionsOmitted": 2,
+  "sessionHistory": {
+    "state": "incomplete",
+    "message": "invented history message",
+    "path": "/Users/example/secret"
+  },
+  "sources": [
+    { "name": "factory-files", "state": "ok", "readAt": "2026-01-15T10:00:00Z", "message": null }
+  ],
+  "error": null
+}
