@@ -546,6 +546,8 @@
           done: 'Done',
         }
 
+        var HANDOVER_REASON = 'handing over to the next worker'
+
         var ROLE_NAMES = {
           architect: 'Architect',
           triage: 'Triage',
@@ -626,7 +628,14 @@
           return 'Unknown'
         }
 
+        function isHandingOver(claim) {
+          if (!claim || typeof claim !== 'object') return false
+          if (claim.status !== 'working') return false
+          return claim.statusReason === HANDOVER_REASON
+        }
+
         function wordForClaim(claim) {
+          if (isHandingOver(claim)) return 'Handing over'
           if (vmIsText(claim.status)) return statusWord(claim.status)
           if (claim.stage === 'released') return 'Done'
           return statusWord(claim.status)
@@ -642,6 +651,7 @@
           var worker = claim && typeof claim === 'object' && claim.worker ? claim.worker : null
           var role = worker && vmIsText(worker.role) ? roleDisplayName(worker.role) : null
           if (!role) return 'No one is working on it'
+          if (isHandingOver(claim)) return role + ' is starting'
           if (worker.live === true) return role + ' is working on it'
           return role + ' has it, not running'
         }

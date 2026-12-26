@@ -26,7 +26,7 @@ function loadViewModel() {
   const region = scriptSource.match(/\/\/ BEGIN VIEW MODEL([\s\S]*?)\/\/ END VIEW MODEL/)
   assert.ok(region, 'view model markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, statusWord, roleLine, buildViewModel, buildTicketRoles, vmRolesBefore }`,
+    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, statusWord, isHandingOver, wordForClaim, roleLine, buildViewModel, buildTicketRoles, vmRolesBefore }`,
   )
   return factory()
 }
@@ -1191,6 +1191,97 @@ test('role line names a live role, says when a role is not running, and says whe
   assert.deepEqual(lines('AA-10'), ['Developer is working on it'])
   assert.deepEqual(lines('AA-11'), ['Spec Validator has it, not running'])
   assert.deepEqual(lines('AA-12'), ['No one is working on it'])
+})
+
+test('a handover says Handing over and that the role is starting, and a stuck ticket keeps its word', async () => {
+  const handover = claim({
+    status: 'working',
+    statusReason: 'handing over to the next worker',
+    worker: { role: 'developer', live: false, model: null },
+  })
+  assert.equal(viewModel.isHandingOver(handover), true)
+  assert.equal(viewModel.wordForClaim(handover), 'Handing over')
+  assert.equal(viewModel.roleLine(handover), 'Developer is starting')
+  assert.equal(viewModel.groupForClaim(handover), 'working')
+
+  const liveHandover = claim({
+    status: 'working',
+    statusReason: 'handing over to the next worker',
+    worker: { role: 'developer', live: true, model: null },
+  })
+  assert.equal(viewModel.isHandingOver(liveHandover), true)
+  assert.equal(viewModel.wordForClaim(liveHandover), 'Handing over')
+  assert.equal(viewModel.roleLine(liveHandover), 'Developer is starting')
+  assert.equal(viewModel.groupForClaim(liveHandover), 'working')
+
+  const stuck = claim({ status: 'stuck', statusReason: 'handing over to the next worker' })
+  assert.equal(viewModel.isHandingOver(stuck), false)
+  assert.equal(viewModel.wordForClaim(stuck), 'Stuck')
+  assert.equal(viewModel.groupForClaim(stuck), 'stuck')
+  assert.equal(viewModel.roleLine(stuck), 'Developer is working on it')
+
+  const workingOtherReason = claim({ status: 'working', statusReason: 'developer is running' })
+  assert.equal(viewModel.wordForClaim(workingOtherReason), 'Working')
+  assert.equal(viewModel.roleLine(workingOtherReason), 'Developer is working on it')
+
+  const workingNoReason = claim({ status: 'working', statusReason: null })
+  assert.equal(viewModel.wordForClaim(workingNoReason), 'Working')
+  assert.equal(viewModel.roleLine(workingNoReason), 'Developer is working on it')
+
+  const idleWorking = claim({
+    status: 'working',
+    statusReason: null,
+    worker: { role: 'developer', live: false, model: null },
+  })
+  assert.equal(viewModel.wordForClaim(idleWorking), 'Working')
+  assert.equal(viewModel.roleLine(idleWorking), 'Developer has it, not running')
+
+  const noWorker = claim({
+    status: 'working',
+    statusReason: 'handing over to the next worker',
+    worker: null,
+  })
+  assert.equal(viewModel.wordForClaim(noWorker), 'Handing over')
+  assert.equal(viewModel.roleLine(noWorker), 'No one is working on it')
+
+  const shaped = shapeStatus(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'HO-1',
+          status: 'working',
+          statusReason: 'handing over to the next worker',
+          worker: { role: 'developer', live: false, model: null },
+        }),
+        claim({
+          issue: 'STK-1',
+          status: 'stuck',
+          statusReason: 'handing over to the next worker',
+        }),
+      ],
+    }),
+  )
+  assert.ok(shaped)
+  const panel = await startPanel({ payload: okPayload(shaped) })
+  const workingSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'group-working'),
+  )
+  assert.ok(workingSection, 'Working group is present')
+  const handoverCard = cardByKey(workingSection, 'HO-1')
+  assert.ok(handoverCard, 'handover card is in the Working group')
+  const handoverWord = elements(handoverCard).find((node) => hasClass(node, 'status-word'))
+  assert.equal(handoverWord.textContent, 'Handing over')
+  const handoverRoleLines = elements(handoverCard)
+    .filter((node) => hasClass(node, 'role-line'))
+    .map((node) => node.textContent)
+  assert.deepEqual(handoverRoleLines, ['Developer is starting'])
+
+  const stuckSection = elements(panel.dom.content).find((node) => hasClass(node, 'group-stuck'))
+  assert.ok(stuckSection, 'Stuck group is present')
+  const stuckCard = cardByKey(stuckSection, 'STK-1')
+  assert.ok(stuckCard, 'stuck card is in the Stuck or at risk group')
+  const stuckWord = elements(stuckCard).find((node) => hasClass(node, 'status-word'))
+  assert.equal(stuckWord.textContent, 'Stuck')
 })
 
 test('every status has a word, and mint and alert tones stay on owner and problem tickets', async () => {
