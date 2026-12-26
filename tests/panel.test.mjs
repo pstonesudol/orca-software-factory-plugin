@@ -4222,7 +4222,9 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   })
   assert.equal(unknown.dom.document.documentElement.getAttribute('data-demo-theme'), 'orca')
   assert.equal(unknown.dom.document.body.style.getPropertyValue('max-width'), '')
-  assert.equal(detailsIn(unknown.dom.content), undefined)
+  const fallbackDetails = detailsIn(unknown.dom.content)
+  assert.ok(fallbackDetails, 'an unknown demo open key falls back to the first ticket')
+  assert.notEqual(fallbackDetails.getAttribute('data-ticket'), 'ZZ-999')
   assert.match(unknown.dom.content.textContent, /ZZ-101/)
 })
 
@@ -4306,8 +4308,12 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   const top = elements(card).find((node) => hasClass(node, 'card-top'))
   assert.ok(top)
   assert.equal(elements(top).some((node) => hasClass(node, 'title')), false)
-  assert.ok(
-    elements(top).some((node) => node.tagName === 'BUTTON' && node.textContent === 'AA-1'),
+  const keyLink = elements(top).find((node) => node.tagName === 'BUTTON' && node.textContent === 'AA-1')
+  assert.ok(keyLink)
+  assert.equal(keyLink.getAttribute('aria-label'), 'AA-1')
+  assert.match(
+    styleSource,
+    /button\.link::after\s*\{[^}]*content:\s*"\\2197"/s,
   )
   assert.match(elements(top).find((node) => hasClass(node, 'meta')).textContent, /alpha/)
   assert.equal(elements(top).find((node) => hasClass(node, 'status-word')).textContent, 'Working')

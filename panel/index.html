@@ -276,7 +276,7 @@
         text-align: left;
       }
       button.link::after {
-        content: "\2197" / "";
+        content: "\2197";
         display: inline-block;
         margin-left: 0.2em;
         font-size: 0.9em;
@@ -1644,6 +1644,7 @@
           if (!url) return el('span', 'muted', label)
           var button = el('button', 'link', label)
           button.type = 'button'
+          button.setAttribute('aria-label', label)
           button.setAttribute('data-focus-id', label + '|' + url)
           button.addEventListener('click', function () {
             openExternal(url)
@@ -1671,6 +1672,7 @@
         var currentDisplayedReadAt = null
         var currentSurface = 'panel'
         var selectedKey = null
+        var demoOpenRequested = false
         var savedOpenGroups = {}
         var pendingFocus = null
         var tabBusy = false
@@ -1933,6 +1935,17 @@
               if (tickets[t] && tickets[t].selectable === true && tickets[t].key === key) {
                 return tickets[t]
               }
+            }
+          }
+          return null
+        }
+
+        function firstModelTicket(model) {
+          if (!model || !Array.isArray(model.groups)) return null
+          for (var g = 0; g < model.groups.length; g += 1) {
+            var tickets = model.groups[g].tickets || []
+            for (var t = 0; t < tickets.length; t += 1) {
+              if (tickets[t] && tickets[t].selectable === true) return tickets[t]
             }
           }
           return null
@@ -2250,6 +2263,11 @@
           currentModel = model
 
           var selectedTicket = findModelTicket(model, selectedKey)
+          if (!selectedTicket && demoOpenRequested) {
+            selectedTicket = firstModelTicket(model)
+            if (selectedTicket) selectedKey = selectedTicket.key
+          }
+          demoOpenRequested = false
           if (!selectedTicket) selectedKey = null
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var stale = freshness.stale === true
@@ -2897,7 +2915,10 @@
           }
           if (!params) return
           var openKey = params.get('open')
-          if (isText(openKey)) selectedKey = openKey
+          if (isText(openKey)) {
+            selectedKey = openKey
+            demoOpenRequested = true
+          }
           var width = params.get('width')
           if (isText(width) && /^[0-9]+$/.test(width)) {
             var px = Number(width)
