@@ -6123,6 +6123,49 @@ test('board cards show title, key, project and state word, open details by keybo
   assert.doesNotMatch(styleSource, /outline:\s*none/)
 })
 
+test('wide tab shows sessions in details that replace the board and Back to the board restores the board', async () => {
+  const snapshot = workspaceSnapshot()
+  const wide = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'editor',
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionOpen: 'opened',
+  })
+  const board = boardIn(wide.dom.content)
+  assert.ok(board)
+  board.scrollLeft = 180
+  wide.dom.document.documentElement.scrollTop = 120
+  const title = titleButtonIn(wide.dom.content, 'AA-1')
+  title.focus()
+  title.click()
+  await flush(3)
+  assert.equal(boardIn(wide.dom.content), undefined)
+  assert.ok(detailsIn(wide.dom.content))
+  assert.match(sessionsSectionText(wide.dom.content), /Sessions/)
+  assert.match(sessionsSectionText(wide.dom.content), /Developer/)
+  assert.equal(sessionButtonsIn(wide.dom.content).length, 2)
+  assert.equal(wide.sessionsRequests.length, 1)
+  assert.deepEqual(wide.sessionsRequests[0].args, { issue: 'AA-1' })
+  sessionButtonsIn(wide.dom.content)[0].click()
+  await flush(3)
+  assert.deepEqual(wide.sessionOpenRequests[0].args, {
+    issue: 'AA-1',
+    dispatchId: 'ctx_sample_run',
+  })
+  assert.match(sessionsSectionText(wide.dom.content), /Opened the workspace/)
+  const back = buttonByText(wide.dom.content, 'Back to the board')
+  assert.ok(back)
+  back.click()
+  await flush(3)
+  const restoredBoard = boardIn(wide.dom.content)
+  assert.ok(restoredBoard)
+  assert.equal(detailsIn(wide.dom.content), undefined)
+  assert.equal(sessionsSectionText(wide.dom.content), '')
+  assert.equal(restoredBoard.scrollLeft, 180)
+  assert.equal(wide.dom.document.documentElement.scrollTop, 120)
+  assert.equal(wide.dom.document.activeElement, titleButtonIn(wide.dom.content, 'AA-1'))
+})
+
 test('board restores sideways and vertical scroll, repository filter and focus across details and refresh', async () => {
   const first = baseSnapshot({
     claims: [
