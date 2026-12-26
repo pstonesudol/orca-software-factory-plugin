@@ -4588,6 +4588,19 @@ test('sessions pure helpers word facts and fixed answer messages', () => {
     sessionsKit.sessionOpenMessage('unavailable'),
     'Orca refused to open the workspace',
   )
+  assert.equal(
+    sessionsKit.sessionOpenMessage('session-not-listed'),
+    'This session is no longer listed. Refresh and try again.',
+  )
+  assert.equal(
+    sessionsKit.sessionOpenMessage('workspace-ambiguous'),
+    'More than one workspace matches this ticket',
+  )
+  assert.equal(sessionsKit.sessionOpenMessage('read-failed'), 'Sessions could not be read')
+  assert.equal(
+    sessionsKit.sessionOpenMessage('ambiguous'),
+    'Sessions could not be read because the ticket was found in more than one repository.',
+  )
   assert.equal(sessionsKit.sessionOpenMessage('timed-out'), 'Opening the workspace timed out')
   assert.equal(sessionsKit.sessionOpenMessage('not-found'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionOpenMessage('busy'), 'Sessions could not be read')
@@ -4597,6 +4610,12 @@ test('sessions pure helpers word facts and fixed answer messages', () => {
   assert.equal(sessionsKit.sessionAnswerAccepted({ state: 'ok', issue: 'AA-2' }, 'AA-1'), false)
   assert.equal(sessionsKit.sessionAnswerAccepted('AA-1', 'AA-1'), false)
   assert.equal(sessionsKit.sessionSectionMessage('unsupported'), 'Update the factory to use this')
+  assert.equal(sessionsKit.sessionSectionMessage('no-claim'), 'No sessions recorded')
+  assert.equal(
+    sessionsKit.sessionSectionMessage('ambiguous'),
+    'Sessions could not be read because the ticket was found in more than one repository.',
+  )
+  assert.equal(sessionsKit.sessionSectionMessage('read-failed'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionSectionMessage('unavailable'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionSectionMessage('timed-out'), 'Sessions could not be read')
   assert.equal(sessionsKit.sessionSectionMessage('busy'), 'Sessions could not be read')
@@ -4606,6 +4625,18 @@ test('sessions pure helpers word facts and fixed answer messages', () => {
     'Older sessions were not recorded',
   ])
   assert.deepEqual(sessionsKit.sessionHistoryNotes({ sessionsOmitted: 0, historyState: 'complete' }), [])
+  assert.deepEqual(
+    sessionsKit.sessionHistoryNotes({ sessions: [], sessionsOmitted: 0, historyState: 'unknown' }),
+    [],
+  )
+  assert.deepEqual(
+    sessionsKit.sessionHistoryNotes({
+      sessions: [{ dispatchId: 'ctx_one' }],
+      sessionsOmitted: 0,
+      historyState: 'unknown',
+    }),
+    ['Sessions could not all be read'],
+  )
 })
 
 test('sessions are read only when details open, with the exact issue payload and not on Refresh', async () => {
@@ -4702,7 +4733,64 @@ test('sessions show empty, unsupported and failed fixed messages', async () => {
   assert.match(sessionsSectionText(unsupported.dom.content), /Update the factory to use this/)
   assert.equal(sessionButtonsIn(unsupported.dom.content).length, 0)
 
-  for (const state of ['unavailable', 'timed-out', 'busy', 'not-found']) {
+  const noClaim = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: { state: 'no-claim', issue: 'AA-1' },
+  })
+  titleButtonIn(noClaim.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(sessionsSectionText(noClaim.dom.content), /No sessions recorded/)
+  assert.doesNotMatch(sessionsSectionText(noClaim.dom.content), /could not be read/)
+  assert.equal(sessionButtonsIn(noClaim.dom.content).length, 0)
+
+  const ambiguous = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: { state: 'ambiguous', issue: 'AA-1' },
+  })
+  titleButtonIn(ambiguous.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(
+    sessionsSectionText(ambiguous.dom.content),
+    /Sessions could not be read because the ticket was found in more than one repository\./,
+  )
+  assert.equal(sessionButtonsIn(ambiguous.dom.content).length, 0)
+
+  const unreadableEmpty = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1', {
+      sessions: [],
+      historyState: 'unknown',
+    }),
+  })
+  titleButtonIn(unreadableEmpty.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(sessionsSectionText(unreadableEmpty.dom.content), /Sessions could not be read/)
+  assert.doesNotMatch(sessionsSectionText(unreadableEmpty.dom.content), /No sessions recorded/)
+
+  const unreadableNull = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1', {
+      sessions: null,
+      historyState: 'unknown',
+    }),
+  })
+  titleButtonIn(unreadableNull.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(sessionsSectionText(unreadableNull.dom.content), /Sessions could not be read/)
+  assert.doesNotMatch(sessionsSectionText(unreadableNull.dom.content), /No sessions recorded/)
+  assert.equal(sessionButtonsIn(unreadableNull.dom.content).length, 0)
+
+  const unreadableSome = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1', { historyState: 'unknown' }),
+  })
+  titleButtonIn(unreadableSome.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(sessionsSectionText(unreadableSome.dom.content), /Developer/)
+  assert.match(sessionsSectionText(unreadableSome.dom.content), /Sessions could not all be read/)
+  assert.doesNotMatch(sessionsSectionText(unreadableSome.dom.content), /No sessions recorded/)
+
+  for (const state of ['unavailable', 'read-failed', 'timed-out', 'busy', 'not-found']) {
     const failed = await startPanel({
       payload: okPayload(snapshot),
       sessionsRead: { state, issue: 'AA-1', sessions: [], sessionsOmitted: 0, historyState: 'unknown', workspaceKnown: true },
@@ -4761,9 +4849,14 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
   const entries = {
     opened: 'Opened the workspace',
     'opened-session-ended': 'This session has ended. Opened its workspace.',
+    'session-not-listed': 'This session is no longer listed. Refresh and try again.',
     'workspace-missing': 'This workspace no longer exists',
+    'workspace-ambiguous': 'More than one workspace matches this ticket',
     'workspace-unchecked': 'The workspace could not be checked',
     unsupported: 'Update the factory to use this',
+    'read-failed': 'Sessions could not be read',
+    ambiguous:
+      'Sessions could not be read because the ticket was found in more than one repository.',
     unavailable: 'Orca refused to open the workspace',
     'timed-out': 'Opening the workspace timed out',
     'not-found': 'Sessions could not be read',
@@ -4815,7 +4908,10 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
   assert.equal(busyPanel.sessionOpenRequests.length, 1)
   const busyButtons = sessionButtonsIn(busyPanel.dom.content)
   assert.equal(busyButtons.length, 2)
-  for (const node of busyButtons) assert.equal(node.disabled, true)
+  for (const node of busyButtons) {
+    assert.equal(node.disabled, false)
+    assert.equal(node.getAttribute('aria-disabled'), 'true')
+  }
   // A second press on another button while the first runs does not send another request.
   busyButtons[1].click()
   await flush(3)
@@ -4823,7 +4919,101 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
   pendingOpen.resolve('opened')
   await flush(3)
   assert.match(sessionsSectionText(busyPanel.dom.content), /Opened the workspace/)
-  for (const node of sessionButtonsIn(busyPanel.dom.content)) assert.equal(node.disabled, false)
+  for (const node of sessionButtonsIn(busyPanel.dom.content)) {
+    assert.equal(node.disabled, false)
+    assert.equal(node.getAttribute('aria-disabled'), null)
+  }
+})
+
+test('Open workspace keeps keyboard focus through the busy render and after the answer, and announces the result', async () => {
+  const snapshot = workspaceSnapshot()
+  const pendingOpen = deferred()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionOpen() {
+      return pendingOpen.promise
+    },
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const focusId = 'session-open|AA-1|ctx_sample_run'
+  const firstButton = sessionButtonsIn(panel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === focusId,
+  )
+  assert.ok(firstButton)
+  firstButton.focus()
+  assert.equal(panel.dom.document.activeElement, firstButton)
+
+  const liveBefore = elements(panel.dom.content).find(
+    (node) =>
+      node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_sample_run' &&
+      hasClass(node, 'session-message'),
+  )
+  assert.ok(liveBefore, 'the live result region exists before the answer')
+  assert.equal(liveBefore.getAttribute('role'), 'status')
+  assert.equal(liveBefore.getAttribute('aria-live'), 'polite')
+  assert.equal(liveBefore.textContent, '')
+
+  firstButton.click()
+  await flush(3)
+  const busyButton = sessionButtonsIn(panel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === focusId,
+  )
+  assert.ok(busyButton)
+  assert.equal(busyButton.disabled, false)
+  assert.equal(busyButton.getAttribute('aria-disabled'), 'true')
+  assert.equal(panel.dom.document.activeElement, busyButton, 'focus stays on the pressed button while busy')
+
+  pendingOpen.resolve('opened')
+  await flush(3)
+  const finalButton = sessionButtonsIn(panel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === focusId,
+  )
+  assert.ok(finalButton)
+  assert.equal(panel.dom.document.activeElement, finalButton, 'focus returns to the button after the answer')
+  const liveRegion = elements(panel.dom.content).find(
+    (node) =>
+      node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_sample_run' &&
+      hasClass(node, 'session-message'),
+  )
+  assert.ok(liveRegion)
+  assert.equal(liveRegion.getAttribute('role'), 'status')
+  assert.equal(liveRegion.getAttribute('aria-live'), 'polite')
+  assert.equal(liveRegion.textContent, 'Opened the workspace')
+})
+
+test('a vanished workspace removes the button and moves focus to the announced result', async () => {
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+    sessionOpen: 'workspace-missing',
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const button = sessionButtonsIn(panel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === 'session-open|AA-1|ctx_sample_run',
+  )
+  assert.ok(button)
+  button.focus()
+  button.click()
+  await flush(3)
+  assert.equal(
+    sessionButtonsIn(panel.dom.content).some((node) =>
+      node.getAttribute('data-focus-id').endsWith('ctx_sample_run'),
+    ),
+    false,
+  )
+  const result = elements(panel.dom.content).find(
+    (node) =>
+      node.getAttribute('data-focus-id') === 'session-result|AA-1|ctx_sample_run' &&
+      hasClass(node, 'session-message'),
+  )
+  assert.ok(result)
+  assert.equal(result.textContent, 'This workspace no longer exists')
+  assert.equal(result.getAttribute('role'), 'status')
+  assert.equal(panel.dom.document.activeElement, result)
 })
 
 test('out of date data mutes the sessions section and keeps Open workspace working', async () => {

@@ -1762,10 +1762,15 @@
         var SESSION_OPEN_MESSAGES = {
           opened: 'Opened the workspace',
           'opened-session-ended': 'This session has ended. Opened its workspace.',
+          'session-not-listed': 'This session is no longer listed. Refresh and try again.',
           'workspace-missing': 'This workspace no longer exists',
+          'workspace-ambiguous': 'More than one workspace matches this ticket',
           'workspace-unchecked': 'The workspace could not be checked',
           unsupported: 'Update the factory to use this',
           'not-found': 'Sessions could not be read',
+          'read-failed': 'Sessions could not be read',
+          ambiguous:
+            'Sessions could not be read because the ticket was found in more than one repository.',
           unavailable: 'Orca refused to open the workspace',
           'timed-out': 'Opening the workspace timed out',
           busy: 'Sessions could not be read',
@@ -1858,8 +1863,11 @@
 
         function sessionSectionMessage(state) {
           if (state === 'unsupported') return 'Update the factory to use this'
+          if (state === 'no-claim') return 'No sessions recorded'
+          if (state === 'ambiguous') return SESSION_OPEN_MESSAGES.ambiguous
           if (
             state === 'unavailable' ||
+            state === 'read-failed' ||
             state === 'timed-out' ||
             state === 'busy' ||
             state === 'not-found' ||
@@ -1876,6 +1884,14 @@
           if (omitted > 0) notes.push(String(omitted) + ' older sessions are not shown')
           if (data && data.historyState === 'incomplete') {
             notes.push('Older sessions were not recorded')
+          }
+          if (
+            data &&
+            data.historyState === 'unknown' &&
+            Array.isArray(data.sessions) &&
+            data.sessions.length > 0
+          ) {
+            notes.push('Sessions could not all be read')
           }
           return notes
         }
@@ -2459,11 +2475,22 @@
                 refreshSessionsView()
                 return
               }
+              if (
+                result &&
+                typeof result === 'object' &&
+                (result.state === 'no-claim' || result.state === 'ambiguous')
+              ) {
+                if (!sessionAnswerAccepted(result, key)) return
+                sessionsStatus = result.state
+                sessionsData = null
+                refreshSessionsView()
+                return
+              }
               if (!sessionAnswerAccepted(result, key)) return
               if (result.state === 'ok') {
                 sessionsStatus = 'ok'
                 sessionsData = {
-                  sessions: Array.isArray(result.sessions) ? result.sessions : [],
+                  sessions: Array.isArray(result.sessions) ? result.sessions : null,
                   sessionsOmitted:
                     typeof result.sessionsOmitted === 'number' ? result.sessionsOmitted : 0,
                   historyState:
@@ -2488,35 +2515,40 @@
           if (!isText(issue) || !isText(dispatchId)) return
           if (sessionsOpenBusy !== null) return
           if (sessionsKey !== issue) return
+          var buttonFocusId = 'session-open|' + issue + '|' + dispatchId
           if (currentOptions && currentOptions.demo === true) {
             sessionsOpenResults[dispatchId] = {
               message: 'Sample data (demo mode)',
               state: null,
               hideButton: false,
             }
+            pendingFocus = buttonFocusId
             refreshSessionsView()
             return
           }
           var token = sessionsToken
           sessionsOpenBusy = dispatchId
+          pendingFocus = buttonFocusId
           refreshSessionsView()
           function finish(word) {
             if (token !== sessionsToken || sessionsKey !== issue) return
             if (sessionsOpenBusy === dispatchId) sessionsOpenBusy = null
-            var answerWord = isText(word) ? word : 'unavailable'
+            var answerWord = isText(word) ? word : 'read-failed'
             var previous = sessionsOpenResults[dispatchId] || {}
+            var hideButton = previous.hideButton === true || sessionOpenHidesButton(answerWord)
             sessionsOpenResults[dispatchId] = {
               message: sessionOpenMessage(answerWord),
               state:
                 answerWord === 'opened' || answerWord === 'opened-session-ended' ? null : 'error',
-              hideButton: previous.hideButton === true || sessionOpenHidesButton(answerWord),
+              hideButton: hideButton,
             }
+            if (hideButton) pendingFocus = 'session-result|' + issue + '|' + dispatchId
             refreshSessionsView()
           }
           var request
           try {
             if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
-              finish('unavailable')
+              finish('read-failed')
               return
             }
             request = window.orca.plugin.request(
@@ -2525,7 +2557,7 @@
               { timeoutMs: 30000 },
             )
           } catch (error) {
-            finish('unavailable')
+            finish('read-failed')
             return
           }
           Promise.resolve(request)
@@ -2533,10 +2565,10 @@
               if (typeof result === 'string') finish(result)
               else if (result && typeof result === 'object' && typeof result.state === 'string') {
                 finish(result.state)
-              } else finish('unavailable')
+              } else finish('read-failed')
             })
             .catch(function () {
-              finish('unavailable')
+              finish('read-failed')
             })
         }
 
@@ -2563,25 +2595,41 @@
               var button = el('button', 'session-open', 'Open workspace')
               button.type = 'button'
               button.setAttribute('data-focus-id', 'session-open|' + ticketKey + '|' + dispatchId)
-              if (sessionsOpenBusy !== null) button.disabled = true
+              if (sessionsOpenBusy !== null) button.setAttribute('aria-disabled', 'true')
               button.addEventListener('click', function () {
                 requestSessionOpen(ticketKey, dispatchId)
               })
               item.appendChild(button)
             }
-            if (record && isText(record.message)) {
-              var message = el('p', 'session-message', record.message)
-              if (record.state) message.setAttribute('data-state', record.state)
-              item.appendChild(message)
-            }
+            var message = el(
+              'p',
+              'session-message',
+              record && isText(record.message) ? record.message : '',
+            )
+            message.setAttribute('role', 'status')
+            message.setAttribute('aria-live', 'polite')
+            message.setAttribute('tabindex', '-1')
+            message.setAttribute('data-focus-id', 'session-result|' + ticketKey + '|' + dispatchId)
+            if (record && record.state) message.setAttribute('data-state', record.state)
+            item.appendChild(message)
           }
           return item
         }
 
         function renderSessionsContent(section, data, ticketKey, generatedAt, stale) {
-          var sessions = data && Array.isArray(data.sessions) ? data.sessions : []
-          if (sessions.length === 0) {
-            section.appendChild(el('p', 'sessions-message', 'No sessions recorded'))
+          var sessions = data && Array.isArray(data.sessions) ? data.sessions : null
+          if (sessions === null) {
+            section.appendChild(el('p', 'sessions-message', 'Sessions could not be read'))
+          } else if (sessions.length === 0) {
+            section.appendChild(
+              el(
+                'p',
+                'sessions-message',
+                data && data.historyState === 'unknown'
+                  ? 'Sessions could not be read'
+                  : 'No sessions recorded',
+              ),
+            )
           } else {
             var list = el('ul', 'sessions-list')
             sessions.forEach(function (session) {
@@ -2621,6 +2669,16 @@
           }
           if (sessionsStatus === 'unsupported') {
             section.appendChild(el('p', 'sessions-message', 'Update the factory to use this'))
+            return section
+          }
+          if (sessionsStatus === 'no-claim') {
+            section.appendChild(el('p', 'sessions-message', 'No sessions recorded'))
+            return section
+          }
+          if (sessionsStatus === 'ambiguous') {
+            section.appendChild(
+              el('p', 'sessions-message', sessionSectionMessage('ambiguous')),
+            )
             return section
           }
           if (sessionsStatus === 'failed') {
