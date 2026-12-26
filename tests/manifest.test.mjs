@@ -81,8 +81,11 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /Could not read:/)
   assert.match(html, /<p id="last-updated" class="last-updated"><\/p>/)
   assert.match(html, /<div id="notices"><\/div>/)
-  assert.match(html, /var\(--foreground,/)
-  assert.doesNotMatch(html, /--orca-/)
+  assert.match(html, /var\(--orca-foreground,/)
+  assert.doesNotMatch(
+    html,
+    /var\(--(?:foreground|background|primary|primary-foreground|card|card-foreground|popover|popover-foreground|muted|muted-foreground|accent|accent-foreground|destructive|destructive-foreground|border|input|ring|radius|font-sans|font-mono)\b/,
+  )
   assert.doesNotMatch(html, /table-wrap|<table\b/i)
   assert.match(html, /configuredForgeHosts/)
 

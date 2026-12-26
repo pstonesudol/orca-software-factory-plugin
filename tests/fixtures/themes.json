@@ -1,0 +1,105 @@
+{
+  "comment": "Token sets for the four themes the dashboard look and contrast tests cover. Values were read from the installed Orca 1.4.323 bundle and the installed stablyai.orca-tokyo-night-theme 1.0.0 plugin. Each theme keeps its own comment naming where its values came from.",
+  "themes": [
+    {
+      "name": "orca-light",
+      "comment": "Orca default light plugin-frame tokens from the DEV-675 plan table: --orca-background #ffffff, --orca-foreground #0a0a0a, --orca-card #f6f8fa, --orca-muted-foreground #737373, --orca-border #e5e5e5, --orca-accent #f0f1f3 and --orca-destructive #b42318. --orca-primary #171717 and --orca-primary-foreground #fafafa are Orca's default light primary pair; secondary, muted, popover, input and ring follow the same default light palette.",
+      "tokens": {
+        "--orca-background": "#ffffff",
+        "--orca-foreground": "#0a0a0a",
+        "--orca-card": "#f6f8fa",
+        "--orca-card-foreground": "#0a0a0a",
+        "--orca-popover": "#ffffff",
+        "--orca-popover-foreground": "#0a0a0a",
+        "--orca-primary": "#171717",
+        "--orca-primary-foreground": "#fafafa",
+        "--orca-secondary": "#f5f5f5",
+        "--orca-secondary-foreground": "#171717",
+        "--orca-muted": "#f5f5f5",
+        "--orca-muted-foreground": "#737373",
+        "--orca-accent": "#f0f1f3",
+        "--orca-accent-foreground": "#0a0a0a",
+        "--orca-destructive": "#b42318",
+        "--orca-destructive-foreground": "#ffffff",
+        "--orca-border": "#e5e5e5",
+        "--orca-input": "#e5e5e5",
+        "--orca-ring": "#737373"
+      }
+    },
+    {
+      "name": "orca-dark",
+      "comment": "Orca default dark plugin-frame tokens from the DEV-675 plan table: --orca-background #0a0a0a, --orca-foreground #fafafa, --orca-card #161616, --orca-muted-foreground #a1a1a1, --orca-border #2a2a2a, --orca-accent #1f1f1f and --orca-destructive #ff8f73. --orca-primary #e5e5e5 and --orca-primary-foreground #171717 are Orca's default dark primary pair; secondary, muted, popover, input and ring follow the same default dark palette.",
+      "tokens": {
+        "--orca-background": "#0a0a0a",
+        "--orca-foreground": "#fafafa",
+        "--orca-card": "#161616",
+        "--orca-card-foreground": "#fafafa",
+        "--orca-popover": "#161616",
+        "--orca-popover-foreground": "#fafafa",
+        "--orca-primary": "#e5e5e5",
+        "--orca-primary-foreground": "#171717",
+        "--orca-secondary": "#1f1f1f",
+        "--orca-secondary-foreground": "#fafafa",
+        "--orca-muted": "#1f1f1f",
+        "--orca-muted-foreground": "#a1a1a1",
+        "--orca-accent": "#1f1f1f",
+        "--orca-accent-foreground": "#fafafa",
+        "--orca-destructive": "#ff8f73",
+        "--orca-destructive-foreground": "#0a0a0a",
+        "--orca-border": "#2a2a2a",
+        "--orca-input": "#2a2a2a",
+        "--orca-ring": "#a1a1a1"
+      }
+    },
+    {
+      "name": "tokyo-light",
+      "comment": "stablyai.orca-tokyo-night-theme 1.0.0 themes/tokyo-night-light.json tokens. The theme leaves out --orca-card-foreground, so it comes from --orca-foreground in Orca's fallback chain; --orca-destructive is Orca's default light destructive value because the theme supplies none.",
+      "tokens": {
+        "--orca-background": "#e6e7ed",
+        "--orca-foreground": "#343b59",
+        "--orca-card": "#d6d8df",
+        "--orca-card-foreground": "#343b59",
+        "--orca-popover": "#d6d8df",
+        "--orca-popover-foreground": "#363c4d",
+        "--orca-primary": "#426cb3",
+        "--orca-primary-foreground": "#ffffff",
+        "--orca-secondary": "#707280",
+        "--orca-secondary-foreground": "#f9f9fa",
+        "--orca-muted": "#e6e7ed",
+        "--orca-muted-foreground": "#656773",
+        "--orca-accent": "#e1e2e8",
+        "--orca-accent-foreground": "#363c4d",
+        "--orca-destructive": "#b42318",
+        "--orca-destructive-foreground": "#ffffff",
+        "--orca-border": "#c1c2c7",
+        "--orca-input": "#c1c2c7",
+        "--orca-ring": "#a3a4aa"
+      }
+    },
+    {
+      "name": "tokyo-dark",
+      "comment": "stablyai.orca-tokyo-night-theme 1.0.0 themes/tokyo-night.json tokens. The theme leaves out --orca-card-foreground and --orca-secondary-foreground, so both come from --orca-foreground in Orca's fallback chain; --orca-destructive is Orca's default dark destructive value because the theme supplies none.",
+      "tokens": {
+        "--orca-background": "#1a1b26",
+        "--orca-foreground": "#a9b1d6",
+        "--orca-card": "#16161e",
+        "--orca-card-foreground": "#a9b1d6",
+        "--orca-popover": "#16161e",
+        "--orca-popover-foreground": "#7b7f9b",
+        "--orca-primary": "#385191",
+        "--orca-primary-foreground": "#ffffff",
+        "--orca-secondary": "#3b3e52",
+        "--orca-secondary-foreground": "#a9b1d6",
+        "--orca-muted": "#14141b",
+        "--orca-muted-foreground": "#808497",
+        "--orca-accent": "#13131a",
+        "--orca-accent-foreground": "#a9b1d6",
+        "--orca-destructive": "#ff8f73",
+        "--orca-destructive-foreground": "#0a0a0a",
+        "--orca-border": "#101014",
+        "--orca-input": "#0f0f14",
+        "--orca-ring": "#4b4d5a"
+      }
+    }
+  ]
+}
