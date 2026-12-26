@@ -6661,15 +6661,12 @@ test('side panel renders the merge line section with repository groups, places, 
   assert.equal(firstWaiting.getAttribute('data-kind'), 'so-far')
   const firstTitle = elements(cards[0]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title'))
   assert.equal(firstTitle.textContent, 'Merging alpha ticket')
-  assert.equal(firstTitle.getAttribute('data-focus-id'), 'merge-title|AA-1|alpha|1')
-  assert.ok(
-    elements(cards[0]).some(
-      (node) =>
-        node.tagName === 'BUTTON' &&
-        hasClass(node, 'link') &&
-        node.textContent === 'PR #10',
-    ),
+  assert.equal(firstTitle.getAttribute('data-focus-id'), 'merge-title|AA-1|alpha|10')
+  const firstPrLink = elements(cards[0]).find(
+    (node) => node.tagName === 'BUTTON' && hasClass(node, 'link') && node.textContent === 'PR #10',
   )
+  assert.ok(firstPrLink)
+  assert.equal(firstPrLink.getAttribute('data-focus-id'), 'merge-pr|AA-1|alpha|10')
   assert.equal(
     elements(cards[1]).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #11'),
     false,
@@ -6928,11 +6925,11 @@ test('board Merging column is the merge line in payload order with unmatched and
   assert.ok(mergingWords.includes('Merging now'))
   assert.equal(
     elements(cards[0]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')).getAttribute('data-focus-id'),
-    'merge-title|REPO-1|beta|1',
+    'merge-title|REPO-1|beta|20',
   )
   assert.equal(
     elements(cards[1]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')).getAttribute('data-focus-id'),
-    'merge-title|REPO-1|alpha|1',
+    'merge-title|REPO-1|alpha|10',
   )
   const unmatched = cards[2]
   const unmatchedTitle = elements(unmatched).find((node) => hasClass(node, 'title'))
@@ -6996,25 +6993,31 @@ test('board on the working sample shows ENG-105 then ENG-104 only in the Merging
   assert.deepEqual(
     cards.map((card) => {
       const title = elements(card).find((node) => hasClass(node, 'title'))
+      const statusWords = elements(card)
+        .filter((node) => hasClass(node, 'status-word'))
+        .map((node) => node.textContent)
       return [
         title.textContent,
         title.getAttribute('data-focus-id'),
         elements(card).find((node) => hasClass(node, 'place')).textContent,
-        elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+        statusWords[0],
+        statusWords[1],
       ]
     }),
     [
       [
         'Prevent duplicate order confirmation emails',
-        'merge-title|ENG-105|storefront|1',
+        'merge-title|ENG-105|storefront|204',
         'Place 1 of 2',
         'Merging now',
+        'Waiting for review',
       ],
       [
         'Add saved address selector to checkout',
-        'merge-title|ENG-104|storefront|2',
+        'merge-title|ENG-104|storefront|203',
         'Place 2 of 2',
         'Waiting',
+        'Waiting for review',
       ],
     ],
   )
@@ -7190,7 +7193,188 @@ test('board keeps old column placement and its message when mergeLine is null or
   assert.match(missingNeedsYou.textContent, /Owner claim/)
 })
 
-test('merge line and list cards keep separate focus ids and refresh and Back return to the card opened or focused', async () => {
+test('merge line and list cards keep separate focus ids without place and refresh and Back return to the card opened or focused', async () => {
+  const claims = [
+    claim({
+      issue: 'AA-1',
+      repository: 'alpha',
+      title: 'Both cards ticket',
+      stage: 'dev',
+      status: 'working',
+      pr: {
+        number: 10,
+        url: 'https://github.com/example-org/alpha/pull/10',
+        state: 'open',
+        checks: 'passing',
+      },
+    }),
+  ]
+  const placeOne = mergeLineSnapshot({
+    claims,
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: 10,
+        place: 1,
+        status: 'merging',
+      }),
+      mergeLineEntry({
+        issue: 'ZZ-1',
+        repository: 'alpha',
+        pr: 9,
+        place: 2,
+        status: 'waiting',
+      }),
+    ],
+  })
+  const placeTwo = mergeLineSnapshot({
+    claims,
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'ZZ-1',
+        repository: 'alpha',
+        pr: 9,
+        place: 1,
+        status: 'merging',
+      }),
+      mergeLineEntry({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: 10,
+        place: 2,
+        status: 'waiting',
+      }),
+    ],
+  })
+  const mergeTitleId = 'merge-title|AA-1|alpha|10'
+  const mergePrId = 'merge-pr|AA-1|alpha|10'
+  const byFocusId = (content, id) =>
+    elements(content).find((node) => node.getAttribute('data-focus-id') === id)
+
+  const side = await startPanel({
+    payloads: [
+      okPayload(placeOne),
+      okPayload(placeTwo),
+      okPayload(placeOne),
+      okPayload(placeTwo),
+      okPayload(placeOne),
+      okPayload(placeTwo),
+    ],
+    surface: 'panel',
+  })
+  assert.ok(
+    elements(side.dom.content).some(
+      (node) => node.tagName === 'SECTION' && hasClass(node, 'group-working'),
+    ),
+    'the side panel keeps the grouped list card',
+  )
+  const mergeButton = byFocusId(side.dom.content, mergeTitleId)
+  const listButton = byFocusId(side.dom.content, 'title|AA-1')
+  assert.ok(mergeButton)
+  assert.ok(listButton)
+  assert.equal(mergeButton.textContent, 'Both cards ticket')
+  assert.equal(listButton.textContent, 'Both cards ticket')
+  assert.notEqual(mergeButton, listButton)
+  assert.equal(
+    byFocusId(side.dom.content, mergePrId).textContent,
+    'PR #10',
+  )
+  assert.notEqual(
+    byFocusId(side.dom.content, mergePrId),
+    byFocusId(
+      side.dom.content,
+      'PR #10|https://github.com/example-org/alpha/pull/10',
+    ),
+  )
+
+  listButton.focus()
+  side.dom.refresh.click()
+  await flush()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
+
+  byFocusId(side.dom.content, 'title|AA-1').click()
+  assert.ok(detailsIn(side.dom.content))
+  side.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(side.dom.content))
+  backButtonIn(side.dom.content).click()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
+
+  byFocusId(side.dom.content, mergeTitleId).focus()
+  side.dom.refresh.click()
+  await flush()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, mergeTitleId))
+
+  byFocusId(side.dom.content, mergeTitleId).click()
+  assert.ok(detailsIn(side.dom.content))
+  side.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(side.dom.content))
+  backButtonIn(side.dom.content).click()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, mergeTitleId))
+
+  byFocusId(side.dom.content, mergePrId).focus()
+  side.dom.refresh.click()
+  await flush()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, mergePrId))
+
+  const wide = await startPanel({
+    payloads: [
+      okPayload(placeOne),
+      okPayload(placeTwo),
+      okPayload(placeOne),
+      okPayload(placeTwo),
+      okPayload(placeOne),
+      okPayload(placeTwo),
+    ],
+    surface: 'editor',
+  })
+  const boardCard = byFocusId(wide.dom.content, mergeTitleId)
+  assert.ok(boardCard)
+  boardCard.focus()
+  wide.dom.refresh.click()
+  await flush()
+  const refreshedBoardCard = byFocusId(wide.dom.content, mergeTitleId)
+  assert.equal(wide.dom.document.activeElement, refreshedBoardCard)
+  assert.equal(refreshedBoardCard._focusOptions && refreshedBoardCard._focusOptions.preventScroll, true)
+  const mergeCardAfter = elements(wide.dom.content).find(
+    (node) =>
+      node.tagName === 'LI' &&
+      elements(node).some((child) => child.getAttribute('data-focus-id') === mergeTitleId),
+  )
+  assert.match(mergeCardAfter.textContent, /Place 2 of 2/)
+
+  refreshedBoardCard.click()
+  assert.ok(detailsIn(wide.dom.content))
+  wide.dom.refresh.click()
+  await flush()
+  assert.ok(detailsIn(wide.dom.content))
+  buttonByText(wide.dom.content, 'Back to the board').click()
+  const returnedBoardCard = byFocusId(wide.dom.content, mergeTitleId)
+  assert.equal(wide.dom.document.activeElement, returnedBoardCard)
+  assert.equal(returnedBoardCard._focusOptions && returnedBoardCard._focusOptions.preventScroll, true)
+  const returnedCard = elements(wide.dom.content).find(
+    (node) =>
+      node.tagName === 'LI' &&
+      elements(node).some((child) => child.getAttribute('data-focus-id') === mergeTitleId),
+  )
+  assert.match(returnedCard.textContent, /Place 1 of 2/)
+
+  byFocusId(wide.dom.content, mergePrId).focus()
+  wide.dom.refresh.click()
+  await flush()
+  assert.equal(wide.dom.document.activeElement, byFocusId(wide.dom.content, mergePrId))
+  byFocusId(wide.dom.content, 'merge-ticket|AA-1|alpha|10').focus()
+  wide.dom.refresh.click()
+  await flush()
+  assert.equal(
+    wide.dom.document.activeElement,
+    byFocusId(wide.dom.content, 'merge-ticket|AA-1|alpha|10'),
+  )
+})
+
+test('every data-focus-id on the page with a ticket in the line and in a list group is unique and keeps focus through refresh', async () => {
   const snapshot = mergeLineSnapshot({
     claims: [
       claim({
@@ -7199,6 +7383,12 @@ test('merge line and list cards keep separate focus ids and refresh and Back ret
         title: 'Both cards ticket',
         stage: 'dev',
         status: 'working',
+        pr: {
+          number: 10,
+          url: 'https://github.com/example-org/alpha/pull/10',
+          state: 'open',
+          checks: 'passing',
+        },
       }),
     ],
     mergeLine: [
@@ -7211,72 +7401,286 @@ test('merge line and list cards keep separate focus ids and refresh and Back ret
       }),
     ],
   })
-  const byFocusId = (content, id) =>
-    elements(content).find((node) => node.getAttribute('data-focus-id') === id)
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payloads: [okPayload(snapshot)], surface })
+    if (surface === 'panel') {
+      assert.ok(mergeLineSection(page.dom.content), 'the side panel shows the merge line')
+      assert.ok(
+        elements(page.dom.content).some(
+          (node) => node.tagName === 'SECTION' && hasClass(node, 'group-working'),
+        ),
+        'the side panel shows the same ticket in its list group',
+      )
+    } else {
+      const merging = boardColumns(page.dom.content).find(
+        (column) => column.getAttribute('data-column') === 'merging',
+      )
+      assert.ok(cardByKey(merging, 'AA-1'))
+    }
+    const focusNodes = elements(page.dom.document.body).filter(
+      (node) => node.getAttribute('data-focus-id') !== null,
+    )
+    assert.ok(focusNodes.length > 0, `${surface} has focusable controls`)
+    const ids = focusNodes.map((node) => node.getAttribute('data-focus-id'))
+    assert.equal(
+      new Set(ids).size,
+      ids.length,
+      `${surface} focus ids are unique: ${ids.join(', ')}`,
+    )
+    for (const id of ids) {
+      const node = elements(page.dom.document.body).find(
+        (candidate) => candidate.getAttribute('data-focus-id') === id,
+      )
+      assert.ok(node, `${surface} ${id} is on the page`)
+      node.focus()
+      page.dom.refresh.click()
+      await flush()
+      const refreshed = elements(page.dom.document.body).find(
+        (candidate) => candidate.getAttribute('data-focus-id') === id,
+      )
+      assert.ok(refreshed, `${surface} ${id} is still on the page after refresh`)
+      assert.equal(
+        page.dom.document.activeElement,
+        refreshed,
+        `${surface} focus survives refresh on ${id}`,
+      )
+    }
+  }
+})
 
-  const side = await startPanel({
-    payloads: [okPayload(snapshot), okPayload(snapshot), okPayload(snapshot)],
-    surface: 'panel',
+test('board merge line cards keep the neutral line word and show the ticket own word in its own colour', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const scenarios = [
+    {
+      key: 'OWN-1',
+      claim: claim({
+        issue: 'OWN-1',
+        repository: 'alpha',
+        title: 'Owner line ticket',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+      }),
+      ownWord: 'Approve the merge',
+      ownTone: 'tone-owner',
+      ownerNote: false,
+    },
+    {
+      key: 'INF-1',
+      claim: claim({
+        issue: 'INF-1',
+        repository: 'alpha',
+        title: 'Inferred owner line ticket',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: false,
+      }),
+      ownWord: 'Approve the merge',
+      ownTone: 'tone-owner',
+      ownerNote: true,
+    },
+    {
+      key: 'STUCK-1',
+      claim: claim({
+        issue: 'STUCK-1',
+        repository: 'alpha',
+        title: 'Stuck line ticket',
+        stage: 'dev',
+        status: 'stuck',
+        needsOwner: false,
+      }),
+      ownWord: 'Stuck',
+      ownTone: 'tone-alert',
+      ownerNote: false,
+    },
+    {
+      key: 'RISK-1',
+      claim: claim({
+        issue: 'RISK-1',
+        repository: 'alpha',
+        title: 'At risk line ticket',
+        stage: 'qa',
+        status: 'at-risk',
+        needsOwner: false,
+      }),
+      ownWord: 'At risk',
+      ownTone: 'tone-alert',
+      ownerNote: false,
+    },
+  ]
+  for (const item of scenarios) {
+    const snapshot = mergeLineSnapshot({
+      claims: [item.claim],
+      mergeLine: [
+        mergeLineEntry({
+          issue: item.key,
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    })
+    const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor', now })
+    const columns = boardColumns(wide.dom.content)
+    const merging = columns.find((column) => column.getAttribute('data-column') === 'merging')
+    const card = cardByKey(merging, item.key)
+    assert.ok(card, `${item.key} is in Merging`)
+    for (const column of columns) {
+      if (column === merging) continue
+      assert.equal(cardByKey(column, item.key), undefined, `${item.key} is only in Merging`)
+    }
+    const words = elements(card)
+      .filter((node) => hasClass(node, 'status-word'))
+      .map((node) => [
+        node.textContent,
+        hasClass(node, 'tone-owner'),
+        hasClass(node, 'tone-alert'),
+        hasClass(node, 'owner-note'),
+      ])
+    const expected = [
+      ['Merging now', false, false, false],
+      [item.ownWord, item.ownTone === 'tone-owner', item.ownTone === 'tone-alert', false],
+    ]
+    if (item.ownerNote) expected.push(['Needs the owner', true, false, true])
+    assert.deepEqual(words, expected, `${item.key} words and colours`)
+  }
+
+  const ownerSnapshot = mergeLineSnapshot({
+    claims: [scenarios[0].claim],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'OWN-1',
+        repository: 'alpha',
+        pr: 10,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
   })
-  assert.ok(
-    elements(side.dom.content).some(
-      (node) => node.tagName === 'SECTION' && hasClass(node, 'group-working'),
-    ),
-    'the side panel keeps the grouped list card',
-  )
-  const mergeButton = byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1')
-  const listButton = byFocusId(side.dom.content, 'title|AA-1')
-  assert.ok(mergeButton)
-  assert.ok(listButton)
-  assert.equal(mergeButton.textContent, 'Both cards ticket')
-  assert.equal(listButton.textContent, 'Both cards ticket')
-  assert.notEqual(mergeButton, listButton)
-
-  listButton.focus()
-  side.dom.refresh.click()
-  await flush()
-  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
-
-  byFocusId(side.dom.content, 'title|AA-1').click()
-  assert.ok(detailsIn(side.dom.content))
-  backButtonIn(side.dom.content).click()
-  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
-
-  byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1').focus()
-  side.dom.refresh.click()
-  await flush()
+  const ownerModel = viewModel.buildViewModel(ownerSnapshot, '')
+  const statusText = statusBarItemFor(okPayload(ownerSnapshot), now).text
+  const match = statusText.match(/(\d+) needs? you/)
+  assert.ok(match, `status bar count in ${statusText}`)
+  assert.equal(Number(match[1]), 1)
   assert.equal(
-    side.dom.document.activeElement,
-    byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1'),
+    ownerModel.columns.find((column) => column.key === 'needs-you').count,
+    0,
+    'the owner ticket counted by the status bar sits only in Merging on the board',
   )
-
-  byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1').click()
-  assert.ok(detailsIn(side.dom.content))
-  backButtonIn(side.dom.content).click()
-  assert.equal(
-    side.dom.document.activeElement,
-    byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1'),
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.match(
+    readme,
+    /a needs-owner ticket in the merge line sits only in Merging, so the status bar counts it while Needs you does not/,
   )
+})
 
-  const wide = await startPanel({
-    payloads: [okPayload(snapshot), okPayload(snapshot), okPayload(snapshot)],
-    surface: 'editor',
+test('an owner queue entry without a claim that is in the merge line appears once in Merging with its owner wording', async () => {
+  const queueItem = {
+    type: 'approve-merge',
+    issue: 'Q-LINE',
+    title: 'Owner queue line ticket',
+    since: null,
+    url: null,
+  }
+  const snapshot = mergeLineSnapshot({
+    claims: [],
+    ownerQueue: [queueItem],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'Q-LINE',
+        repository: 'alpha',
+        pr: 42,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
   })
-  const boardCard = byFocusId(wide.dom.content, 'merge-title|AA-1|alpha|1')
-  assert.ok(boardCard)
-  boardCard.focus()
-  wide.dom.refresh.click()
-  await flush()
-  const refreshedBoardCard = byFocusId(wide.dom.content, 'merge-title|AA-1|alpha|1')
-  assert.equal(wide.dom.document.activeElement, refreshedBoardCard)
-  assert.equal(refreshedBoardCard._focusOptions && refreshedBoardCard._focusOptions.preventScroll, true)
+  const model = viewModel.buildViewModel(snapshot, '')
+  const placements = []
+  const queueCard = []
+  model.columns.forEach((column) => {
+    column.tickets.forEach((ticket) => {
+      if (ticket.key !== 'Q-LINE') return
+      placements.push(column.key)
+      queueCard.push(ticket)
+    })
+  })
+  assert.deepEqual(placements, ['merging'])
+  assert.equal(queueCard[0].fromOwnerQueue, true)
+  assert.equal(queueCard[0].word, 'Approve the merge')
+  assert.equal(queueCard[0].needsOwner, true)
+  assert.equal(queueCard[0].ownerCounted, false)
+  assert.equal(queueCard[0].inMergeLine, true)
+  assert.equal(queueCard[0].place, 1)
+  assert.equal(queueCard[0].repository, 'alpha')
+  assert.equal(queueCard[0].prNumber, 42)
+  const queueGroup = model.groups.find((group) => group.key === 'needs-you')
+  assert.deepEqual(queueGroup.tickets.map((ticket) => ticket.key), ['Q-LINE'])
 
-  refreshedBoardCard.click()
-  assert.ok(detailsIn(wide.dom.content))
-  buttonByText(wide.dom.content, 'Back to the board').click()
-  const returnedBoardCard = byFocusId(wide.dom.content, 'merge-title|AA-1|alpha|1')
-  assert.equal(wide.dom.document.activeElement, returnedBoardCard)
-  assert.equal(returnedBoardCard._focusOptions && returnedBoardCard._focusOptions.preventScroll, true)
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  let appearances = 0
+  for (const column of columns) {
+    if (cardByKey(column, 'Q-LINE')) appearances += 1
+  }
+  assert.equal(appearances, 1)
+  assert.equal(
+    columns.find((column) => column.getAttribute('data-column') === 'other'),
+    undefined,
+    'the queue entry does not also appear in Other',
+  )
+  const merging = columns.find((column) => column.getAttribute('data-column') === 'merging')
+  const card = cardByKey(merging, 'Q-LINE')
+  assert.ok(card)
+  assert.match(card.textContent, /Place 1 of 1/)
+  assert.match(card.textContent, /Owner queue line ticket/)
+  const words = elements(card)
+    .filter((node) => hasClass(node, 'status-word'))
+    .map((node) => [
+      node.textContent,
+      hasClass(node, 'tone-owner'),
+      hasClass(node, 'tone-alert'),
+      hasClass(node, 'owner-note'),
+    ])
+  assert.deepEqual(words, [
+    ['Merging now', false, false, false],
+    ['Approve the merge', true, false, false],
+    ['Needs the owner', true, false, true],
+  ])
+
+  const ambiguous = mergeLineSnapshot({
+    claims: [],
+    ownerQueue: [queueItem],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'Q-LINE',
+        repository: 'alpha',
+        pr: 42,
+        place: 1,
+        status: 'merging',
+      }),
+      mergeLineEntry({
+        issue: 'Q-LINE',
+        repository: 'beta',
+        pr: 43,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const ambiguousModel = viewModel.buildViewModel(ambiguous, '')
+  const ambiguousPlacements = []
+  ambiguousModel.columns.forEach((column) => {
+    column.tickets.forEach((ticket) => {
+      if (ticket.key === 'Q-LINE') ambiguousPlacements.push([column.key, ticket.fromOwnerQueue])
+    })
+  })
+  assert.deepEqual(ambiguousPlacements, [
+    ['merging', false],
+    ['merging', false],
+    ['other', true],
+  ])
 })
 
 test('demo merge-line states show the update hint, unreadable and empty messages and two repository groups by default', async () => {
