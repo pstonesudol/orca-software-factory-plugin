@@ -6661,7 +6661,7 @@ test('side panel renders the merge line section with repository groups, places, 
   assert.equal(firstWaiting.getAttribute('data-kind'), 'so-far')
   const firstTitle = elements(cards[0]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title'))
   assert.equal(firstTitle.textContent, 'Merging alpha ticket')
-  assert.equal(firstTitle.getAttribute('data-focus-id'), 'title|AA-1')
+  assert.equal(firstTitle.getAttribute('data-focus-id'), 'merge-title|AA-1|alpha|1')
   assert.ok(
     elements(cards[0]).some(
       (node) =>
@@ -6814,7 +6814,7 @@ test('side panel merge line on stale data keeps places, words and messages and h
   assert.match(styleSource, /body\.stale-data \[data-kind='so-far'\]\s*\{[^}]*display:\s*none/s)
 })
 
-test('board merges line lookup by issue and repository or by pull request for a null repository and orders by payload', async () => {
+test('board Merging column is the merge line in payload order with unmatched and leftover cards', async () => {
   const snapshot = baseSnapshot({
     features: ['merge-line'],
     claims: [
@@ -6864,33 +6864,49 @@ test('board merges line lookup by issue and repository or by pull request for a 
   const model = viewModel.buildViewModel(snapshot, '')
   const merging = model.columns.find((column) => column.key === 'merging')
   assert.ok(merging)
-  assert.equal(merging.count, 5)
+  assert.equal(merging.count, 6)
   assert.equal(model.mergeLine.entries.length, 4)
   assert.deepEqual(
-    merging.tickets.map((ticket) => [ticket.key, ticket.repository, ticket.place, ticket.placeTotal]),
+    merging.tickets.map((ticket) => [
+      ticket.key,
+      ticket.repository,
+      ticket.inMergeLine === true,
+      ticket.inMergeLine === true ? ticket.place : null,
+      ticket.inMergeLine === true ? ticket.placeTotal : null,
+      ticket.prNumber,
+    ]),
     [
-      ['REPO-1', 'beta', 1, 1],
-      ['REPO-1', 'alpha', 1, 1],
-      ['PR-2', 'alpha', 1, 2],
-      ['PR-1', 'alpha', undefined, undefined],
-      ['STAGE-1', 'alpha', undefined, undefined],
+      ['REPO-1', 'beta', true, 1, 1, 20],
+      ['REPO-1', 'alpha', true, 1, 1, 10],
+      ['PR-1', null, true, 1, 2, 999],
+      ['PR-2', 'alpha', true, 1, 2, 60],
+      ['PR-1', 'alpha', false, null, null, 50],
+      ['STAGE-1', 'alpha', false, null, null, 70],
     ],
   )
-  assert.equal(merging.tickets[0].inMergeLine, true)
+  for (const column of model.columns) {
+    if (column.key === 'merging') continue
+    assert.deepEqual(column.tickets, [], `nothing moves into ${column.key}`)
+  }
   assert.equal(merging.tickets[0].mergeStatus, 'merging')
   assert.equal(merging.tickets[0].mergeRepository, 'beta')
-  assert.equal(merging.tickets[2].inMergeLine, true)
-  assert.equal(merging.tickets[2].mergeRepository, null)
-  assert.equal(merging.tickets[3].inMergeLine, undefined)
+  assert.equal(merging.tickets[2].selectable, false)
+  assert.equal(merging.tickets[2].titleMuted, true)
+  assert.equal(merging.tickets[2].prNumber, 999)
+  assert.equal(merging.tickets[3].mergeRepository, null)
 
   const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
   const columns = boardColumns(wide.dom.content)
   const mergingColumn = columns.find((column) => column.getAttribute('data-column') === 'merging')
   assert.ok(mergingColumn)
+  assert.equal(
+    elements(mergingColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '6',
+  )
   const cards = elements(mergingColumn).filter(
     (node) => node.tagName === 'LI' && hasClass(node, 'card'),
   )
-  assert.equal(cards.length, 5)
+  assert.equal(cards.length, 6)
   assert.deepEqual(
     cards.map((card) => {
       const meta = elements(card).find((node) => hasClass(node, 'meta'))
@@ -6900,6 +6916,7 @@ test('board merges line lookup by issue and repository or by pull request for a 
     [
       ['beta', 'Place 1 of 1'],
       ['alpha', 'Place 1 of 1'],
+      ['Repository', 'Place 1 of 2'],
       ['alpha', 'Place 1 of 2'],
       ['alpha', null],
       ['alpha', null],
@@ -6909,8 +6926,111 @@ test('board merges line lookup by issue and repository or by pull request for a 
     .filter((node) => hasClass(node, 'status-word'))
     .map((node) => node.textContent)
   assert.ok(mergingWords.includes('Merging now'))
-  const stageCard = cards[4]
+  assert.equal(
+    elements(cards[0]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')).getAttribute('data-focus-id'),
+    'merge-title|REPO-1|beta|1',
+  )
+  assert.equal(
+    elements(cards[1]).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')).getAttribute('data-focus-id'),
+    'merge-title|REPO-1|alpha|1',
+  )
+  const unmatched = cards[2]
+  const unmatchedTitle = elements(unmatched).find((node) => hasClass(node, 'title'))
+  assert.equal(unmatchedTitle.tagName, 'P')
+  assert.equal(unmatchedTitle.textContent, 'PR-1')
+  assert.equal(elements(unmatched).some((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')), false)
+  assert.equal(elements(unmatched).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #999'), false)
+  assert.ok(
+    elements(unmatched).some(
+      (node) => node.tagName === 'SPAN' && hasClass(node, 'muted') && node.textContent === 'PR #999',
+    ),
+  )
+  assert.equal(
+    elements(unmatched).find((node) => hasClass(node, 'status-word')).textContent,
+    'Merging now',
+  )
+  const stageCard = cards[5]
   assert.equal(elements(stageCard).some((node) => hasClass(node, 'place')), false)
+  assert.equal(
+    elements(stageCard).find((node) => node.tagName === 'BUTTON' && hasClass(node, 'title')).getAttribute('data-focus-id'),
+    'title|STAGE-1',
+  )
+})
+
+test('board on the working sample shows ENG-105 then ENG-104 only in the Merging column', async () => {
+  const working = JSON.parse(
+    readFileSync(new URL('./fixtures/status-working-sample.json', import.meta.url), 'utf8'),
+  )
+  const snapshot = shapeStatus(working)
+  const model = viewModel.buildViewModel(snapshot, '')
+  const byKey = {}
+  model.columns.forEach((column) => {
+    byKey[column.key] = column
+  })
+  assert.deepEqual(byKey.merging.tickets.map((ticket) => ticket.key), ['ENG-105', 'ENG-104'])
+  assert.equal(byKey.merging.count, 2)
+  assert.deepEqual(byKey.building.tickets.map((ticket) => ticket.key), ['ENG-101'])
+  assert.deepEqual(byKey.checking.tickets, [])
+  assert.deepEqual(byKey['needs-you'].tickets, [])
+  for (const column of model.columns) {
+    if (column.key === 'merging') continue
+    assert.equal(
+      column.tickets.some((ticket) => ticket.key === 'ENG-105' || ticket.key === 'ENG-104'),
+      false,
+      `${column.key} does not hold a merge line ticket`,
+    )
+  }
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  const mergingColumn = columns.find((column) => column.getAttribute('data-column') === 'merging')
+  assert.ok(mergingColumn)
+  assert.equal(
+    elements(mergingColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '2',
+  )
+  const cards = elements(mergingColumn).filter(
+    (node) => node.tagName === 'LI' && hasClass(node, 'card'),
+  )
+  assert.equal(cards.length, 2)
+  assert.deepEqual(
+    cards.map((card) => {
+      const title = elements(card).find((node) => hasClass(node, 'title'))
+      return [
+        title.textContent,
+        title.getAttribute('data-focus-id'),
+        elements(card).find((node) => hasClass(node, 'place')).textContent,
+        elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+      ]
+    }),
+    [
+      [
+        'Prevent duplicate order confirmation emails',
+        'merge-title|ENG-105|storefront|1',
+        'Place 1 of 2',
+        'Merging now',
+      ],
+      [
+        'Add saved address selector to checkout',
+        'merge-title|ENG-104|storefront|2',
+        'Place 2 of 2',
+        'Waiting',
+      ],
+    ],
+  )
+  const checkingColumn = columns.find((column) => column.getAttribute('data-column') === 'checking')
+  assert.equal(
+    elements(checkingColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  assert.equal(
+    elements(checkingColumn).some((node) => hasClass(node, 'column-empty') && node.textContent === 'No tickets'),
+    true,
+  )
+  for (const column of columns) {
+    if (column.getAttribute('data-column') === 'merging') continue
+    assert.doesNotMatch(column.textContent, /ENG-105|ENG-104/)
+  }
 })
 
 test('board Merging column shows the merge line message and hides entries under the repository filter', async () => {
@@ -6963,13 +7083,200 @@ test('board Merging column shows the merge line message and hides entries under 
     (column) => column.getAttribute('data-column') === 'merging',
   )
   assert.equal(elements(merging).some((node) => hasClass(node, 'column-note')), false)
+  assert.equal(
+    elements(merging).find((node) => hasClass(node, 'count-badge')).textContent,
+    '2',
+  )
   const cards = elements(merging).filter((node) => node.tagName === 'LI' && hasClass(node, 'card'))
-  assert.equal(cards.length, 1)
-  assert.equal(elements(cards[0]).find((node) => hasClass(node, 'place')).textContent, 'Place 1 of 2')
+  assert.equal(cards.length, 2)
+  assert.deepEqual(
+    cards.map((card) => {
+      const place = elements(card).find((node) => hasClass(node, 'place'))
+      const title = elements(card).find((node) => hasClass(node, 'title'))
+      return [title.textContent, place ? place.textContent : null]
+    }),
+    [
+      ['An invented ticket', 'Place 1 of 2'],
+      ['AA-2', 'Place 2 of 2'],
+    ],
+  )
   assert.match(
     filtered.dom.content.textContent,
     /1 merge line entry is hidden by the repository filter\./,
   )
+})
+
+test('board keeps old column placement and its message when mergeLine is null or missing', async () => {
+  const claims = [
+    claim({
+      issue: 'WAIT-1',
+      repository: 'alpha',
+      stage: 'ci-wait',
+      status: 'waiting-reviews',
+      title: 'Waiting claim',
+    }),
+    claim({
+      issue: 'MERGE-1',
+      repository: 'alpha',
+      stage: 'merge-queue',
+      status: 'merging',
+      title: 'Merging claim',
+    }),
+    claim({
+      issue: 'OWN-1',
+      repository: 'alpha',
+      stage: 'awaiting-approval',
+      status: 'needs-you-approve-merge',
+      needsOwner: true,
+      ownerAction: 'Approve the merge',
+      title: 'Owner claim',
+    }),
+  ]
+  const unreadableSnapshot = baseSnapshot({
+    features: ['merge-line'],
+    claims,
+    mergeLine: null,
+  })
+  const unreadableModel = viewModel.buildViewModel(unreadableSnapshot, '')
+  const unreadableColumns = {}
+  unreadableModel.columns.forEach((column) => {
+    unreadableColumns[column.key] = column
+  })
+  assert.deepEqual(unreadableColumns.checking.tickets.map((ticket) => ticket.key), ['WAIT-1'])
+  assert.deepEqual(unreadableColumns.merging.tickets.map((ticket) => ticket.key), ['MERGE-1'])
+  assert.deepEqual(unreadableColumns['needs-you'].tickets.map((ticket) => ticket.key), ['OWN-1'])
+  for (const column of unreadableModel.columns) {
+    for (const ticket of column.tickets) {
+      assert.notEqual(ticket.inMergeLine, true)
+      assert.equal(ticket.place, undefined)
+    }
+  }
+  const unreadable = await startPanel({
+    payload: okPayload(unreadableSnapshot),
+    surface: 'editor',
+  })
+  const unreadableColumnsDom = boardColumns(unreadable.dom.content)
+  const unreadableChecking = unreadableColumnsDom.find(
+    (column) => column.getAttribute('data-column') === 'checking',
+  )
+  assert.match(unreadableChecking.textContent, /Waiting claim/)
+  const unreadableMerging = unreadableColumnsDom.find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.match(unreadableMerging.textContent, /Merging claim/)
+  assert.equal(
+    elements(unreadableMerging).find((node) => hasClass(node, 'column-note')).textContent,
+    'The merge line could not be read',
+  )
+
+  const missingSnapshot = baseSnapshot({ features: [], claims })
+  const missing = await startPanel({ payload: okPayload(missingSnapshot), surface: 'editor' })
+  const missingColumns = boardColumns(missing.dom.content)
+  const missingChecking = missingColumns.find(
+    (column) => column.getAttribute('data-column') === 'checking',
+  )
+  assert.match(missingChecking.textContent, /Waiting claim/)
+  const missingMerging = missingColumns.find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.match(missingMerging.textContent, /Merging claim/)
+  assert.equal(
+    elements(missingMerging).find((node) => hasClass(node, 'column-note')).textContent,
+    'Update the factory to use this',
+  )
+  const missingNeedsYou = missingColumns.find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.match(missingNeedsYou.textContent, /Owner claim/)
+})
+
+test('merge line and list cards keep separate focus ids and refresh and Back return to the card opened or focused', async () => {
+  const snapshot = mergeLineSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        title: 'Both cards ticket',
+        stage: 'dev',
+        status: 'working',
+      }),
+    ],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: 10,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const byFocusId = (content, id) =>
+    elements(content).find((node) => node.getAttribute('data-focus-id') === id)
+
+  const side = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+  })
+  assert.ok(
+    elements(side.dom.content).some(
+      (node) => node.tagName === 'SECTION' && hasClass(node, 'group-working'),
+    ),
+    'the side panel keeps the grouped list card',
+  )
+  const mergeButton = byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1')
+  const listButton = byFocusId(side.dom.content, 'title|AA-1')
+  assert.ok(mergeButton)
+  assert.ok(listButton)
+  assert.equal(mergeButton.textContent, 'Both cards ticket')
+  assert.equal(listButton.textContent, 'Both cards ticket')
+  assert.notEqual(mergeButton, listButton)
+
+  listButton.focus()
+  side.dom.refresh.click()
+  await flush()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
+
+  byFocusId(side.dom.content, 'title|AA-1').click()
+  assert.ok(detailsIn(side.dom.content))
+  backButtonIn(side.dom.content).click()
+  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
+
+  byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1').focus()
+  side.dom.refresh.click()
+  await flush()
+  assert.equal(
+    side.dom.document.activeElement,
+    byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1'),
+  )
+
+  byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1').click()
+  assert.ok(detailsIn(side.dom.content))
+  backButtonIn(side.dom.content).click()
+  assert.equal(
+    side.dom.document.activeElement,
+    byFocusId(side.dom.content, 'merge-title|AA-1|alpha|1'),
+  )
+
+  const wide = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot), okPayload(snapshot)],
+    surface: 'editor',
+  })
+  const boardCard = byFocusId(wide.dom.content, 'merge-title|AA-1|alpha|1')
+  assert.ok(boardCard)
+  boardCard.focus()
+  wide.dom.refresh.click()
+  await flush()
+  const refreshedBoardCard = byFocusId(wide.dom.content, 'merge-title|AA-1|alpha|1')
+  assert.equal(wide.dom.document.activeElement, refreshedBoardCard)
+  assert.equal(refreshedBoardCard._focusOptions && refreshedBoardCard._focusOptions.preventScroll, true)
+
+  refreshedBoardCard.click()
+  assert.ok(detailsIn(wide.dom.content))
+  buttonByText(wide.dom.content, 'Back to the board').click()
+  const returnedBoardCard = byFocusId(wide.dom.content, 'merge-title|AA-1|alpha|1')
+  assert.equal(wide.dom.document.activeElement, returnedBoardCard)
+  assert.equal(returnedBoardCard._focusOptions && returnedBoardCard._focusOptions.preventScroll, true)
 })
 
 test('demo merge-line states show the update hint, unreadable and empty messages and two repository groups by default', async () => {
