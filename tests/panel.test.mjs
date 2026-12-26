@@ -422,7 +422,7 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const labels = groupNodes.map((node) => {
     if (node.tagName === 'DETAILS') {
       const summary = elements(node).find((child) => child.tagName === 'SUMMARY')
-      return summary.textContent.replace(/ \(\d+\)$/, '')
+      return summary.textContent.replace(/ \d+$/, '')
     }
     const heading = elements(node).find((child) => child.tagName === 'H2')
     return heading.textContent
@@ -435,7 +435,7 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const details = elements(first.dom.content).filter((node) => node.tagName === 'DETAILS')
   assert.equal(details.length, 1)
   const summary = elements(details[0]).find((node) => node.tagName === 'SUMMARY')
-  assert.equal(summary.textContent, 'Done (1)')
+  assert.equal(summary.textContent, 'Done 1')
   assert.equal(details[0].open, false)
   assert.equal(details[0].hasAttribute('open'), false)
 
@@ -1403,12 +1403,12 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     selector: match[1].trim(),
     body: match[2],
   }))
-  const mintSelectors = blocks
-    .filter((block) => block.body.includes('var(--sf-mint)'))
-    .map((block) => block.selector)
-    .sort()
-  assert.deepEqual(mintSelectors, ['.tone-owner', 'h1'].sort())
-  const alertSelectors = blocks.filter((block) => block.body.includes('var(--sf-alert)'))
+  assert.equal(blocks.some((block) => /--sf-mint|--sf-alert/.test(block.body)), false)
+  const ownerBlocks = blocks.filter((block) =>
+    block.selector.split(',').some((part) => part.trim() === '.tone-owner'),
+  )
+  assert.ok(ownerBlocks.some((block) => /color:\s*var\(--sf-warn\)/.test(block.body)))
+  const alertSelectors = blocks.filter((block) => block.body.includes('var(--sf-danger)'))
   assert.ok(alertSelectors.length > 0)
   for (const block of alertSelectors) {
     assert.ok(
@@ -1561,6 +1561,14 @@ test('an untitled card shows its key once, keeps its link reachable and titled c
 test('a missing ticket title renders its key muted and stays selectable', async () => {
   const buttonTitleBlock = tokenBlock(styleSource, 'button.title {')
   assert.doesNotMatch(buttonTitleBlock, /color:\s*inherit/i)
+  assert.match(buttonTitleBlock, /color:\s*var\(--sf-card-text\)/)
+  const mutedTitleBlock = styleSource.match(/\.card\s+\.title\.muted\s*\{([^}]*)\}/s)
+  assert.ok(mutedTitleBlock, 'the muted title rule is present')
+  assert.match(mutedTitleBlock[1], /color:\s*var\(--sf-card-muted\)/)
+  assert.match(
+    styleSource,
+    /\.card:hover\s+\.title\.muted[\s\S]*?color:\s*var\(--sf-hover-text\)/,
+  )
   const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: null })] })
   const panel = await startPanel({ payload: okPayload(snapshot) })
   const card = cardByKey(panel.dom.content, 'AA-1')
@@ -1720,22 +1728,28 @@ test('every control is a named native button or the one labelled select with no 
 test('text token fallbacks meet a 4.5 to 1 contrast ratio in light and dark', () => {
   const light = parseTokens(tokenBlock(styleSource, ':root'))
   const dark = parseTokens(tokenBlock(styleSource, 'html.dark'))
-  assert.equal(light.mint, '#0a6e5c')
-  assert.equal(light.alert, '#b42318')
-  assert.equal(dark.mint, '#5eead4')
-  assert.equal(dark.alert, '#ff8f73')
-  const foregrounds = ['text', 'muted', 'accent', 'ok', 'warn', 'mint', 'alert']
-  const backgrounds = ['bg', 'surface']
+  assert.equal(light.text, '#0a0a0a')
+  assert.equal(light.bg, '#ffffff')
+  assert.equal(light.danger, '#b42318')
+  assert.equal(light.ok, '#166534')
+  assert.equal(light.warn, '#854d0e')
+  assert.equal(dark.text, '#fafafa')
+  assert.equal(dark.bg, '#0a0a0a')
+  assert.equal(dark.danger, '#ff8f73')
+  assert.equal(dark.ok, '#86efac')
+  assert.equal(dark.warn, '#fbbf24')
   for (const [themeName, tokens] of [
     ['light', light],
     ['dark', dark],
   ]) {
-    for (const background of backgrounds) {
+    for (const background of ['bg', 'card', 'hover']) {
       assert.ok(tokens[background], `${themeName} has ${background}`)
     }
-    for (const foreground of foregrounds) {
+    for (const foreground of ['text', 'card-text', 'hover-text']) {
       assert.ok(tokens[foreground], `${themeName} has ${foreground}`)
-      for (const background of backgrounds) {
+    }
+    for (const foreground of ['text', 'danger', 'ok', 'warn']) {
+      for (const background of ['bg', 'card', 'hover']) {
         const ratio = contrastRatio(tokens[foreground], tokens[background])
         assert.ok(
           ratio >= 4.5,
@@ -1743,6 +1757,23 @@ test('text token fallbacks meet a 4.5 to 1 contrast ratio in light and dark', ()
         )
       }
     }
+    const mutedRatio = contrastRatio(tokens.muted, tokens.bg)
+    assert.ok(mutedRatio >= 4.5, `${themeName} muted on bg is ${mutedRatio.toFixed(2)} to 1`)
+    const cardTextRatio = contrastRatio(tokens['card-text'], tokens.card)
+    assert.ok(
+      cardTextRatio >= 4.5,
+      `${themeName} card text on card is ${cardTextRatio.toFixed(2)} to 1`,
+    )
+    const hoverTextRatio = contrastRatio(tokens['hover-text'], tokens.hover)
+    assert.ok(
+      hoverTextRatio >= 4.5,
+      `${themeName} hover text on hover is ${hoverTextRatio.toFixed(2)} to 1`,
+    )
+    const primaryRatio = contrastRatio(tokens['primary-text'], tokens.primary)
+    assert.ok(
+      primaryRatio >= 4.5,
+      `${themeName} primary text on primary is ${primaryRatio.toFixed(2)} to 1`,
+    )
   }
 })
 
@@ -1751,6 +1782,8 @@ test('disabled button text meets 4.5 to 1 contrast after its opacity in light an
   const dark = parseTokens(tokenBlock(styleSource, 'html.dark'))
   const disabledBlock = tokenBlock(styleSource, 'button:disabled')
   assert.match(disabledBlock, /cursor:\s*default/)
+  assert.match(disabledBlock, /color:\s*var\(--sf-muted\)/)
+  assert.match(disabledBlock, /background:\s*var\(--sf-bg\)/)
   const opacityMatch = disabledBlock.match(/opacity:\s*([0-9.]+)/)
   const opacity = opacityMatch ? Number(opacityMatch[1]) : 1
   assert.ok(opacity > 0 && opacity <= 1)
@@ -1758,17 +1791,13 @@ test('disabled button text meets 4.5 to 1 contrast after its opacity in light an
     ['light', light],
     ['dark', dark],
   ]) {
-    for (const foreground of ['text', 'muted']) {
-      for (const background of ['bg', 'surface']) {
-        const effectiveForeground = mixHex(tokens[foreground], tokens.bg, opacity)
-        const effectiveBackground = mixHex(tokens[background], tokens.bg, opacity)
-        const ratio = contrastRatio(effectiveForeground, effectiveBackground)
-        assert.ok(
-          ratio >= 4.5,
-          `${themeName} disabled ${foreground} on ${background} at opacity ${opacity} is ${ratio.toFixed(2)} to 1`,
-        )
-      }
-    }
+    const effectiveForeground = mixHex(tokens.muted, tokens.bg, opacity)
+    const effectiveBackground = mixHex(tokens.bg, tokens.bg, opacity)
+    const ratio = contrastRatio(effectiveForeground, effectiveBackground)
+    assert.ok(
+      ratio >= 4.5,
+      `${themeName} disabled muted on bg at opacity ${opacity} is ${ratio.toFixed(2)} to 1`,
+    )
   }
 })
 
@@ -2020,7 +2049,7 @@ test('a file URL falls back to the demo view without a worker', async () => {
   assert.equal(panel.dom.filterRow.hidden, false)
   assert.match(panel.dom.content.textContent, /ZZ-101/)
   assert.match(panel.dom.content.textContent, /Stuck or at risk/)
-  assert.match(panel.dom.content.textContent, /Done \(/)
+  assert.match(panel.dom.content.textContent, /Done \d/)
 })
 
 function titleButtonIn(content, key) {
@@ -3516,6 +3545,20 @@ test('sticky header, warning status, stale data styles and no opacity dimming ar
   )
   assert.match(styleSource, /body\.stale-data\s+\.line/s)
   assert.match(styleSource, /body\.stale-data\s+\.tickets/s)
+  assert.match(
+    styleSource,
+    /body\.stale-data\s+\.tickets\s+\.card\s*\{[^}]*border-style:\s*dashed[^}]*border-color:\s*var\(--sf-muted\)/s,
+  )
+  assert.match(
+    styleSource,
+    /body\.stale-data\s+\.tickets\s+\.card:hover,\s*body\.stale-data\s+\.tickets\s+\.card\.selected\s*\{[^}]*border-color:\s*var\(--sf-hover-text\)/s,
+  )
+  assert.match(
+    styleSource,
+    /body\.stale-data\s+\.line\s+\.step:hover\s+\.step-name[\s\S]*?color:\s*var\(--sf-hover-text\)/,
+  )
+  assert.match(styleSource, /\.owner-box\s+\.muted\s*\{[^}]*color:\s*var\(--sf-card-text\)/s)
+  assert.match(styleSource, /\.card:hover\s+\.muted[\s\S]*?color:\s*var\(--sf-hover-text\)/)
   assert.doesNotMatch(styleSource, /opacity\s*:/)
 })
 
@@ -4165,4 +4208,220 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
   )
   assert.equal(hasClass(wideStale.dom.document.body, 'stale-data'), true)
   assert.match(wideStale.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
+})
+
+test('demo parameters pick a theme, open a ticket and cap the panel width', async () => {
+  const tokyo = await startPanel({
+    noOrca: true,
+    location: {
+      protocol: 'https:',
+      search: '?demo=1&theme=tokyo&open=ZZ-101&width=320',
+    },
+  })
+  const tokyoHtml = tokyo.dom.document.documentElement
+  assert.equal(tokyoHtml.getAttribute('data-demo-theme'), 'tokyo')
+  assert.equal(hasClass(tokyoHtml, 'light'), true)
+  assert.equal(hasClass(tokyoHtml, 'dark'), false)
+  assert.equal(tokyo.dom.document.body.style.getPropertyValue('max-width'), '320px')
+  const details = detailsIn(tokyo.dom.content)
+  assert.ok(details, 'open opens the named ticket details')
+  assert.equal(details.getAttribute('data-ticket'), 'ZZ-101')
+  assert.match(details.textContent, /Add a friendly welcome banner/)
+  assert.ok(backButtonIn(tokyo.dom.content))
+
+  const defaults = await startPanel({
+    noOrca: true,
+    location: { protocol: 'file:', search: '' },
+  })
+  const defaultsHtml = defaults.dom.document.documentElement
+  assert.equal(defaultsHtml.getAttribute('data-demo-theme'), 'orca')
+  assert.equal(hasClass(defaultsHtml, 'light'), true)
+  assert.equal(defaults.dom.document.body.style.getPropertyValue('max-width'), '')
+
+  const unknown = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&theme=unknown&open=ZZ-999&width=wide' },
+  })
+  assert.equal(unknown.dom.document.documentElement.getAttribute('data-demo-theme'), 'orca')
+  assert.equal(unknown.dom.document.body.style.getPropertyValue('max-width'), '')
+  assert.equal(detailsIn(unknown.dom.content), undefined, 'an unknown demo open key opens no ticket')
+  assert.match(unknown.dom.content.textContent, /ZZ-101/)
+})
+
+test('demo theme tokens stay scoped under data-demo-theme for Orca and Tokyo Night', () => {
+  const match = html.match(/<style id="demo-theme-tokens">([\s\S]*?)<\/style>/)
+  assert.ok(match, 'demo theme token style block is present')
+  const demoStyle = match[1]
+  for (const selector of [
+    "html[data-demo-theme='orca'].light",
+    "html[data-demo-theme='orca'].dark",
+    "html[data-demo-theme='tokyo'].light",
+    "html[data-demo-theme='tokyo'].dark",
+  ]) {
+    assert.ok(demoStyle.includes(selector + ' {'), `${selector} token block exists`)
+  }
+  for (const token of [
+    '--orca-background',
+    '--orca-foreground',
+    '--orca-card',
+    '--orca-card-foreground',
+    '--orca-muted-foreground',
+    '--orca-accent',
+    '--orca-accent-foreground',
+    '--orca-primary',
+    '--orca-primary-foreground',
+    '--orca-destructive',
+    '--orca-border',
+    '--orca-ring',
+    '--orca-radius',
+    '--orca-font-sans',
+    '--orca-font-mono',
+  ]) {
+    assert.ok(demoStyle.includes(token + ':'), `${token} is defined in the demo block`)
+  }
+  assert.doesNotMatch(extractStyle(), /--orca-[a-z-]+\s*:/)
+  assert.doesNotMatch(demoStyle, /:root\s*\{/)
+})
+
+test('group headings have count badges and ticket rows carry the compact Orca structure', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        pr: {
+          number: 7,
+          url: 'https://github.com/example-org/alpha/pull/7',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'AA-2',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const section = elements(panel.dom.content).find((node) => node.tagName === 'SECTION')
+  assert.ok(section)
+  const headingRow = elements(section).find((node) => hasClass(node, 'group-heading-row'))
+  assert.ok(headingRow)
+  const heading = elements(headingRow).find((node) => node.tagName === 'H2')
+  assert.equal(heading.textContent, 'Working')
+  const badge = elements(headingRow).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(badge)
+  assert.equal(badge.textContent, '1')
+
+  const details = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  assert.ok(details)
+  const summary = elements(details).find((node) => node.tagName === 'SUMMARY')
+  assert.equal(summary.textContent, 'Done 1')
+  const summaryBadge = elements(summary).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(summaryBadge)
+  assert.equal(summaryBadge.textContent, '1')
+
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'list-pane')))
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-pane')))
+  const card = cardByKey(panel.dom.content, 'AA-1')
+  assert.ok(card)
+  assert.equal(hasClass(card.children[0], 'title'), true)
+  const top = elements(card).find((node) => hasClass(node, 'card-top'))
+  assert.ok(top)
+  assert.equal(elements(top).some((node) => hasClass(node, 'title')), false)
+  const keyLink = elements(top).find((node) => node.tagName === 'BUTTON' && node.textContent === 'AA-1')
+  assert.ok(keyLink)
+  assert.equal(keyLink.getAttribute('aria-label'), 'AA-1')
+  assert.match(
+    styleSource,
+    /button\.link::after\s*\{[^}]*content:\s*"\\2197"/s,
+  )
+  assert.match(elements(top).find((node) => hasClass(node, 'meta')).textContent, /alpha/)
+  assert.equal(elements(top).find((node) => hasClass(node, 'status-word')).textContent, 'Working')
+  assert.match(elements(top).find((node) => hasClass(node, 'role-line')).textContent, /Developer/)
+  assert.ok(
+    elements(top).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #7'),
+  )
+
+  const restingTitle = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.equal(restingTitle.getAttribute('aria-current'), null)
+  restingTitle.click()
+  const selectedCard = cardByKey(panel.dom.content, 'AA-1')
+  assert.ok(selectedCard)
+  assert.equal(hasClass(selectedCard, 'selected'), true)
+  const selectedTitle = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.equal(selectedTitle.getAttribute('aria-current'), 'true')
+
+  const cardBlock = tokenBlock(styleSource, '.card {')
+  assert.match(cardBlock, /padding:\s*6px\s+8px/)
+  assert.match(cardBlock, /border:\s*1px solid var\(--sf-border\)/)
+  assert.match(cardBlock, /border-radius:\s*var\(--sf-radius\)/)
+  assert.match(cardBlock, /background:\s*var\(--sf-card\)/)
+  assert.match(cardBlock, /color:\s*var\(--sf-card-text\)/)
+  const hoverSelectedBlock = styleSource.match(
+    /\.card:hover,\s*\.card\.selected\s*\{([^}]*)\}/s,
+  )
+  assert.ok(hoverSelectedBlock, 'hover and selected card rule is present')
+  assert.match(hoverSelectedBlock[1], /background:\s*var\(--sf-hover\)/)
+  assert.match(hoverSelectedBlock[1], /color:\s*var\(--sf-hover-text\)/)
+  assert.match(hoverSelectedBlock[1], /border-color:\s*var\(--sf-hover-text\)/)
+  const selectedMatch = styleSource
+    .slice(hoverSelectedBlock.index + hoverSelectedBlock[0].length)
+    .match(/\.card\.selected\s*\{([^}]*)\}/s)
+  assert.ok(selectedMatch, 'selected card rule is present')
+  assert.match(selectedMatch[1], /border-color:\s*var\(--sf-hover-text\)/)
+  assert.match(selectedMatch[1], /box-shadow:\s*inset\s+\d+px\s+0\s+0\s+0\s+var\(--sf-hover-text\)/)
+  assert.match(styleSource, /\.card\.selected\s+\.title\s*\{[^}]*font-weight:\s*600/s)
+  const ticketsBlock = tokenBlock(styleSource, '.tickets {')
+  assert.match(ticketsBlock, /gap:\s*6px/)
+  const badgeBlock = tokenBlock(styleSource, '.count-badge {')
+  assert.match(badgeBlock, /border-radius:\s*var\(--sf-radius\)/)
+  assert.match(badgeBlock, /background:\s*var\(--sf-hover\)/)
+  assert.doesNotMatch(badgeBlock, /border:/)
+  const wideBlock = tokenBlock(styleSource, '.wide-layout {')
+  assert.match(
+    wideBlock,
+    /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(0,\s*1fr\)/,
+  )
+  const headingBlock = tokenBlock(styleSource, 'h1 {')
+  assert.match(headingBlock, /color:\s*var\(--sf-text\)/)
+  for (const match of styleSource.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) {
+    assert.ok(Number(match[1]) >= 11, `font size ${match[1]}px is at least 11px`)
+  }
+})
+
+// The 48 pixel limit is for a one line title and one meta line. The title and
+// the card-top line can wrap at narrow widths, which makes a card taller.
+test('ticket card styles work out to at most 48 pixels high for a one line title and one meta line', () => {
+  const cardBlock = tokenBlock(styleSource, '.card {')
+  const padding = cardBlock.match(/padding:\s*(\d+)px\s+(\d+)px/)
+  assert.ok(padding, 'card padding is present')
+  const border = cardBlock.match(/border:\s*(\d+)px solid var\(--sf-border\)/)
+  assert.ok(border, 'card border is present')
+  const titleBlock = tokenBlock(styleSource, '.card .title {')
+  const titleSize = Number(titleBlock.match(/font-size:\s*([\d.]+)px/)[1])
+  const titleLineHeight = Number(titleBlock.match(/line-height:\s*([\d.]+)/)[1])
+  const topBlock = tokenBlock(styleSource, '.card-top {')
+  const topSize = Number(topBlock.match(/font-size:\s*([\d.]+)px/)[1])
+  const topLineHeight = Number(topBlock.match(/line-height:\s*([\d.]+)/)[1])
+  const topMargin = Number(topBlock.match(/margin-top:\s*([\d.]+)px/)[1])
+  const cardHeight =
+    Number(padding[1]) * 2 +
+    Number(border[1]) * 2 +
+    titleSize * titleLineHeight +
+    topMargin +
+    topSize * topLineHeight
+  assert.ok(
+    cardHeight <= 48,
+    `worked out height for a one line title and one meta line ${cardHeight.toFixed(2)}px is at most 48px`,
+  )
+  const ticketsBlock = tokenBlock(styleSource, '.tickets {')
+  const gap = Number(ticketsBlock.match(/gap:\s*([\d.]+)px/)[1])
+  assert.equal(gap, 6)
+  const eightCards = cardHeight * 8 + gap * 7
+  assert.ok(
+    200 + eightCards <= 720,
+    `eight cards take ${eightCards.toFixed(2)}px, fitting in 720px below a 200px start`,
+  )
 })

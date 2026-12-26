@@ -81,8 +81,11 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /Could not read:/)
   assert.match(html, /<p id="last-updated" class="last-updated"><\/p>/)
   assert.match(html, /<div id="notices"><\/div>/)
-  assert.match(html, /var\(--foreground,/)
-  assert.doesNotMatch(html, /--orca-/)
+  assert.match(html, /var\(--orca-foreground,/)
+  assert.doesNotMatch(
+    html,
+    /var\(--(?:foreground|background|primary|primary-foreground|card|card-foreground|popover|popover-foreground|muted|muted-foreground|accent|accent-foreground|destructive|destructive-foreground|border|input|ring|radius|font-sans|font-mono)\b/,
+  )
   assert.doesNotMatch(html, /table-wrap|<table\b/i)
   assert.match(html, /configuredForgeHosts/)
 
@@ -130,6 +133,35 @@ test('worker files import only Node built-ins from the allowed list and their ow
     }
     assert.doesNotMatch(source, /\bimport\s*\(/)
     assert.doesNotMatch(source, /\brequire\s*\(/)
+  }
+})
+
+test('preview server is development only, uses Node built-ins and is not referenced by the plugin', () => {
+  const source = readFileSync(new URL('../scripts/preview-server.mjs', import.meta.url), 'utf8')
+  const specifiers = [
+    ...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"]/g),
+  ].map((match) => match[1] || match[2])
+  assert.ok(specifiers.length > 0, 'preview server has imports')
+  for (const specifier of specifiers) {
+    assert.ok(specifier.startsWith('node:'), `preview server imports a Node built-in: ${specifier}`)
+  }
+  assert.doesNotMatch(source, /\bimport\s*\(/)
+  assert.doesNotMatch(source, /\brequire\s*\(/)
+
+  const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
+  const manifest = readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')
+  assert.doesNotMatch(html, /preview-server/)
+  assert.doesNotMatch(manifest, /preview-server/)
+  for (const file of [
+    'worker/index.mjs',
+    'worker/open-tab.mjs',
+    'worker/run-status.mjs',
+    'worker/shape.mjs',
+    'worker/status-bar.mjs',
+    'worker/titles.mjs',
+  ]) {
+    const worker = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.doesNotMatch(worker, /preview-server/, `${file} does not reference the preview server`)
   }
 })
 
