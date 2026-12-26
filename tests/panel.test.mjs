@@ -4931,7 +4931,13 @@ test('board shows repository filter, hidden owner queue note, out of date, off, 
     surface: 'editor',
   })
   assert.match(unavailable.dom.content.textContent, /Tickets unavailable/)
-  assert.ok(boardIn(unavailable.dom.content))
+  assert.equal(boardIn(unavailable.dom.content), undefined)
+  assert.doesNotMatch(unavailable.dom.content.textContent, /No tickets/)
+  assert.equal(
+    elements(unavailable.dom.content).some((node) => hasClass(node, 'count-badge')),
+    false,
+    'unavailable tickets do not render column counts',
+  )
   assert.equal(cardsIn(unavailable.dom.content).length, 0)
 
   const ownerUnavailable = await startPanel({

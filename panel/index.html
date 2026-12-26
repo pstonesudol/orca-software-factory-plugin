@@ -2164,7 +2164,9 @@
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
-          } else if (model.ownerQueueReadable === false) {
+            return null
+          }
+          if (model.ownerQueueReadable === false) {
             var ownerQueueUnavailable = el('div', 'state-message')
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
@@ -2494,7 +2496,9 @@
             } else {
               var boardNode = renderBoardInto(layout, model, prAllowedHosts, stale)
               content.appendChild(layout)
-              if (savedBoardScrollLeft !== null) boardNode.scrollLeft = savedBoardScrollLeft
+              if (boardNode && savedBoardScrollLeft !== null) {
+                boardNode.scrollLeft = savedBoardScrollLeft
+              }
               if (savedBoardScrollTop !== null) {
                 var boardRoot = document.documentElement
                 if (boardRoot) boardRoot.scrollTop = savedBoardScrollTop
