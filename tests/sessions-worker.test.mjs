@@ -45,7 +45,7 @@ function rawStatus(options = {}) {
         mergeMode: 'onApproval',
       },
     ],
-    claims: [
+    claims: options.claims ?? [
       {
         issue: 'ZZ-101',
         title: 'An invented ticket',
@@ -124,7 +124,7 @@ function makeHarness(options = {}) {
               id: 'workspace-secret-id-101',
               kind: 'worktree',
               name: 'zz-101-banner',
-              path: '/Users/example/secret/worktree',
+              path: '/Users/example/orca/workspaces/example-app/zz-101-banner',
               branch: 'factory/ZZ-101',
               hostId: 'local',
             },
@@ -132,7 +132,7 @@ function makeHarness(options = {}) {
               id: 'workspace-secret-id-102',
               kind: 'worktree',
               name: 'zz-102-footer',
-              path: '/Users/example/secret/worktree-2',
+              path: '/Users/example/orca/workspaces/example-app/zz-102-footer',
               branch: 'factory/ZZ-102',
               hostId: 'local',
             },
@@ -154,6 +154,7 @@ function makeHarness(options = {}) {
   const shaped = shapeStatus(
     rawStatus({
       features: options.features === undefined ? ['ticket-detail'] : options.features,
+      ...(options.claims ? { claims: options.claims } : {}),
     }),
   )
   assert.ok(shaped, 'invented status shapes cleanly')
@@ -241,9 +242,9 @@ test('sessions.read validates its input, checks the key and needs the feature', 
   }
   assert.equal(h.detailCalls.length, 0)
 
-  const notFound = await h.call('sessions.read', { issue: 'ZZ-999' })
-  assert.equal(notFound.state, 'not-found')
-  assert.equal(notFound.issue, 'ZZ-999')
+  const noClaim = await h.call('sessions.read', { issue: 'ZZ-999' })
+  assert.equal(noClaim.state, 'no-claim')
+  assert.equal(noClaim.issue, 'ZZ-999')
   assert.equal(h.detailCalls.length, 0)
 
   const missingFeature = makeHarness({ features: null })
@@ -332,7 +333,7 @@ test('session.open validates input and returns one word with no id, name or path
   assertNoSecrets(logLine)
 })
 
-test('session.open re-checks the session and reports ended, missing or unchecked workspace', async (t) => {
+test('session.open re-checks the session and reports ended, unknown, gone, missing or unchecked workspace', async (t) => {
   t.after(() => deactivate())
   let sessions = [
     {
@@ -348,10 +349,19 @@ test('session.open re-checks the session and reports ended, missing or unchecked
   await flush()
   sessions = [{ ...sessions[0], running: 'no' }]
   assert.equal(await ended.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'opened-session-ended')
-  assert.ok(ended.hostCalls.some((call) => call.method === 'workspace.open'))
+  assert.equal(ended.hostCalls.filter((call) => call.method === 'workspace.open').length, 1)
+
+  sessions = [{ ...sessions[0], running: 'unknown' }]
+  assert.equal(await ended.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'opened')
+  assert.equal(ended.hostCalls.filter((call) => call.method === 'workspace.open').length, 2)
 
   sessions = []
-  assert.equal(await ended.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'opened-session-ended')
+  assert.equal(await ended.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'session-not-listed')
+  assert.equal(ended.hostCalls.filter((call) => call.method === 'workspace.open').length, 2)
+
+  const otherDispatch = await ended.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_other_101' })
+  assert.equal(otherDispatch, 'session-not-listed')
+  assert.equal(ended.hostCalls.filter((call) => call.method === 'workspace.open').length, 2)
 
   const missing = makeHarness({
     hostCall(method) {
@@ -389,7 +399,7 @@ test('session.open re-checks the session and reports ended, missing or unchecked
               id: 'id',
               kind: 'worktree',
               name: 'zz-101-banner',
-              path: '/tmp/x',
+              path: '/tmp/example-app/zz-101-banner',
               branch: 'factory/ZZ-101',
               hostId: 'local',
             },
@@ -402,6 +412,166 @@ test('session.open re-checks the session and reports ended, missing or unchecked
   })
   await flush()
   assert.equal(await openRefused.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'unavailable')
+
+  const twoWorkspaces = makeHarness({
+    hostCall(method) {
+      if (method === 'workspace.list') {
+        return Promise.resolve({
+          workspaces: [
+            {
+              id: 'id-1',
+              kind: 'worktree',
+              name: 'zz-101-banner',
+              path: '/tmp/example-app/one',
+              branch: 'factory/ZZ-101',
+              hostId: 'local',
+            },
+            {
+              id: 'id-2',
+              kind: 'worktree',
+              name: 'zz-101-other',
+              path: '/tmp/example-app/two',
+              branch: 'factory/ZZ-101',
+              hostId: 'local',
+            },
+          ],
+          truncated: false,
+        })
+      }
+      return Promise.resolve({ opened: true })
+    },
+  })
+  await flush()
+  assert.equal(
+    await twoWorkspaces.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }),
+    'workspace-ambiguous',
+  )
+  assert.equal(twoWorkspaces.hostCalls.some((call) => call.method === 'workspace.open'), false)
+})
+
+test('a failed or malformed detail read answers read-failed and never claims Orca refused the open', async (t) => {
+  t.after(() => deactivate())
+  const failures = [
+    { state: 'missing-command', reason: 'missing-command', shaped: null },
+    { state: 'bad-output', reason: 'exit-code', shaped: null },
+    { state: 'command-error', reason: 'factory-unreadable', shaped: { schemaVersion: 1, error: { code: 'factory-unreadable' } } },
+    { state: 'ok', reason: null, shaped: { ...detailFor('ZZ-101', []).shaped, sessions: null } },
+  ]
+  for (const failure of failures) {
+    const h = makeHarness({
+      runTicketDetail: () => Promise.resolve({ ...failure, schemaVersion: 1, durationMs: 1 }),
+    })
+    await flush()
+    const read = await h.call('sessions.read', { issue: 'ZZ-101' })
+    if (failure.state === 'ok') {
+      assert.equal(read.state, 'ok')
+      assert.equal(read.sessions, null)
+      assert.equal(read.historyState, 'unknown')
+    } else {
+      assert.equal(read.state, 'read-failed')
+    }
+    assert.equal(
+      await h.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }),
+      'read-failed',
+    )
+    assert.equal(h.hostCalls.some((call) => call.method === 'workspace.open'), false)
+    deactivate()
+  }
+})
+
+test('real exit error codes map to not-found, ambiguous and read-failed', async (t) => {
+  t.after(() => deactivate())
+  const cases = [
+    ['not-found', 'not-found', 'not-found'],
+    ['ambiguous', 'ambiguous', 'ambiguous'],
+    ['factory-unreadable', 'read-failed', 'read-failed'],
+  ]
+  for (const [code, readState, openState] of cases) {
+    const h = makeHarness({
+      runTicketDetail: () =>
+        Promise.resolve({
+          state: 'command-error',
+          reason: code,
+          schemaVersion: 1,
+          durationMs: 1,
+          shaped: {
+            schemaVersion: 1,
+            generatedAt: '2026-01-15T10:00:00Z',
+            issue: null,
+            repository: null,
+            stage: null,
+            sessions: null,
+            sessionsOmitted: null,
+            sessionHistory: { state: 'unknown' },
+            error: { code },
+          },
+        }),
+    })
+    await flush()
+    const read = await h.call('sessions.read', { issue: 'ZZ-101' })
+    assert.equal(read.state, readState)
+    assert.equal(
+      await h.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }),
+      openState,
+    )
+    assert.equal(h.hostCalls.some((call) => call.method === 'workspace.open'), false)
+    deactivate()
+  }
+})
+
+test('two claims with the same ticket key in different repositories read and open nothing', async (t) => {
+  t.after(() => deactivate())
+  const h = makeHarness({
+    claims: [
+      {
+        issue: 'ZZ-101',
+        title: 'An invented ticket in one repository',
+        repository: 'example-app',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: false,
+        workspace: { name: 'zz-101-banner', branch: 'factory/ZZ-101' },
+      },
+      {
+        issue: 'ZZ-101',
+        title: 'An invented ticket in another repository',
+        repository: 'other-app',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: false,
+        workspace: { name: 'zz-101-other', branch: 'factory/ZZ-101' },
+      },
+    ],
+  })
+  await flush()
+  const read = await h.call('sessions.read', { issue: 'ZZ-101' })
+  assert.deepEqual(read, {
+    state: 'ambiguous',
+    issue: 'ZZ-101',
+    sessions: [],
+    sessionsOmitted: 0,
+    historyState: 'unknown',
+    workspaceKnown: false,
+  })
+  assert.equal(await h.call('session.open', { issue: 'ZZ-101', dispatchId: 'ctx_running_101' }), 'ambiguous')
+  assert.equal(h.detailCalls.length, 0)
+  assert.equal(
+    h.hostCalls.some((call) => call.method === 'workspace.list' || call.method === 'workspace.open'),
+    false,
+  )
+})
+
+test('an unreadable history keeps listed sessions and marks unknown', async (t) => {
+  t.after(() => deactivate())
+  const h = makeHarness({
+    runTicketDetail: (call) =>
+      Promise.resolve(detailFor(call.issue, [], { historyState: 'unknown' })),
+  })
+  await flush()
+  const read = await h.call('sessions.read', { issue: 'ZZ-101' })
+  assert.equal(read.state, 'ok')
+  assert.equal(read.historyState, 'unknown')
+  assert.deepEqual(read.sessions, [])
 })
 
 test('detail reads are single flight for one key with a queue depth of one that newer keys supersede', async (t) => {

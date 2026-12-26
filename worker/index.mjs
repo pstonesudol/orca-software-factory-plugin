@@ -201,12 +201,9 @@ export default function activate(orca, deps = {}) {
     )
   }
 
-  function findClaim(snapshot, issue) {
-    if (!snapshot || !Array.isArray(snapshot.claims)) return null
-    for (const claim of snapshot.claims) {
-      if (claim && claim.issue === issue) return claim
-    }
-    return null
+  function findClaims(snapshot, issue) {
+    if (!snapshot || !Array.isArray(snapshot.claims)) return []
+    return snapshot.claims.filter((claim) => claim && claim.issue === issue)
   }
 
   function startDetailEntry(entry) {
@@ -259,6 +256,8 @@ export default function activate(orca, deps = {}) {
   function workspaceKnownFor(claim) {
     return Boolean(
       claim &&
+        typeof claim.repository === 'string' &&
+        claim.repository.length > 0 &&
         claim.workspace &&
         typeof claim.workspace.branch === 'string' &&
         claim.workspace.branch.length > 0 &&
@@ -270,16 +269,20 @@ export default function activate(orca, deps = {}) {
   function sessionsAnswer(stateWord, issue, claim, detail) {
     const workspaceKnown = workspaceKnownFor(claim)
     if (stateWord === 'ok' && detail) {
+      const listed = Array.isArray(detail.sessions)
+      const historyState =
+        listed &&
+        detail.sessionHistory &&
+        typeof detail.sessionHistory.state === 'string'
+          ? detail.sessionHistory.state
+          : 'unknown'
       return {
         state: 'ok',
         issue,
-        sessions: Array.isArray(detail.sessions) ? detail.sessions : [],
+        sessions: listed ? detail.sessions : null,
         sessionsOmitted:
           typeof detail.sessionsOmitted === 'number' ? detail.sessionsOmitted : 0,
-        historyState:
-          detail.sessionHistory && typeof detail.sessionHistory.state === 'string'
-            ? detail.sessionHistory.state
-            : 'unknown',
+        historyState,
         workspaceKnown,
       }
     }
@@ -293,14 +296,30 @@ export default function activate(orca, deps = {}) {
     }
   }
 
+  function errorCodeFor(raw) {
+    if (!raw || !raw.shaped || !raw.shaped.error || typeof raw.shaped.error.code !== 'string') {
+      return null
+    }
+    return raw.shaped.error.code
+  }
+
   function detailStateFor(raw, issue) {
     if (raw.state === 'timed-out') return 'timed-out'
     if (raw.state === 'busy') return 'busy'
-    if (raw.state !== 'ok' || !raw.shaped) return 'unavailable'
-    if (raw.shaped.error && raw.shaped.error.code) {
-      return raw.shaped.error.code === 'not-found' ? 'not-found' : 'unavailable'
+    if (raw.state === 'command-error') {
+      const code = errorCodeFor(raw)
+      if (code === 'not-found') return 'not-found'
+      if (code === 'ambiguous') return 'ambiguous'
+      return 'read-failed'
     }
-    if (raw.shaped.issue !== issue) return 'unavailable'
+    if (raw.state !== 'ok' || !raw.shaped) return 'read-failed'
+    const code = errorCodeFor(raw)
+    if (code) {
+      if (code === 'not-found') return 'not-found'
+      if (code === 'ambiguous') return 'ambiguous'
+      return 'read-failed'
+    }
+    if (raw.shaped.issue !== issue) return 'read-failed'
     return 'ok'
   }
 
@@ -336,12 +355,18 @@ export default function activate(orca, deps = {}) {
       logSessions('sessions.read', answer.state, startedAt)
       return answer
     }
-    const claim = findClaim(snapshot, issue)
-    if (!claim) {
-      const answer = sessionsAnswer('not-found', issue, null, null)
+    const claims = findClaims(snapshot, issue)
+    if (claims.length === 0) {
+      const answer = sessionsAnswer('no-claim', issue, null, null)
       logSessions('sessions.read', answer.state, startedAt)
       return answer
     }
+    if (claims.length > 1) {
+      const answer = sessionsAnswer('ambiguous', issue, null, null)
+      logSessions('sessions.read', answer.state, startedAt)
+      return answer
+    }
+    const claim = claims[0]
     if (!featureSupported(snapshot)) {
       logSessions('sessions.read', 'unsupported', startedAt)
       return { state: 'unsupported' }
@@ -375,12 +400,15 @@ export default function activate(orca, deps = {}) {
       if (!snapshot) {
         answer = 'unavailable'
       } else {
-        const claim = findClaim(snapshot, issue)
-        if (!claim) {
+        const claims = findClaims(snapshot, issue)
+        if (claims.length === 0) {
           answer = 'not-found'
+        } else if (claims.length > 1) {
+          answer = 'ambiguous'
         } else if (!featureSupported(snapshot)) {
           answer = 'unsupported'
         } else {
+          const claim = claims[0]
           const repository = typeof claim.repository === 'string' ? claim.repository : undefined
           const raw = await scheduleDetailRead(issue, () =>
             readDetail({ ...deps, issue, repository }),
@@ -388,36 +416,46 @@ export default function activate(orca, deps = {}) {
           const stateWord = detailStateFor(raw, issue)
           if (stateWord === 'not-found') {
             answer = 'not-found'
+          } else if (stateWord === 'ambiguous') {
+            answer = 'ambiguous'
           } else if (stateWord === 'busy') {
             answer = 'busy'
           } else if (stateWord === 'timed-out') {
             answer = 'timed-out'
           } else if (stateWord !== 'ok') {
-            answer = 'unavailable'
+            answer = 'read-failed'
           } else {
             const detail = raw.shaped
-            const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-            const session = sessions.find(
-              (item) => item && item.dispatchId === requestedDispatchId,
-            )
-            const workspace = claim.workspace && typeof claim.workspace === 'object' ? claim.workspace : {}
-            const branch = typeof workspace.branch === 'string' ? workspace.branch : null
-            const workspaceName = typeof workspace.name === 'string' ? workspace.name : null
-            const opened = await openTicketWorkspace({
-              branch,
-              workspaceName,
-              hostCall: callHost,
-            })
-            if (opened === 'opened') {
-              answer = session && session.running === 'yes' ? 'opened' : 'opened-session-ended'
-            } else if (
-              opened === 'workspace-missing' ||
-              opened === 'workspace-unchecked' ||
-              opened === 'unavailable'
-            ) {
-              answer = opened
+            const sessions = Array.isArray(detail.sessions) ? detail.sessions : null
+            const session =
+              sessions === null
+                ? null
+                : sessions.find((item) => item && item.dispatchId === requestedDispatchId)
+            if (sessions === null) {
+              answer = 'read-failed'
+            } else if (!session) {
+              answer = 'session-not-listed'
             } else {
-              answer = 'unavailable'
+              const workspace =
+                claim.workspace && typeof claim.workspace === 'object' ? claim.workspace : {}
+              const branch = typeof workspace.branch === 'string' ? workspace.branch : null
+              const opened = await openTicketWorkspace({
+                branch,
+                repository: typeof claim.repository === 'string' ? claim.repository : null,
+                hostCall: callHost,
+              })
+              if (opened === 'opened') {
+                answer = session.running === 'no' ? 'opened-session-ended' : 'opened'
+              } else if (
+                opened === 'workspace-missing' ||
+                opened === 'workspace-unchecked' ||
+                opened === 'workspace-ambiguous' ||
+                opened === 'unavailable'
+              ) {
+                answer = opened
+              } else {
+                answer = 'unavailable'
+              }
             }
           }
         }
