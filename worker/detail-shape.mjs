@@ -23,11 +23,11 @@ export function shapeTicketDetail(raw) {
   const historyState = enumOf(['complete', 'incomplete', 'unknown'])
   const errorCode = enumOf(['factory-unreadable', 'not-found', 'ambiguous'])
 
-  const sessions = Array.isArray(raw.sessions)
-    ? raw.sessions
-        .filter(isPlainObject)
-        .slice(0, 20)
-        .map((session) => ({
+  const allSessions = Array.isArray(raw.sessions) ? raw.sessions.filter(isPlainObject) : null
+  const sessions =
+    allSessions === null
+      ? null
+      : allSessions.slice(0, 20).map((session) => ({
           dispatchId: dispatchId(session.dispatchId),
           role: slug(session.role),
           stage: slug(session.stage),
@@ -35,7 +35,10 @@ export function shapeTicketDetail(raw) {
           startedAt: isoTimestamp(session.startedAt),
           running: running(session.running),
         }))
-    : null
+  const cut = allSessions === null ? 0 : allSessions.length - sessions.length
+  const omittedRaw = smallInt(raw.sessionsOmitted)
+  const omitted =
+    omittedRaw === null ? (cut > 0 ? cut : null) : smallInt(omittedRaw + cut)
 
   const historyRaw = isPlainObject(raw.sessionHistory) ? raw.sessionHistory : null
   const errorRaw = isPlainObject(raw.error) ? raw.error : null
@@ -48,7 +51,7 @@ export function shapeTicketDetail(raw) {
     repository: slug(raw.repository),
     stage: slug(raw.stage),
     sessions,
-    sessionsOmitted: smallInt(raw.sessionsOmitted),
+    sessionsOmitted: omitted,
     sessionHistory: {
       state: (historyRaw ? historyState(historyRaw.state) : null) ?? 'unknown',
     },

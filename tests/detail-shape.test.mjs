@@ -95,6 +95,16 @@ test('sessions are capped at 20 and bad fields become null', () => {
     sessions: many,
   })
   assert.equal(capped.sessions.length, 20)
+  assert.equal(capped.sessionsOmitted, 5)
+
+  const extraOmitted = shapeTicketDetail({
+    schemaVersion: 1,
+    issue: 'ZZ-101',
+    sessions: many,
+    sessionsOmitted: 2,
+  })
+  assert.equal(extraOmitted.sessions.length, 20)
+  assert.equal(extraOmitted.sessionsOmitted, 7)
 
   const shaped = shapeTicketDetail({
     schemaVersion: 1,
