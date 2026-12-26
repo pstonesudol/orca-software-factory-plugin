@@ -4757,6 +4757,209 @@ test('a queue entry without a claim that the status bar does not count stays in 
   }
 })
 
+test('every claim status and owner queue combination keeps its board column, status word and note', async () => {
+  const statusRows = [
+    { status: 'working', stage: 'dev', column: 'building', word: 'Working' },
+    { status: 'at-risk', stage: 'qa', column: 'checking', word: 'At risk' },
+    { status: 'stuck', stage: 'dev', column: 'building', word: 'Stuck' },
+    { status: 'merging', stage: 'merging', column: 'merging', word: 'Merging' },
+    { status: 'waiting-reviews', stage: 'review', column: 'checking', word: 'Waiting for review' },
+    {
+      status: 'waiting-other-work',
+      stage: 'spec',
+      column: 'planning',
+      word: 'Waiting for other work',
+    },
+    {
+      status: 'needs-you-approve-merge',
+      stage: 'awaiting-approval',
+      column: 'merging',
+      word: 'Approve the merge',
+      inferredOwner: true,
+    },
+    {
+      status: 'needs-you-decision',
+      stage: 'awaiting-approval',
+      column: 'merging',
+      word: 'Needs a decision',
+      inferredOwner: true,
+    },
+    {
+      status: 'needs-you-gave-up',
+      stage: 'dev',
+      column: 'building',
+      word: 'Stopped, needs you',
+      inferredOwner: true,
+    },
+    { status: 'requeued', stage: 'fix', column: 'building', word: 'Requeued' },
+    { status: 'done', stage: 'done', column: 'other', word: 'Done' },
+    { status: 'mystery-status', stage: 'dev', column: 'other', word: 'Unknown' },
+    { status: null, stage: 'dev', column: 'other', word: 'Unknown' },
+  ]
+  const queueVariants = [null, 'decision', 'approve-merge']
+  const cases = []
+  let index = 0
+  for (const row of statusRows) {
+    for (const needsOwner of [false, true]) {
+      for (const queueType of queueVariants) {
+        index += 1
+        const key = 'C-' + String(index).padStart(2, '0')
+        const counted = needsOwner === true
+        const expectedColumn = counted
+          ? 'needs-you'
+          : row.status === 'done' && queueType === null
+            ? null
+            : row.column
+        cases.push({
+          key,
+          claim: claim({
+            issue: key,
+            title: 'Invented ticket ' + key,
+            stage: row.stage,
+            status: row.status,
+            needsOwner,
+          }),
+          queue:
+            queueType === null
+              ? null
+              : { type: queueType, issue: key, title: null, since: null, url: null },
+          expectedColumn,
+          expectedWord: row.word,
+          expectedNote: !counted && (row.inferredOwner === true || queueType !== null),
+        })
+      }
+    }
+  }
+  const queueOnly = [
+    { key: 'Q-DEC', type: 'decision', word: 'Needs a decision' },
+    { key: 'Q-APR', type: 'approve-merge', word: 'Approve the merge' },
+    { key: 'Q-HUM', type: 'needs-human', word: 'Needs you' },
+    { key: 'Q-NIL', type: null, word: 'Needs you' },
+  ]
+  for (const item of queueOnly) {
+    cases.push({
+      key: item.key,
+      claim: null,
+      queue: { type: item.type, issue: item.key, title: 'Invented queue ' + item.key, since: null, url: null },
+      expectedColumn: 'other',
+      expectedWord: item.word,
+      expectedNote: true,
+    })
+  }
+
+  const snapshot = baseSnapshot({
+    claims: cases.filter((item) => item.claim).map((item) => item.claim),
+    ownerQueue: cases.filter((item) => item.queue).map((item) => item.queue),
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const columnKeys = model.columns.flatMap((column) => column.tickets.map((ticket) => ticket.key))
+  assert.equal(columnKeys.length, model.activeAfterFilter)
+  assert.equal(new Set(columnKeys).size, columnKeys.length)
+  const modelTickets = new Map()
+  for (const column of model.columns) {
+    for (const ticket of column.tickets) modelTickets.set(ticket.key, { column: column.key, ticket })
+  }
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const rendered = new Map()
+  for (const column of boardColumns(wide.dom.content)) {
+    const columnKey = column.getAttribute('data-column')
+    for (const card of cardsIn(column)) {
+      const top = elements(card).find((node) => hasClass(node, 'card-top'))
+      const key = top && top.firstChild ? top.firstChild.textContent : null
+      assert.ok(key, 'card shows its key')
+      assert.equal(rendered.has(key), false, `card ${key} appears once`)
+      rendered.set(key, { column: columnKey, card })
+    }
+  }
+  for (const item of cases) {
+    if (item.expectedColumn === null) {
+      assert.equal(rendered.has(item.key), false, `${item.key} is not active`)
+      assert.equal(modelTickets.has(item.key), false, `${item.key} is not in the model columns`)
+      continue
+    }
+    const modelEntry = modelTickets.get(item.key)
+    assert.ok(modelEntry, `${item.key} is in the model columns`)
+    assert.equal(modelEntry.column, item.expectedColumn, `${item.key} model column`)
+    assert.equal(modelEntry.ticket.word, item.expectedWord, `${item.key} model status word`)
+    const found = rendered.get(item.key)
+    assert.ok(found, `${item.key} appears on the board`)
+    assert.equal(found.column, item.expectedColumn, `${item.key} column`)
+    const words = elements(found.card).filter((node) => hasClass(node, 'status-word'))
+    const mainWords = words.filter((node) => !hasClass(node, 'owner-note'))
+    assert.equal(mainWords.length, 1, `${item.key} has one status word`)
+    assert.equal(mainWords[0].textContent, item.expectedWord, `${item.key} status word`)
+    const notes = words.filter((node) => hasClass(node, 'owner-note'))
+    assert.equal(notes.length, item.expectedNote ? 1 : 0, `${item.key} owner note presence`)
+    if (item.expectedNote) {
+      assert.equal(notes[0].textContent, 'Needs the owner', `${item.key} owner note text`)
+    }
+  }
+  assert.equal(rendered.size, cases.filter((item) => item.expectedColumn !== null).length)
+})
+
+test('the side panel keeps its list words and shows no Needs the owner note', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'SP-STUCK',
+        title: 'Invented stuck ticket',
+        stage: 'dev',
+        status: 'stuck',
+        needsOwner: false,
+      }),
+      claim({
+        issue: 'SP-INFERRED',
+        title: 'Invented inferred ticket',
+        stage: 'awaiting-approval',
+        status: 'needs-you-decision',
+        needsOwner: false,
+      }),
+    ],
+    ownerQueue: [
+      { type: 'needs-human', issue: 'SP-STUCK', title: null, since: null, url: null },
+      { type: 'decision', issue: 'Q-ONLY', title: 'Invented queue only ticket', since: null, url: null },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(boardIn(panel.dom.content), undefined)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'owner-note')), false)
+  assert.doesNotMatch(panel.dom.content.textContent, /Needs the owner/)
+  const words = {}
+  for (const key of ['SP-STUCK', 'SP-INFERRED', 'Q-ONLY']) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `panel card for ${key}`)
+    const statusWords = elements(card).filter((node) => hasClass(node, 'status-word'))
+    assert.equal(statusWords.length, 1, `panel card ${key} has one status word`)
+    words[key] = statusWords[0].textContent
+  }
+  assert.deepEqual(words, {
+    'SP-STUCK': 'Needs you',
+    'SP-INFERRED': 'Needs a decision',
+    'Q-ONLY': 'Needs a decision',
+  })
+  assert.deepEqual(
+    elements(panel.dom.content)
+      .filter((node) => node.tagName === 'H2')
+      .map((node) => node.textContent),
+    ['Needs you'],
+  )
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const building = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'building',
+  )
+  assert.ok(building)
+  const stuckCard = cardByKey(building, 'SP-STUCK')
+  assert.ok(stuckCard)
+  assert.deepEqual(
+    elements(stuckCard)
+      .filter((node) => hasClass(node, 'status-word'))
+      .map((node) => node.textContent),
+    ['Stuck', 'Needs the owner'],
+  )
+})
+
 test('wide tab renders board columns with headings, counts, empty column text and no drag attributes', async () => {
   const snapshot = baseSnapshot({
     claims: [

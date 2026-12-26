@@ -977,6 +977,13 @@
           return vmIsText(status) && Object.prototype.hasOwnProperty.call(STATUS_WORDS, status)
         }
 
+        function boardWordForTicket(ticket) {
+          var t = ticket && typeof ticket === 'object' ? ticket : null
+          if (!t) return 'Unknown'
+          if (vmIsText(t.claimWord)) return t.claimWord
+          return t.word
+        }
+
         function columnForTicket(ticket) {
           var t = ticket && typeof ticket === 'object' ? ticket : null
           if (!t) return 'other'
@@ -1332,6 +1339,7 @@
               group: groupKey,
               status: vmIsText(claim.status) ? claim.status : null,
               word: wordForClaim(claim),
+              claimWord: wordForClaim(claim),
               roleLine: roleLine(claim),
               needsOwner: groupKey === 'needs-you',
               ownerCounted: claim.needsOwner === true,
@@ -1409,6 +1417,7 @@
               group: 'needs-you',
               status: vmIsText(item.type) ? item.type : null,
               word: queueWord(item.type),
+              claimWord: null,
               roleLine: 'No one is working on it',
               needsOwner: true,
               ownerCounted: false,
@@ -1457,7 +1466,12 @@
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
             buckets[def.key].forEach(function (ticket) {
-              columnBuckets[columnForTicket(ticket)].push(ticket)
+              var boardTicket = {}
+              Object.keys(ticket).forEach(function (name) {
+                boardTicket[name] = ticket[name]
+              })
+              boardTicket.word = boardWordForTicket(ticket)
+              columnBuckets[columnForTicket(ticket)].push(boardTicket)
             })
           })
           var columns = COLUMN_DEFS.map(function (def) {
@@ -2008,10 +2022,10 @@
           if (isText(text)) content.appendChild(el('p', 'muted small footer', text))
         }
 
-        function renderTicketList(group, prAllowedHosts, stale) {
+        function renderTicketList(group, prAllowedHosts, stale, options) {
           var list = el('ul', 'tickets' + (stale ? ' muted' : ''))
           group.tickets.forEach(function (ticket) {
-            list.appendChild(renderTicket(ticket, group, prAllowedHosts))
+            list.appendChild(renderTicket(ticket, group, prAllowedHosts, options))
           })
           return list
         }
@@ -2023,7 +2037,8 @@
           return null
         }
 
-        function renderTicket(ticket, group, prAllowedHosts) {
+        function renderTicket(ticket, group, prAllowedHosts, options) {
+          var opts = options && typeof options === 'object' ? options : {}
           var selected = ticket.selectable === true && ticket.key === selectedKey
           var cardGroupKey = isText(ticket.group) ? ticket.group : group.key
           var cardTone = groupToneFor(cardGroupKey)
@@ -2055,8 +2070,10 @@
           var wordClass = 'status-word'
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
-          top.appendChild(el('span', wordClass, ticket.word))
-          if (ticket.needsOwner === true && ticket.ownerCounted !== true) {
+          top.appendChild(
+            el('span', wordClass, opts.board === true ? boardWordForTicket(ticket) : ticket.word),
+          )
+          if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
             top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
           }
           top.appendChild(el('p', 'role-line', ticket.roleLine))
@@ -2197,6 +2214,7 @@
                   { key: column.key, tickets: column.tickets, tone: null },
                   prAllowedHosts,
                   stale,
+                  { board: true },
                 ),
               )
             }
