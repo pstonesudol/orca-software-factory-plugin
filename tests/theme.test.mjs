@@ -273,6 +273,27 @@ test('focus outlines and card hover borders reach at least 3 to 1 against all fo
   }
 })
 
+test('the panel defines no unused --sf-* token except the documented --sf-mono family', () => {
+  // --sf-mono is the reserved monospace family; it stays defined even though no rule reads it yet.
+  const allowedUnused = ['--sf-mono']
+  const light = declarations(tokenBlock(styleSource, ':root'))
+  const dark = declarations(tokenBlock(styleSource, 'html.dark'))
+  const sfLight = Object.keys(light).filter((name) => name.startsWith('--sf-'))
+  const sfDark = Object.keys(dark).filter((name) => name.startsWith('--sf-'))
+  assert.deepEqual(sfDark.sort(), sfLight.sort())
+  assert.doesNotMatch(styleSource, /--sf-ring/)
+  const isRead = (name) =>
+    html.includes(`var(${name})`) || html.includes(`var(${name},`)
+  for (const name of sfLight) {
+    if (allowedUnused.includes(name)) continue
+    assert.ok(isRead(name), `${name} is defined but never read`)
+  }
+  for (const name of allowedUnused) {
+    assert.ok(sfLight.includes(name), `${name} is still defined in :root`)
+    assert.ok(!isRead(name), `${name} is no longer unused, remove it from the allow-list`)
+  }
+})
+
 function splitSelectorList(text) {
   const parts = []
   let depth = 0
