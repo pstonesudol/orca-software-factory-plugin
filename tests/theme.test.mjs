@@ -752,6 +752,7 @@ function scenarioElements() {
     }
 
     const content = node('main', [], body)
+    const panelBoard = node('div', ['panel-board'], content)
     const details = node('div', ['details'], content)
     add(`${prefix}details meta`, node('p', ['details-meta'], details))
     add(`${prefix}details title`, node('h2', ['details-title'], details))
@@ -765,9 +766,14 @@ function scenarioElements() {
     add(`${prefix}earlier total`, node('p', ['earlier-total'], details))
     add(`${prefix}role note`, node('p', ['muted', 'small', 'role-note'], details))
     add(`${prefix}workspace line`, node('p', [], details))
-    const board = node('div', ['board'], content)
+    const board = node('div', ['board'], panelBoard)
     const boardColumn = node('section', ['board-column', 'board-column-planning'], board)
-    add(`${prefix}board column heading`, node('h2', ['column-heading'], boardColumn))
+    add(`${prefix}board column heading`, node('h2', ['column-heading'], boardColumn, {
+      attrs: { tabindex: '-1', 'data-focus-heading': '', 'data-focus-id': 'column-heading|planning' },
+    }))
+    add(`${prefix}panel board group heading`, node('h2', ['group-heading'], panelBoard, {
+      attrs: { tabindex: '-1', 'data-focus-heading': '', 'data-focus-id': 'group-heading|working' },
+    }))
     add(`${prefix}board column count badge`, node('span', ['count-badge'], boardColumn))
     add(`${prefix}board column empty text`, node('p', ['column-empty', 'muted', 'small'], boardColumn))
     add(`${prefix}board column note`, node('p', ['column-note', 'muted', 'small'], boardColumn))
@@ -984,6 +990,9 @@ test('wide layout uses one full width region and board columns keep readable tok
   assert.match(wide, /grid-template-columns:\s*minmax\(0,\s*1fr\)/)
   assert.doesNotMatch(wide, /minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/)
   assert.match(wide, /width:\s*100%/)
+  const panelBoard = tokenBlock(styleSource, '.panel-board {')
+  assert.match(panelBoard, /width:\s*100%/)
+  assert.match(panelBoard, /min-width:\s*0/)
   const board = tokenBlock(styleSource, '.board {')
   assert.match(board, /display:\s*grid/)
   assert.match(board, /grid-auto-flow:\s*column/)
