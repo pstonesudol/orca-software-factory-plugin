@@ -56,10 +56,23 @@ function ownerDataComplete(claims) {
   })
 }
 
-function countText(prefix, snapshot, needsOwner) {
+function countText(prefix, snapshot, needsOwner, atLeast) {
   const { slotsUsed, slots } = snapshot.limits
   const verb = needsOwner === 1 ? 'needs' : 'need'
-  return `${prefix} ${slotsUsed}/${slots}, ${needsOwner} ${verb} you`
+  const qualifier = atLeast === true ? 'at least ' : ''
+  return `${prefix} ${slotsUsed}/${slots}, ${qualifier}${needsOwner} ${verb} you`
+}
+
+function ownerNeedsInfo(snapshot) {
+  const needs = isPlainObject(snapshot.ownerNeeds) ? snapshot.ownerNeeds : null
+  if (!needs) return { present: false, state: null, count: null, countKnown: null }
+  return {
+    present: true,
+    state: typeof needs.state === 'string' ? needs.state : null,
+    countKnown: typeof needs.countKnown === 'boolean' ? needs.countKnown : null,
+    count:
+      Number.isSafeInteger(needs.count) && needs.count >= 0 ? needs.count : null,
+  }
 }
 
 function timeText(value) {
@@ -71,14 +84,15 @@ export function statusBarItemFor(payload, now) {
   const snapshot = isPlainObject(data.snapshot) ? data.snapshot : null
 
   if (data.state === 'ok' && usableSnapshot(snapshot)) {
-    if (!ownerDataComplete(snapshot.claims)) {
+    const needsInfo = ownerNeedsInfo(snapshot)
+    if (!ownerDataComplete(snapshot.claims) || needsInfo.countKnown === false) {
       return item(
         'Factory status incomplete',
         'warning',
         'Software Factory status is incomplete; owner data is missing',
       )
     }
-    const needsOwner = needsOwnerCount(snapshot.claims)
+    const needsOwner = needsInfo.count !== null ? needsInfo.count : needsOwnerCount(snapshot.claims)
     const generatedAt = snapshot.generatedAt
     const generatedMs = typeof generatedAt === 'string' ? Date.parse(generatedAt) : Number.NaN
     const fresh =
@@ -89,10 +103,14 @@ export function statusBarItemFor(payload, now) {
 
     if (fresh) {
       const readAt = timeText(data.readAt) ?? generatedAt
+      const atLeast = needsInfo.state === 'unreadable'
+      let tooltip = `Software Factory status read at ${readAt}; the number counts tickets and questions that need you`
+      if (needsInfo.state === 'unreadable') tooltip += '; questions could not be read'
+      else if (needsInfo.state === 'unsupported') tooltip += '; questions are not counted'
       return item(
-        countText('Factory', snapshot, needsOwner),
+        countText('Factory', snapshot, needsOwner, atLeast),
         needsOwner > 0 ? 'warning' : 'neutral',
-        `Software Factory status read at ${readAt}`,
+        tooltip,
       )
     }
 
