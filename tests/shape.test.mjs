@@ -663,6 +663,18 @@ test('reviewText hides absolute paths under known roots but keeps relative paths
     '(/tmp/x)',
     'at:/private/tmp/x',
     '/var/log/a',
+    '//Users/alex/secret.txt',
+    '++/Users/alex/secret.txt',
+    '--/Users/alex/secret.txt',
+    '_/Users/alex/secret.txt_',
+    '**/Users/alex/secret.txt**',
+    '`/home/dev/x`',
+    '/users/alex/secret.txt',
+    '/Users//alex/x',
+    '--- a/Users/alex/x',
+    '+++ b/home/dev/x',
+    '>/tmp/out.log',
+    '@/Users/alex/x',
   ]
   for (const value of hide) {
     assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
@@ -681,9 +693,17 @@ test('reviewText hides absolute paths under known roots but keeps relative paths
     'my-lib/home/x.ts',
     './home/x',
     '../private/x',
+    'Dockerfile: pin the base image',
+    'Regex \\d+ misses negative numbers',
+    'Regex:\\d+ is wrong',
+    'Do not write "\\\\d+" here',
   ]
   for (const value of keep) {
     assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+  const uncHide = ['\\\\server\\share\\x', 'see \\\\nas01\\work$']
+  for (const value of uncHide) {
+    assert.equal(reviewText(value, 200), null, `expected UNC drop for ${JSON.stringify(value)}`)
   }
 })
 

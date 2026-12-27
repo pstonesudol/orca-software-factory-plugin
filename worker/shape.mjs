@@ -76,8 +76,8 @@ function hasUnsafePath(value) {
 
 const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\//
 const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9+.-])file:\//i
-const REVIEW_LOCAL_ROOT = /(?:^|[^A-Za-z0-9_.+\/-])(?:[+-]|--?[A-Za-z][A-Za-z0-9_-]*)?\/(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)\/[^\s\/]/
-const REVIEW_WINDOWS_UNC = /\\\\/
+const REVIEW_LOCAL_ROOT = /(?:(?<![A-Za-z0-9.])|(?<=(?:^|[^A-Za-z0-9_.\/-])(?:--?[A-Za-z][A-Za-z0-9_-]*|[ab])))\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)\/+[^\s\/]/i
+const REVIEW_WINDOWS_UNC = /\\{2,}[A-Za-z0-9._$-]{2,}\\+[A-Za-z0-9_$]/
 const REVIEW_WINDOWS_DRIVE = /(^|[^A-Za-z])[A-Za-z]:[\\/]/
 
 function hasLocalPath(value) {

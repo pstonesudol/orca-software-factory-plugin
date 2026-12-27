@@ -660,6 +660,12 @@ test('review prose drops flag, diff marker, extra root, forward-slash drive and 
     '/root/.ssh/id_rsa',
     'D:/work/secret.txt',
     '\\/Users\\/alex',
+    '//Users/alex/secret.txt',
+    '++/Users/alex/secret.txt',
+    '--/Users/alex/secret.txt',
+    '_/Users/alex/secret.txt_',
+    '/users/alex/secret.txt',
+    'see \\\\nas01\\work$',
   ]
   for (const value of blocked) {
     const review = shapeReview({
@@ -679,7 +685,13 @@ test('review prose drops flag, diff marker, extra root, forward-slash drive and 
 })
 
 test('review prose keeps a route and Regex prose while still dropping a real drive path', () => {
-  for (const value of ['/api/users returns 500 on an empty id', 'Regex:\\d+ is wrong']) {
+  for (const value of [
+    '/api/users returns 500 on an empty id',
+    'Regex:\\d+ is wrong',
+    'Regex \\d+ misses negative numbers',
+    'Dockerfile: pin the base image',
+    'Do not write "\\\\d+" here',
+  ]) {
     const review = shapeReview({
       findings: [finding({ text: value, answer: value, note: value })],
     })
