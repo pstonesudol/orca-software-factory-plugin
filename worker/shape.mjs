@@ -81,8 +81,6 @@ const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9._$-]/
 const OPENING = /^["'`(<{*]+/
 const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
-const REVIEW_WINDOWS_DRIVE =
-  /(^|[^A-Za-z])[A-Za-z]:[\\/]|(?:^|[^A-Za-z0-9])-+[A-Za-z][A-Za-z0-9._-]*:[\\/]/
 
 // Anything that is not clearly a relative path or an /api route counts as a local path.
 function continuesSafePath(prefix) {
@@ -126,6 +124,50 @@ function isDigit(char) {
   return char >= '0' && char <= '9'
 }
 
+function codeIsLetter(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function codeIsAlnum(code) {
+  return codeIsLetter(code) || (code >= 48 && code <= 57)
+}
+
+function codeIsDriveName(code) {
+  return codeIsAlnum(code) || code === 46 || code === 95 || code === 45
+}
+
+function codeIsSlash(code) {
+  return code === 47 || code === 92
+}
+
+// Matches the old
+// /(^|[^A-Za-z])[A-Za-z]:[\\/]|(?:^|[^A-Za-z0-9])-+[A-Za-z][A-Za-z0-9._-]*:[\\/]/
+// rule without backtracking over long hyphen runs or long name runs.
+function hasWindowsDrive(value) {
+  for (let colon = value.indexOf(':'); colon !== -1; colon = value.indexOf(':', colon + 1)) {
+    if (!codeIsSlash(value.charCodeAt(colon + 1))) continue
+    if (colon >= 1 && codeIsLetter(value.charCodeAt(colon - 1))) {
+      if (colon === 1 || !codeIsLetter(value.charCodeAt(colon - 2))) return true
+    }
+    let start = colon
+    while (start > 0 && codeIsDriveName(value.charCodeAt(start - 1))) start--
+    for (let i = start; i < colon; ) {
+      if (value.charCodeAt(i) !== 45) {
+        i++
+        continue
+      }
+      let end = i + 1
+      while (end < colon && value.charCodeAt(end) === 45) end++
+      if (end < colon && codeIsLetter(value.charCodeAt(end))) {
+        const before = i === 0 ? -1 : value.charCodeAt(i - 1)
+        if (before === -1 || !codeIsAlnum(before) || end - i >= 2) return true
+      }
+      i = end
+    }
+  }
+  return false
+}
+
 // Matches the old /(^|[^A-Za-z0-9])[A-Za-z][A-Za-z0-9+.-]*:\/\// rule in
 // one pass over the string so repeated scheme fragments stay linear.
 function hasUrlScheme(value) {
@@ -150,7 +192,7 @@ function hasLocalPath(value) {
   if (hasLocalRoot(normalized)) return true
   if (normalized.includes('~/')) return true
   if (REVIEW_WINDOWS_UNC.test(value)) return true
-  if (REVIEW_WINDOWS_DRIVE.test(normalized)) return true
+  if (hasWindowsDrive(normalized)) return true
   return false
 }
 
