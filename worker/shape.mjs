@@ -80,7 +80,7 @@ const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|op
 const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9:])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
 const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9_$]/
 const OPENING = /^["'`(<{*]+/
-const API_ROUTE = /^\/api(?:\/[A-Za-z0-9_.{}-]+)*$/
+const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
 const REVIEW_WINDOWS_DRIVE = /(^|[^A-Za-z])[A-Za-z]:[\\/]/
 
@@ -88,7 +88,8 @@ const REVIEW_WINDOWS_DRIVE = /(^|[^A-Za-z])[A-Za-z]:[\\/]/
 function continuesSafePath(prefix) {
   const start = prefix.replace(OPENING, '')
   if (API_ROUTE.test(start)) return true
-  if (start === '' || /^[ab]$/.test(start) || /^\[[0-9;]*m/.test(start)) return false
+  if (start === '' || /^[ab]$/.test(start)) return false
+  if (/\[[0-9;]*m/.test(start) || start.startsWith('[')) return false
   return start.split('/').every((part) => !part.startsWith('-') && RELATIVE_SEGMENT.test(part))
 }
 
