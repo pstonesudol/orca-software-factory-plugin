@@ -504,6 +504,79 @@
       .card.selected .status-word:not(.tone-owner):not(.tone-alert) {
         color: var(--sf-hover-text);
       }
+      .merge-line {
+        margin: 0 0 6px;
+      }
+      .merge-line-repo {
+        margin: 6px 0 2px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-muted);
+      }
+      .merge-line-message {
+        margin: 2px 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-muted);
+      }
+      .column-note {
+        margin: 0 0 4px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-muted);
+      }
+      .place,
+      .waiting {
+        font-size: 11px;
+        color: var(--sf-muted);
+      }
+      .card-merge-line {
+        margin: 0;
+      }
+      .card .place,
+      .card .waiting,
+      .card .merge-line-repo,
+      .card .merge-line-message:not(.merge-line-unknown),
+      .card .column-note:not(.merge-line-unknown) {
+        color: var(--sf-card-muted);
+      }
+      .card:hover .place,
+      .card.selected .place,
+      .card:hover .waiting,
+      .card.selected .waiting,
+      .card:hover .merge-line-repo,
+      .card.selected .merge-line-repo,
+      .card:hover .merge-line-message:not(.merge-line-unknown),
+      .card.selected .merge-line-message:not(.merge-line-unknown),
+      .card:hover .column-note:not(.merge-line-unknown),
+      .card.selected .column-note:not(.merge-line-unknown) {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .tickets .card .place,
+      body.stale-data .tickets .card .waiting,
+      body.stale-data .tickets .card .merge-line-repo,
+      body.stale-data .tickets .card .merge-line-message:not(.merge-line-unknown),
+      body.stale-data .tickets .card .column-note:not(.merge-line-unknown) {
+        color: var(--sf-card-muted);
+      }
+      body.stale-data .tickets .card:hover .place,
+      body.stale-data .tickets .card:hover .waiting,
+      body.stale-data .tickets .card.selected .place,
+      body.stale-data .tickets .card.selected .waiting,
+      body.stale-data .tickets .card:hover .merge-line-repo,
+      body.stale-data .tickets .card.selected .merge-line-repo,
+      body.stale-data .tickets .card:hover .merge-line-message:not(.merge-line-unknown),
+      body.stale-data .tickets .card.selected .merge-line-message:not(.merge-line-unknown),
+      body.stale-data .tickets .card:hover .column-note:not(.merge-line-unknown),
+      body.stale-data .tickets .card.selected .column-note:not(.merge-line-unknown) {
+        color: var(--sf-hover-text);
+      }
+      .merge-line-unknown,
+      .merge-line-message.merge-line-unknown,
+      .column-note.merge-line-unknown {
+        color: var(--sf-warn);
+      }
       .wide-tab-row {
         display: flex;
         flex-wrap: wrap;
@@ -1166,6 +1239,31 @@
           return hours + ' h ' + minutes + ' m'
         }
 
+        function mergeLineMessage(mergeLine) {
+          var line = mergeLine && typeof mergeLine === 'object' ? mergeLine : null
+          if (!line || line.supported !== true) {
+            return { text: 'Update the factory to use this', tone: 'muted' }
+          }
+          if (line.readable !== true) {
+            return { text: 'The merge line could not be read', tone: 'unknown' }
+          }
+          var entries = Array.isArray(line.entries) ? line.entries : []
+          var mergingCount = typeof line.mergingCount === 'number' ? line.mergingCount : 0
+          if (entries.length === 0 || mergingCount === 0) {
+            return { text: 'Nothing is merging', tone: 'muted' }
+          }
+          return { text: null, tone: null }
+        }
+
+        function mergeWaitingText(waitingSince, generatedAt) {
+          var sinceMs = vmTimeMs(waitingSince)
+          var generatedMs = vmTimeMs(generatedAt)
+          if (sinceMs === null || generatedMs === null) return 'Waiting time unknown'
+          var duration = vmDuration(generatedMs - sinceMs)
+          if (duration === null) return 'Waiting time unknown'
+          return 'waiting ' + duration
+        }
+
         function vmRoleStarts(snapshot, key) {
           var starts = {}
           if (!vmIsText(key)) return starts
@@ -1333,6 +1431,25 @@
           return 'Needs you'
         }
 
+        function mergeClaimPrLink(claim, entryPr) {
+          if (!claim || !vmIsText(claim.prUrl)) return null
+          if (entryPr === null || entryPr === undefined) return null
+          if (claim.prNumber !== null && claim.prNumber !== undefined) {
+            return claim.prNumber === entryPr ? claim.prUrl : null
+          }
+          var url = claim.prUrl
+          var query = url.indexOf('?')
+          if (query !== -1) url = url.slice(0, query)
+          var hash = url.indexOf('#')
+          if (hash !== -1) url = url.slice(0, hash)
+          while (url.length > 0 && url.charAt(url.length - 1) === '/') {
+            url = url.slice(0, -1)
+          }
+          var slash = url.lastIndexOf('/')
+          if (slash === -1) return null
+          return url.slice(slash + 1) === String(entryPr) ? claim.prUrl : null
+        }
+
         function buildViewModel(snapshot, repoFilter) {
           var snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
           var repositories = Array.isArray(snap.repositories) ? snap.repositories : []
@@ -1371,6 +1488,7 @@
 
           var activeBeforeFilter = 0
           var activeIssueKeys = {}
+          var countedQueueBeforeIssues = {}
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object') return
             if (groupForClaim(claim) === 'done') return
@@ -1395,10 +1513,12 @@
               })
               if (matchingDone) {
                 activeBeforeFilter += 1
+                if (issue) countedQueueBeforeIssues[issue] = true
                 return
               }
             }
             activeBeforeFilter += 1
+            if (issue) countedQueueBeforeIssues[issue] = true
           })
 
           var claimIssueKeys = {}
@@ -1409,6 +1529,7 @@
             }
           })
 
+          var claimTicketList = []
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object') return
             if (filter && claim.repository !== filter) return
@@ -1452,6 +1573,7 @@
               hasWorker: !!(claim.worker && vmIsText(claim.worker.role)),
             }
             buckets[groupKey].push(ticket)
+            claimTicketList.push(ticket)
             if (vmIsText(claim.issue)) claimTickets[claim.issue] = ticket
             if (step) {
               var stepEntry = stepByName[step]
@@ -1459,6 +1581,130 @@
               stepEntry.count += 1
             }
           })
+
+          var mergeLineFeatures = Array.isArray(snap.features) ? snap.features : []
+          var mergeLineSupported =
+            mergeLineFeatures.indexOf('merge-line') !== -1 || Array.isArray(snap.mergeLine)
+          var mergeLineReadable = mergeLineSupported && Array.isArray(snap.mergeLine)
+          var rawMergeLine = mergeLineReadable ? snap.mergeLine : []
+          var mergeRepositoryTotals = {}
+          var rawMergeIssueCounts = {}
+          rawMergeLine.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var repo = vmIsText(item.repository) ? item.repository : null
+            var totalKey = repo === null ? '\u0000null' : 'r:' + repo
+            mergeRepositoryTotals[totalKey] = (mergeRepositoryTotals[totalKey] || 0) + 1
+            if (vmIsText(item.issue)) {
+              rawMergeIssueCounts[item.issue] = (rawMergeIssueCounts[item.issue] || 0) + 1
+            }
+          })
+          var mergeEntries = []
+          var shownEntryClaims = []
+          var mergeHiddenByFilter = 0
+          rawMergeLine.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var repository = vmIsText(item.repository) ? item.repository : null
+            var totalKey = repository === null ? '\u0000null' : 'r:' + repository
+            var hasRealKey = vmIsText(item.issue)
+            var key = hasRealKey ? item.issue : 'Unknown'
+            var matchedClaim = null
+            if (hasRealKey) {
+              for (var claimIndex = 0; claimIndex < claimTicketList.length; claimIndex += 1) {
+                var candidateClaim = claimTicketList[claimIndex]
+                if (candidateClaim.key !== item.issue) continue
+                if (repository !== null) {
+                  if (candidateClaim.repository === repository) {
+                    matchedClaim = candidateClaim
+                    break
+                  }
+                } else if (candidateClaim.prNumber === item.pr) {
+                  matchedClaim = candidateClaim
+                  break
+                }
+              }
+            }
+            var claimTitle =
+              matchedClaim && vmIsText(matchedClaim.title) ? matchedClaim.title : null
+            var entryPrNumber = item.pr !== undefined && item.pr !== null ? item.pr : null
+            var entry = {
+              place: item.place,
+              repository: repository,
+              repositoryTotal: mergeRepositoryTotals[totalKey],
+              key: key,
+              titleLabel: claimTitle !== null ? claimTitle : key,
+              titleMuted: claimTitle === null,
+              selectable: hasRealKey && matchedClaim !== null,
+              status: vmIsText(item.status) ? item.status : null,
+              merging: item.status === 'merging',
+              prNumber: entryPrNumber,
+              prUrl: mergeClaimPrLink(matchedClaim, entryPrNumber),
+              waitingSince: vmIsText(item.waitingSince) ? item.waitingSince : null,
+            }
+            var hasActiveRawClaim = false
+            if (hasRealKey) {
+              for (var rawClaimIndex = 0; rawClaimIndex < claims.length; rawClaimIndex += 1) {
+                var rawClaim = claims[rawClaimIndex]
+                if (!rawClaim || typeof rawClaim !== 'object') continue
+                if (rawClaim.issue !== item.issue) continue
+                if (repository !== null) {
+                  if (rawClaim.repository !== repository) continue
+                } else {
+                  var rawClaimPr = rawClaim.pr && typeof rawClaim.pr === 'object' ? rawClaim.pr : {}
+                  if (rawClaimPr.number !== item.pr) continue
+                }
+                if (groupForClaim(rawClaim) !== 'done') {
+                  hasActiveRawClaim = true
+                  break
+                }
+              }
+            }
+            var hasCountedRawQueue =
+              hasRealKey &&
+              countedQueueBeforeIssues[item.issue] === true &&
+              rawMergeIssueCounts[item.issue] === 1
+            if (!hasActiveRawClaim && !hasCountedRawQueue) activeBeforeFilter += 1
+            if (filter && repository !== filter) {
+              mergeHiddenByFilter += 1
+              return
+            }
+            mergeEntries.push(entry)
+            shownEntryClaims.push(matchedClaim)
+          })
+          var repositoryGroups = []
+          mergeEntries.forEach(function (entry) {
+            var current =
+              repositoryGroups.length > 0
+                ? repositoryGroups[repositoryGroups.length - 1]
+                : null
+            if (!current || current.repository !== entry.repository) {
+              current = { repository: entry.repository, entries: [] }
+              repositoryGroups.push(current)
+            }
+            current.entries.push(entry)
+          })
+          var mergingCount = 0
+          mergeEntries.forEach(function (entry) {
+            if (entry.merging) mergingCount += 1
+          })
+          var mergeLine = {
+            supported: mergeLineSupported,
+            readable: mergeLineReadable,
+            entries: mergeEntries,
+            repositoryGroups: repositoryGroups,
+            mergingCount: mergingCount,
+            hiddenByFilter: mergeHiddenByFilter,
+          }
+
+          function queueEntryMatchesLineIssue(issue) {
+            if (!mergeLineReadable || !vmIsText(issue)) return false
+            if (rawMergeIssueCounts[issue] !== 1) return false
+            for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
+              if (mergeEntries[lineIndex].key === issue && !shownEntryClaims[lineIndex]) {
+                return true
+              }
+            }
+            return false
+          }
 
           var queuedKeys = {}
           var ownerQueueHidden = 0
@@ -1487,7 +1733,7 @@
               }
               return
             }
-            if (filter) {
+            if (filter && !queueEntryMatchesLineIssue(issue)) {
               if (issue) queuedKeys[issue] = true
               ownerQueueHidden += 1
               return
@@ -1551,17 +1797,136 @@
           COLUMN_DEFS.forEach(function (def) {
             columnBuckets[def.key] = []
           })
+          function matchMergeEntry(ticket) {
+            if (!mergeLineReadable) return -1
+            for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
+              var entry = mergeEntries[lineIndex]
+              if (!vmIsText(entry.key) || ticket.key !== entry.key) continue
+              if (entry.repository !== null) {
+                if (ticket.repository !== entry.repository) continue
+              } else if (ticket.prNumber !== entry.prNumber) {
+                continue
+              }
+              return lineIndex
+            }
+            return -1
+          }
+          function matchQueueOnlyEntry(ticket) {
+            if (!mergeLineReadable) return -1
+            if (!ticket || ticket.fromOwnerQueue !== true) return -1
+            if (!vmIsText(ticket.key)) return -1
+            var matchIndex = -1
+            var matches = 0
+            for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
+              if (mergeEntries[lineIndex].key !== ticket.key) continue
+              matches += 1
+              matchIndex = lineIndex
+              if (matches > 1) return -1
+            }
+            if (matches !== 1) return -1
+            if (shownEntryClaims[matchIndex]) return -1
+            return matchIndex
+          }
+          function cloneBoardTicket(ticket) {
+            var boardTicket = {}
+            Object.keys(ticket).forEach(function (name) {
+              boardTicket[name] = ticket[name]
+            })
+            boardTicket.word = boardWordForTicket(ticket)
+            return boardTicket
+          }
+          var queueEntryMatches = {}
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
             buckets[def.key].forEach(function (ticket) {
-              var boardTicket = {}
-              Object.keys(ticket).forEach(function (name) {
-                boardTicket[name] = ticket[name]
-              })
-              boardTicket.word = boardWordForTicket(ticket)
-              columnBuckets[columnForTicket(ticket)].push(boardTicket)
+              var queueLineIndex = matchQueueOnlyEntry(ticket)
+              if (queueLineIndex !== -1) queueEntryMatches[queueLineIndex] = ticket
             })
           })
+          GROUP_DEFS.forEach(function (def) {
+            if (def.key === 'done') return
+            buckets[def.key].forEach(function (ticket) {
+              if (matchMergeEntry(ticket) !== -1) return
+              if (matchQueueOnlyEntry(ticket) !== -1) return
+              columnBuckets[columnForTicket(ticket)].push(cloneBoardTicket(ticket))
+            })
+          })
+          mergeEntries.forEach(function (entry, entryIndex) {
+            var matchedClaim = shownEntryClaims[entryIndex]
+            var matchedQueue = queueEntryMatches[entryIndex] || null
+            if (matchedClaim) {
+              if (matchedClaim.group === 'done') activeAfterFilter += 1
+              return
+            }
+            if (matchedQueue) return
+            activeAfterFilter += 1
+          })
+          if (mergeLineReadable) {
+            var lineCards = mergeEntries.map(function (entry, entryIndex) {
+              var matchedClaim = shownEntryClaims[entryIndex]
+              var matchedQueue = queueEntryMatches[entryIndex] || null
+              var card = null
+              if (matchedClaim) {
+                card = cloneBoardTicket(matchedClaim)
+                if (entry.prNumber !== null && entry.prNumber !== undefined) {
+                  card.prNumber = entry.prNumber
+                }
+                card.prUrl = entry.prUrl
+              } else if (matchedQueue) {
+                card = cloneBoardTicket(matchedQueue)
+                card.repository = entry.repository === null ? '' : entry.repository
+                if (entry.prNumber !== null && entry.prNumber !== undefined) {
+                  card.prNumber = entry.prNumber
+                }
+                if (!vmIsText(card.prUrl) && vmIsText(entry.prUrl)) {
+                  card.prUrl = entry.prUrl
+                }
+              } else {
+                card = {
+                  key: entry.key,
+                  title: null,
+                  titleLabel: entry.titleLabel,
+                  titleMuted: entry.titleMuted,
+                  repository: entry.repository,
+                  stage: null,
+                  step: null,
+                  group: 'merging',
+                  status: entry.status,
+                  word: entry.merging ? 'Merging now' : 'Waiting',
+                  claimWord: null,
+                  roleLine: null,
+                  needsOwner: false,
+                  ownerCounted: false,
+                  issueUrl: null,
+                  prNumber: entry.prNumber,
+                  prUrl: entry.prUrl,
+                  fromOwnerQueue: false,
+                  selectable: false,
+                  kind: null,
+                  ownerAction: null,
+                  skipped: [],
+                  startedAt: null,
+                  stageStartedAt: null,
+                  waitingSince: entry.waitingSince,
+                  reviewApproved: false,
+                  workspaceName: null,
+                  branch: null,
+                  workerRole: null,
+                  hasWorker: false,
+                }
+                card.mergeLineUnmatched = true
+              }
+              card.inMergeLine = true
+              card.mergeLineCard = true
+              card.place = entry.place
+              card.placeTotal = entry.repositoryTotal
+              card.mergeRepository = entry.repository
+              card.mergeStatus = entry.status
+              card.mergePr = entry.prNumber
+              return card
+            })
+            columnBuckets['merging'] = lineCards.concat(columnBuckets['merging'])
+          }
           var columns = COLUMN_DEFS.map(function (def) {
             var tickets = columnBuckets[def.key]
             return {
@@ -1572,12 +1937,26 @@
             }
           })
 
+          var ownerQueueUnshown = 0
+          if (ticketsUnavailable) {
+            GROUP_DEFS.forEach(function (def) {
+              if (def.key === 'done') return
+              buckets[def.key].forEach(function (ticket) {
+                if (!ticket || ticket.fromOwnerQueue !== true) return
+                if (matchQueueOnlyEntry(ticket) !== -1) return
+                ownerQueueUnshown += 1
+              })
+            })
+          }
+
           return {
             steps: steps,
             groups: groups,
             columns: columns,
+            mergeLine: mergeLine,
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
+            ownerQueueUnshown: ownerQueueUnshown,
             filter: filter,
             factoryEnabled: factoryEnabled,
             claimsReadable: claimsReadable,
@@ -2073,13 +2452,16 @@
           }
         }
 
-        function linkButton(label, value, allowedHosts) {
+        function linkButton(label, value, allowedHosts, focusId) {
           var url = safeExternalUrl(value, allowedHosts)
           if (!url) return el('span', 'muted', label)
           var button = el('button', 'link', label)
           button.type = 'button'
           button.setAttribute('aria-label', label)
-          button.setAttribute('data-focus-id', label + '|' + url)
+          button.setAttribute(
+            'data-focus-id',
+            isText(focusId) ? focusId : label + '|' + url,
+          )
           button.addEventListener('click', function () {
             openExternal(url)
           })
@@ -2107,10 +2489,13 @@
         var currentDisplayedReadAt = null
         var currentSurface = 'panel'
         var selectedKey = null
+        var selectedFocusId = null
+        var selectedFocusInfo = null
         var savedOpenGroups = {}
         var savedBoardScrollLeft = null
         var savedBoardScrollTop = null
         var pendingFocus = null
+        var pendingFocusInfo = null
         var tabBusy = false
         var tabMessage = ''
         var tabMessageState = null
@@ -2340,15 +2725,54 @@
           var selected = ticket.selectable === true && ticket.key === selectedKey
           var cardGroupKey = isText(ticket.group) ? ticket.group : group.key
           var cardTone = groupToneFor(cardGroupKey)
+          var boardMergeLine = opts.board === true && ticket.inMergeLine === true
+          var mergeRepositoryKey =
+            ticket.mergeRepository === null || ticket.mergeRepository === undefined
+              ? 'unknown'
+              : ticket.mergeRepository
+          var mergePrNumber =
+            ticket.mergePr !== null && ticket.mergePr !== undefined
+              ? ticket.mergePr
+              : ticket.prNumber !== null && ticket.prNumber !== undefined
+                ? ticket.prNumber
+                : 'none'
+          var mergeIdentity =
+            ticket.key + '|' + mergeRepositoryKey + '|' + String(mergePrNumber)
+          var titleFocusId = boardMergeLine
+            ? 'merge-title|' + mergeIdentity
+            : 'title|' + ticket.key
           var card = el('li', 'card card-' + cardGroupKey + (selected ? ' selected' : ''))
+          card.setAttribute('data-focus-card', boardMergeLine ? 'merge' : 'list')
+          card.setAttribute('data-ticket-key', ticket.key)
+          card.setAttribute(
+            'data-ticket-repository',
+            boardMergeLine
+              ? mergeRepositoryKey === 'unknown'
+                ? ''
+                : mergeRepositoryKey
+              : isText(ticket.repository)
+                ? ticket.repository
+                : '',
+          )
+          card.setAttribute(
+            'data-ticket-pr',
+            boardMergeLine
+              ? mergePrNumber === 'none'
+                ? ''
+                : String(mergePrNumber)
+              : ticket.prNumber !== null && ticket.prNumber !== undefined
+                ? String(ticket.prNumber)
+                : '',
+          )
           var titleClass = 'title' + (ticket.titleMuted ? ' muted' : '')
           if (ticket.selectable === true) {
             var titleButton = el('button', titleClass, ticket.titleLabel)
             titleButton.type = 'button'
             if (selected) titleButton.setAttribute('aria-current', 'true')
-            titleButton.setAttribute('data-focus-id', 'title|' + ticket.key)
+            titleButton.setAttribute('data-focus-id', titleFocusId)
+            markFocusControl(titleButton, 'title')
             titleButton.addEventListener('click', function () {
-              chooseTicket(ticket.key)
+              chooseTicket(ticket.key, titleFocusId, focusInfoFromNode(titleButton, titleFocusId))
             })
             card.appendChild(titleButton)
           } else {
@@ -2357,34 +2781,98 @@
 
           var top = el('div', 'card-top')
           if (!ticket.titleMuted) {
-            top.appendChild(linkButton(ticket.key, ticket.issueUrl, ALLOWED_HOSTS.issue))
+            top.appendChild(
+              markFocusControl(
+                linkButton(
+                  ticket.key,
+                  ticket.issueUrl,
+                  ALLOWED_HOSTS.issue,
+                  boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+                ),
+                'ticket',
+              ),
+            )
           }
           var metaParts = []
           if (isText(ticket.repository)) metaParts.push(ticket.repository)
+          else if (boardMergeLine) metaParts.push('Repository unknown')
           if (isText(ticket.step)) metaParts.push(ticket.step)
           if (metaParts.length > 0) {
             top.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
           }
+          if (boardMergeLine) {
+            top.appendChild(
+              el('span', 'place', 'Place ' + ticket.place + ' of ' + ticket.placeTotal),
+            )
+          }
           var wordClass = 'status-word'
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
-          top.appendChild(
-            el('span', wordClass, opts.board === true ? boardWordForTicket(ticket) : ticket.word),
-          )
+          if (boardMergeLine) {
+            top.appendChild(
+              el('span', 'status-word', ticket.mergeStatus === 'merging' ? 'Merging now' : 'Waiting'),
+            )
+            if (ticket.mergeLineUnmatched !== true) {
+              top.appendChild(el('span', wordClass, boardWordForTicket(ticket)))
+            }
+          } else {
+            top.appendChild(
+              el('span', wordClass, opts.board === true ? boardWordForTicket(ticket) : ticket.word),
+            )
+          }
           if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
             top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
           }
-          top.appendChild(el('p', 'role-line', ticket.roleLine))
+          if (isText(ticket.roleLine)) {
+            top.appendChild(el('p', 'role-line', ticket.roleLine))
+          }
           if (ticket.titleMuted && isText(ticket.issueUrl)) {
-            top.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+            top.appendChild(
+              markFocusControl(
+                linkButton(
+                  'Open ticket',
+                  ticket.issueUrl,
+                  ALLOWED_HOSTS.issue,
+                  boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+                ),
+                'ticket',
+              ),
+            )
           }
           if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
-            top.appendChild(linkButton('PR #' + ticket.prNumber, ticket.prUrl, prAllowedHosts))
+            top.appendChild(
+              markFocusControl(
+                linkButton(
+                  'PR #' + ticket.prNumber,
+                  ticket.prUrl,
+                  prAllowedHosts,
+                  boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+                ),
+                'pr',
+              ),
+            )
           } else if (isText(ticket.prUrl)) {
-            top.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
+            top.appendChild(
+              markFocusControl(
+                linkButton(
+                  'Pull request',
+                  ticket.prUrl,
+                  prAllowedHosts,
+                  boardMergeLine ? 'merge-pr|' + mergeIdentity : null,
+                ),
+                'pr',
+              ),
+            )
           }
           card.appendChild(top)
           return card
+        }
+
+        function markFocusControl(node, kind) {
+          if (node && typeof node.setAttribute === 'function') {
+            node.setAttribute('data-focus-control', kind)
+          }
+          return node
         }
 
         function findModelTicket(model, key) {
@@ -2408,8 +2896,14 @@
             var item = el('li', 'step' + (step.count > 0 && !stale ? ' step-active' : ''))
             item.setAttribute('data-step', step.name)
             item.appendChild(el('span', 'step-name', step.name))
-            item.appendChild(el('span', 'step-count', String(step.count)))
-            if (step.keys.length > 0) {
+            item.appendChild(
+              el(
+                'span',
+                'step-count',
+                model.claimsReadable === false ? '?' : String(step.count),
+              ),
+            )
+            if (model.claimsReadable !== false && step.keys.length > 0) {
               item.appendChild(el('span', 'step-keys', step.keys.join(', ')))
             }
             stepList.appendChild(item)
@@ -2418,16 +2912,142 @@
           target.appendChild(nav)
         }
 
+        function renderMergeLineEntry(entry, prAllowedHosts, generatedAt) {
+          var card = el('li', 'card card-merge-line')
+          card.setAttribute('data-focus-card', 'merge')
+          card.setAttribute('data-ticket-key', entry.key)
+          card.setAttribute(
+            'data-ticket-repository',
+            entry.repository === null ? '' : entry.repository,
+          )
+          card.setAttribute(
+            'data-ticket-pr',
+            entry.prNumber !== null && entry.prNumber !== undefined
+              ? String(entry.prNumber)
+              : '',
+          )
+          var titleClass = 'title' + (entry.titleMuted ? ' muted' : '')
+          var mergeRepositoryKey =
+            entry.repository === null ? 'unknown' : entry.repository
+          var mergePrKey =
+            entry.prNumber !== null && entry.prNumber !== undefined
+              ? String(entry.prNumber)
+              : 'none'
+          var mergeIdentity =
+            entry.key + '|' + mergeRepositoryKey + '|' + mergePrKey
+          if (entry.selectable === true) {
+            var mergeTitleFocusId = 'merge-title|' + mergeIdentity
+            var titleButton = el('button', titleClass, entry.titleLabel)
+            titleButton.type = 'button'
+            titleButton.setAttribute('data-focus-id', mergeTitleFocusId)
+            markFocusControl(titleButton, 'title')
+            titleButton.addEventListener('click', function () {
+              chooseTicket(
+                entry.key,
+                mergeTitleFocusId,
+                focusInfoFromNode(titleButton, mergeTitleFocusId),
+              )
+            })
+            card.appendChild(titleButton)
+          } else {
+            card.appendChild(el('p', titleClass, entry.titleLabel))
+          }
+          var top = el('div', 'card-top')
+          top.appendChild(
+            el('span', 'place', 'Place ' + entry.place + ' of ' + entry.repositoryTotal),
+          )
+          top.appendChild(
+            el('span', 'status-word', entry.merging ? 'Merging now' : 'Waiting'),
+          )
+          if (entry.prNumber !== null && entry.prNumber !== undefined) {
+            top.appendChild(
+              markFocusControl(
+                linkButton(
+                  'PR #' + entry.prNumber,
+                  entry.prUrl,
+                  prAllowedHosts,
+                  'merge-pr|' + mergeIdentity,
+                ),
+                'pr',
+              ),
+            )
+          }
+          var waiting = el('p', 'waiting', mergeWaitingText(entry.waitingSince, generatedAt))
+          waiting.setAttribute('data-kind', 'so-far')
+          top.appendChild(waiting)
+          card.appendChild(top)
+          return card
+        }
+
+        function renderMergeLineInto(target, model, prAllowedHosts, stale) {
+          var line = model && model.mergeLine ? model.mergeLine : null
+          var section = el('section', 'merge-line')
+          section.setAttribute('data-merge-line', '')
+          var headingRow = el('div', 'group-heading-row')
+          headingRow.appendChild(el('h2', 'group-heading', 'Merge line'))
+          if (line && line.readable === true) {
+            headingRow.appendChild(el('span', 'count-badge', String(line.entries.length)))
+          }
+          section.appendChild(headingRow)
+          section.appendChild(
+            el(
+              'p',
+              'muted small merge-line-note',
+              'Waiting time is counted from when the change was ready for approval.',
+            ),
+          )
+          var message = mergeLineMessage(line)
+          if (message && isText(message.text)) {
+            var messageClass =
+              message.tone === 'unknown'
+                ? 'merge-line-message merge-line-unknown'
+                : 'merge-line-message muted'
+            section.appendChild(el('p', messageClass, message.text))
+          }
+          var groups = line && Array.isArray(line.repositoryGroups) ? line.repositoryGroups : []
+          var generatedAt =
+            currentSnapshot && isText(currentSnapshot.generatedAt)
+              ? currentSnapshot.generatedAt
+              : null
+          groups.forEach(function (group) {
+            var label = group.repository === null ? 'Repository unknown' : group.repository
+            var repoHeading = el('h3', 'merge-line-repo', label)
+            repoHeading.setAttribute('data-merge-line-repo', label)
+            section.appendChild(repoHeading)
+            var list = el('ul', 'tickets merge-line-list' + (stale ? ' muted' : ''))
+            group.entries.forEach(function (entry) {
+              list.appendChild(renderMergeLineEntry(entry, prAllowedHosts, generatedAt))
+            })
+            section.appendChild(list)
+          })
+          if (line && line.hiddenByFilter > 0) {
+            var hiddenCount = line.hiddenByFilter
+            section.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                hiddenCount +
+                  ' merge line ' +
+                  (hiddenCount === 1 ? 'entry is' : 'entries are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
+          target.appendChild(section)
+        }
+
         function renderListInto(target, model, prAllowedHosts, openGroups, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
-          } else if (model.ownerQueueReadable === false) {
+          }
+          if (model.ownerQueueReadable === false) {
             var ownerQueueUnavailable = el('div', 'state-message')
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
           }
+          renderMergeLineInto(target, model, prAllowedHosts, stale)
 
           model.groups.forEach(function (group) {
             if (group.collapsed) {
@@ -2477,23 +3097,49 @@
           }
         }
 
+        function renderOwnerQueueUnshownNote(target, model) {
+          if (!model || !(model.ownerQueueUnshown > 0)) return
+          var count = model.ownerQueueUnshown
+          target.appendChild(
+            el(
+              'p',
+              'muted small owner-queue-note',
+              count +
+                ' owner queue ' +
+                (count === 1 ? 'item is' : 'items are') +
+                ' not shown while tickets are unavailable.',
+            ),
+          )
+        }
+
         function renderBoardInto(target, model, prAllowedHosts, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
-            return null
-          }
-          if (model.ownerQueueReadable === false) {
+            if (model.ownerQueueReadable === false) {
+              var ownerQueueUnavailableWithClaims = el('div', 'state-message')
+              ownerQueueUnavailableWithClaims.appendChild(
+                el('p', null, 'Owner queue is unavailable'),
+              )
+              target.appendChild(ownerQueueUnavailableWithClaims)
+            }
+            if (!(model.mergeLine && model.mergeLine.readable === true)) {
+              renderOwnerQueueUnshownNote(target, model)
+              return null
+            }
+          } else if (model.ownerQueueReadable === false) {
             var ownerQueueUnavailable = el('div', 'state-message')
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
           }
 
+          var onlyMergingColumn = model.ticketsUnavailable === true
           var board = el('div', 'board')
           board.setAttribute('role', 'region')
           board.setAttribute('aria-label', 'Factory board')
           model.columns.forEach(function (column) {
+            if (onlyMergingColumn && column.key !== 'merging') return
             if (column.key === 'other' && column.count === 0) return
             var section = el(
               'section',
@@ -2504,8 +3150,20 @@
             headingRow.appendChild(el('h2', 'column-heading', column.title))
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
+            if (column.key === 'merging') {
+              var mergeColumnMessage = mergeLineMessage(model.mergeLine)
+              if (mergeColumnMessage && isText(mergeColumnMessage.text)) {
+                var columnNoteClass =
+                  mergeColumnMessage.tone === 'unknown'
+                    ? 'column-note merge-line-unknown'
+                    : 'column-note muted small'
+                section.appendChild(el('p', columnNoteClass, mergeColumnMessage.text))
+              }
+            }
             if (column.count === 0) {
-              section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
+              if (!(onlyMergingColumn && column.key === 'merging')) {
+                section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
+              }
             } else {
               section.appendChild(
                 renderTicketList(
@@ -2519,7 +3177,21 @@
             board.appendChild(section)
           })
           target.appendChild(board)
+          renderOwnerQueueUnshownNote(target, model)
           renderOwnerQueueHiddenNote(target, model)
+          if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
+            var hiddenLineCount = model.mergeLine.hiddenByFilter
+            target.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                hiddenLineCount +
+                  ' merge line ' +
+                  (hiddenLineCount === 1 ? 'entry is' : 'entries are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
           return board
         }
 
@@ -2989,28 +3661,110 @@
           return container
         }
 
-        function chooseTicket(key) {
+        function chooseTicket(key, focusId, focusInfo) {
           if (!isText(key)) return
           if (selectedKey !== key) discardSessions()
           selectedKey = key
+          selectedFocusId = isText(focusId) ? focusId : 'title|' + key
+          selectedFocusInfo =
+            focusInfo && focusInfo.id === selectedFocusId
+              ? focusInfo
+              : focusInfoFromFocusId(selectedFocusId)
           pendingFocus = 'back|' + key
+          pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
         function returnToList() {
           var key = selectedKey
+          var focusId = selectedFocusId
+          var focusInfo = selectedFocusInfo
           if (selectedKey !== null) discardSessions()
           selectedKey = null
-          pendingFocus = isText(key) ? 'title|' + key : null
+          selectedFocusId = null
+          selectedFocusInfo = null
+          pendingFocus = isText(focusId) ? focusId : isText(key) ? 'title|' + key : null
+          pendingFocusInfo =
+            focusInfo && focusInfo.id === pendingFocus
+              ? focusInfo
+              : focusInfoFromFocusId(pendingFocus)
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
-        function focusedLinkId() {
+        function focusCardOf(node) {
+          var current = node
+          while (current) {
+            if (
+              typeof current.getAttribute === 'function' &&
+              current.getAttribute('data-focus-card') !== null
+            ) {
+              return current
+            }
+            current = current.parentNode
+          }
+          return null
+        }
+
+        function focusInfoFromFocusId(focusId) {
+          if (!isText(focusId)) return null
+          var mergePrefixes = [
+            ['merge-title|', 'title'],
+            ['merge-ticket|', 'ticket'],
+            ['merge-pr|', 'pr'],
+          ]
+          for (var mergeIndex = 0; mergeIndex < mergePrefixes.length; mergeIndex += 1) {
+            var prefix = mergePrefixes[mergeIndex][0]
+            if (focusId.indexOf(prefix) !== 0) continue
+            var parts = focusId.slice(prefix.length).split('|')
+            var mergeRepository = parts[1] === 'unknown' ? '' : parts[1] || ''
+            var mergePr = parts[2] === 'none' ? '' : parts[2] || ''
+            return {
+              id: focusId,
+              kind: mergePrefixes[mergeIndex][1],
+              key: parts[0] || '',
+              repository: mergeRepository,
+              pr: mergePr,
+            }
+          }
+          if (focusId.indexOf('title|') === 0) {
+            return {
+              id: focusId,
+              kind: 'title',
+              key: focusId.slice('title|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          return null
+        }
+
+        function focusInfoFromNode(node, focusId) {
+          var info = focusInfoFromFocusId(focusId)
+          if (!info) info = { id: focusId, kind: null, key: '', repository: '', pr: '' }
+          var kind = node.getAttribute('data-focus-control')
+          if (isText(kind)) info.kind = kind
+          var card = focusCardOf(node)
+          if (card) {
+            var key = card.getAttribute('data-ticket-key')
+            if (isText(key)) info.key = key
+            var repository = card.getAttribute('data-ticket-repository')
+            if (repository !== null) info.repository = repository
+            var pr = card.getAttribute('data-ticket-pr')
+            if (pr !== null) info.pr = pr
+          }
+          return info
+        }
+
+        function focusedLinkInfo() {
           var active = document.activeElement
           if (!active || typeof active.getAttribute !== 'function') return null
           var node = active
           while (node) {
-            if (node === content) return active.getAttribute('data-focus-id')
+            if (node === content) {
+              var focusId = active.getAttribute('data-focus-id')
+              if (!isText(focusId)) return null
+              return focusInfoFromNode(active, focusId)
+            }
             node = node.parentNode
           }
           return null
@@ -3026,6 +3780,97 @@
             if (found) return found
           }
           return null
+        }
+
+        function collectFocusControls(root, controls) {
+          if (root && typeof root.getAttribute === 'function') {
+            var focusId = root.getAttribute('data-focus-id')
+            if (isText(focusId)) controls.push(root)
+          }
+          var children = root && root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            collectFocusControls(children[index], controls)
+          }
+        }
+
+        function focusControlKind(node) {
+          var kind = node.getAttribute('data-focus-control')
+          if (isText(kind)) return kind
+          var info = focusInfoFromFocusId(node.getAttribute('data-focus-id'))
+          return info ? info.kind : null
+        }
+
+        function focusControlOnCard(card, kind) {
+          var controls = []
+          collectFocusControls(card, controls)
+          for (var index = 0; index < controls.length; index += 1) {
+            if (focusControlKind(controls[index]) === kind) return controls[index]
+          }
+          return null
+        }
+
+        function findFocusFallback(root, focusId, capturedInfo) {
+          var requested =
+            capturedInfo && capturedInfo.id === focusId
+              ? capturedInfo
+              : focusInfoFromFocusId(focusId)
+          if (!requested || !isText(requested.key)) return null
+          if (
+            requested.kind !== 'title' &&
+            requested.kind !== 'ticket' &&
+            requested.kind !== 'pr'
+          ) {
+            return null
+          }
+          var controls = []
+          collectFocusControls(root, controls)
+          var cards = []
+          controls.forEach(function (control) {
+            var card = focusCardOf(control)
+            if (!card) return
+            if (cards.indexOf(card) === -1) cards.push(card)
+          })
+          var candidates = []
+          cards.forEach(function (card, cardIndex) {
+            var key = card.getAttribute('data-ticket-key') || ''
+            if (key !== requested.key) return
+            var repository = card.getAttribute('data-ticket-repository') || ''
+            var pr = card.getAttribute('data-ticket-pr') || ''
+            if (
+              isText(requested.repository) &&
+              isText(repository) &&
+              repository !== requested.repository
+            ) {
+              return
+            }
+            var prMatch = !(isText(requested.pr) && isText(pr) && pr !== requested.pr)
+            candidates.push({
+              card: card,
+              index: cardIndex,
+              merge: card.getAttribute('data-focus-card') === 'merge' ? 1 : 0,
+              prMatch: prMatch,
+            })
+          })
+          candidates.sort(function (first, second) {
+            if (first.prMatch !== second.prMatch) return first.prMatch ? -1 : 1
+            if (first.merge !== second.merge) return first.merge - second.merge
+            return first.index - second.index
+          })
+          for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+            var card = candidates[candidateIndex].card
+            var sameControl = focusControlOnCard(card, requested.kind)
+            if (sameControl) return sameControl
+            var titleControl = focusControlOnCard(card, 'title')
+            if (titleControl) return titleControl
+          }
+          return null
+        }
+
+        function findFocusTargetWithFallback(root, focusId, capturedInfo) {
+          if (!isText(focusId)) return null
+          var exact = findFocusTarget(root, focusId)
+          if (exact) return exact
+          return findFocusFallback(root, focusId, capturedInfo)
         }
 
         function collectOpenGroups(node, open) {
@@ -3081,7 +3926,7 @@
         }
 
         function renderSnapshotBody(snapshot, freshness) {
-          var savedFocusId = focusedLinkId()
+          var savedFocus = focusedLinkInfo()
           var detailsViewShown = containsClass(content, 'details-view')
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
@@ -3111,6 +3956,8 @@
           if (!selectedTicket) {
             if (selectedKey !== null) discardSessions()
             selectedKey = null
+            selectedFocusId = null
+            selectedFocusInfo = null
           }
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var stale = freshness.stale === true
@@ -3157,10 +4004,15 @@
           var focused = false
           if (pendingFocus) {
             var requested = pendingFocus
+            var requestedInfo = pendingFocusInfo
             pendingFocus = null
-            var pendingTarget = findFocusTarget(content, requested)
+            pendingFocusInfo = null
+            var pendingTarget = findFocusTargetWithFallback(content, requested, requestedInfo)
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
-              if (surface === 'editor' && requested.indexOf('title|') === 0) {
+              if (
+                surface === 'editor' &&
+                (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0)
+              ) {
                 pendingTarget.focus({ preventScroll: true })
               } else {
                 pendingTarget.focus()
@@ -3168,8 +4020,8 @@
               focused = true
             }
           }
-          if (!focused && savedFocusId) {
-            var focusTarget = findFocusTarget(content, savedFocusId)
+          if (!focused && savedFocus) {
+            var focusTarget = findFocusTargetWithFallback(content, savedFocus.id, savedFocus)
             if (focusTarget && typeof focusTarget.focus === 'function') {
               focusTarget.focus({ preventScroll: true })
             }
@@ -3326,6 +4178,7 @@
         var DEMO_SNAPSHOT = {
           schemaVersion: 1,
           generatedAt: '2026-01-15T10:00:00Z',
+          features: ['ticket-detail', 'merge-line'],
           factory: { enabled: true, templateCommit: 'abc123def456' },
           limits: {
             slots: 4,
@@ -3650,6 +4503,40 @@
               url: 'https://linear.app/example/issue/ZZ-111',
             },
           ],
+          mergeLine: [
+            {
+              place: 1,
+              status: 'merging',
+              issue: 'ZZ-109',
+              repository: 'example-app',
+              pr: 48,
+              waitingSince: '2026-01-15T09:40:00Z',
+            },
+            {
+              place: 2,
+              status: 'waiting',
+              issue: 'ZZ-107',
+              repository: 'example-app',
+              pr: 46,
+              waitingSince: '2026-01-15T09:10:00Z',
+            },
+            {
+              place: 1,
+              status: 'merging',
+              issue: 'ZZ-102',
+              repository: 'example-site',
+              pr: 43,
+              waitingSince: '2026-01-15T08:00:00Z',
+            },
+            {
+              place: 2,
+              status: 'waiting',
+              issue: 'ZZ-108',
+              repository: 'example-site',
+              pr: 47,
+              waitingSince: null,
+            },
+          ],
           sweeps: [
             { name: 'intake-sweep', enabled: true, lastRunAt: '2026-01-15T09:59:00Z', lastStatus: 'ok' },
             { name: 'health-sweep', enabled: true, lastRunAt: '2026-01-15T09:58:00Z', lastStatus: 'ok' },
@@ -3710,6 +4597,7 @@
               return claim.stage === 'done' || claim.status === 'done'
             })
             idle.ownerQueue = []
+            idle.mergeLine = []
             return idle
           }
           if (state === 'unknown-stage') {
@@ -3720,6 +4608,24 @@
               unknownStage.claims[0].needsOwner = false
             }
             return unknownStage
+          }
+          if (state === 'merge-line-unsupported') {
+            var mergeUnsupported = demoSnapshotClone()
+            mergeUnsupported.features = (mergeUnsupported.features || []).filter(function (name) {
+              return name !== 'merge-line'
+            })
+            delete mergeUnsupported.mergeLine
+            return mergeUnsupported
+          }
+          if (state === 'merge-line-unknown') {
+            var mergeUnknown = demoSnapshotClone()
+            mergeUnknown.mergeLine = null
+            return mergeUnknown
+          }
+          if (state === 'merge-line-empty') {
+            var mergeEmpty = demoSnapshotClone()
+            mergeEmpty.mergeLine = []
+            return mergeEmpty
           }
           return demoSnapshotClone()
         }

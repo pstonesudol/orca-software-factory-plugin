@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedAt": "2026-01-15T10:00:00Z",
-  "features": ["ticket-detail", "future-feature"],
+  "features": ["ticket-detail", "merge-line", "future-feature"],
   "prompt": "You are an invented worker prompt that must never reach the panel.",
   "unknownTopLevel": { "token": "invented-token-value" },
   "factory": {
@@ -221,6 +221,28 @@
       "since": "2026-01-15T09:45:00Z",
       "url": "https://evil.example/issue/ZZ-101",
       "unknown": "drop"
+    }
+  ],
+  "mergeLine": [
+    {
+      "place": 1,
+      "status": "merging",
+      "issue": "ZZ-102",
+      "repository": "example-site",
+      "pr": 43,
+      "waitingSince": "2026-01-15T08:00:00Z",
+      "prompt": "invented merge line prompt",
+      "path": "/Users/example/secret",
+      "extra": "drop"
+    },
+    {
+      "place": 2,
+      "status": "waiting",
+      "issue": "ZZ-101",
+      "repository": "example-app",
+      "pr": 42,
+      "waitingSince": "2026-01-15T09:30:00Z",
+      "token": "invented-merge-line-token"
     }
   ],
   "sweeps": [

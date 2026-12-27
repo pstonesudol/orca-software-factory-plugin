@@ -10,7 +10,25 @@ const sample = JSON.parse(
 const expected = {
   schemaVersion: 1,
   generatedAt: '2026-01-15T10:00:00Z',
-  features: ['ticket-detail'],
+  features: ['ticket-detail', 'merge-line'],
+  mergeLine: [
+    {
+      place: 1,
+      status: 'merging',
+      issue: 'ZZ-102',
+      repository: 'example-site',
+      pr: 43,
+      waitingSince: '2026-01-15T08:00:00Z',
+    },
+    {
+      place: 2,
+      status: 'waiting',
+      issue: 'ZZ-101',
+      repository: 'example-app',
+      pr: 42,
+      waitingSince: '2026-01-15T09:30:00Z',
+    },
+  ],
   factory: { enabled: true, templateCommit: 'abcdef012345' },
   limits: {
     slots: 4,
@@ -238,6 +256,8 @@ test('unknown top-level and nested fields are absent', () => {
     'drop this agent message',
     'drop this tool input',
     'invented raw log line',
+    'invented merge line prompt',
+    'invented-merge-line-token',
   ]) {
     assert.equal(serialized.includes(leakedValue), false, `leaked ${leakedValue}`)
   }
@@ -398,7 +418,7 @@ test('a payload with schemaVersion 2 and non-object payloads return null', () =>
 })
 
 test('features keeps only known slugs and missing or unreadable features becomes null', () => {
-  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail'])
+  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail', 'merge-line'])
   assert.deepEqual(
     shapeStatus({
       schemaVersion: 1,
@@ -429,4 +449,135 @@ test('branch survives only when it equals factory/<issue>', () => {
   assert.equal(shaped.claims[0].workspace.branch, 'factory/ZZ-7')
   assert.equal(shaped.claims[1].workspace.branch, null)
   assert.equal(shaped.claims[2].workspace.branch, null)
+})
+
+test('the working sample keeps both real mergeLine rows field for field and the merge-line feature', () => {
+  const working = JSON.parse(
+    readFileSync(new URL('./fixtures/status-working-sample.json', import.meta.url), 'utf8'),
+  )
+  const shaped = shapeStatus(working)
+  assert.ok(shaped)
+  assert.deepEqual(shaped.features, ['ticket-detail', 'merge-line'])
+  assert.deepEqual(shaped.mergeLine, [
+    {
+      place: 1,
+      status: 'merging',
+      issue: 'ENG-105',
+      repository: 'storefront',
+      pr: 204,
+      waitingSince: '2026-12-21T09:54:00Z',
+    },
+    {
+      place: 2,
+      status: 'waiting',
+      issue: 'ENG-104',
+      repository: 'storefront',
+      pr: 203,
+      waitingSince: '2026-12-21T09:52:00Z',
+    },
+  ])
+  for (const entry of shaped.mergeLine) {
+    assert.equal(Object.prototype.hasOwnProperty.call(entry, 'readySince'), false)
+  }
+})
+
+test('mergeLine drops unknown fields, keeps a bad waitingSince as null and keeps a null repository', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    mergeLine: [
+      {
+        place: 1,
+        status: 'merging',
+        issue: 'AA-1',
+        repository: null,
+        pr: 12,
+        waitingSince: 'not-a-time',
+        title: 'drop this entry title',
+        command: 'drop this command',
+        path: '/Users/example/secret',
+      },
+      {
+        place: 2,
+        status: 'waiting',
+        issue: 'AA-2',
+        pr: 13,
+        waitingSince: '2026-02-01T11:00:00Z',
+        extra: 'drop',
+      },
+    ],
+  })
+  assert.deepEqual(shaped.mergeLine, [
+    {
+      place: 1,
+      status: 'merging',
+      issue: 'AA-1',
+      repository: null,
+      pr: 12,
+      waitingSince: null,
+    },
+    {
+      place: 2,
+      status: 'waiting',
+      issue: 'AA-2',
+      repository: null,
+      pr: 13,
+      waitingSince: '2026-02-01T11:00:00Z',
+    },
+  ])
+  const serialized = JSON.stringify(shaped.mergeLine)
+  assert.equal(serialized.includes('drop this entry title'), false)
+  assert.equal(serialized.includes('drop this command'), false)
+  assert.equal(serialized.includes('/Users/example/secret'), false)
+})
+
+test('one invalid mergeLine entry makes the whole line null instead of shortening it', () => {
+  const base = {
+    place: 1,
+    status: 'merging',
+    issue: 'AA-1',
+    repository: 'alpha',
+    pr: 12,
+    waitingSince: '2026-02-01T11:00:00Z',
+  }
+  const invalidEntries = [
+    { ...base, status: 'finished' },
+    { ...base, status: null },
+    { ...base, issue: undefined },
+    { ...base, issue: '/Users/example/AA-1' },
+    { ...base, place: 0 },
+    { ...base, place: 1.5 },
+    { ...base, place: '1' },
+    { ...base, pr: 0 },
+    { ...base, pr: 12.5 },
+    { ...base, pr: '12' },
+    { ...base, repository: 'alpha/../../secret' },
+    { ...base, repository: '/Users/example/alpha' },
+    null,
+    'not-an-entry',
+  ]
+  for (const invalid of invalidEntries) {
+    const shaped = shapeStatus({ schemaVersion: 1, mergeLine: [base, invalid] })
+    assert.equal(shaped.mergeLine, null, `invalid entry ${JSON.stringify(invalid)} gives null`)
+  }
+})
+
+test('mergeLine keeps exactly 200 entries, rejects 201 and missing or non-array values are null', () => {
+  const make = (count) =>
+    Array.from({ length: count }, (_, index) => ({
+      place: index + 1,
+      status: index === 0 ? 'merging' : 'waiting',
+      issue: `AA-${index + 1}`,
+      repository: 'alpha',
+      pr: index + 1,
+      waitingSince: '2026-02-01T11:00:00Z',
+    }))
+  const max = shapeStatus({ schemaVersion: 1, mergeLine: make(200) })
+  assert.equal(max.mergeLine.length, 200)
+  assert.equal(max.mergeLine[199].place, 200)
+  assert.equal(shapeStatus({ schemaVersion: 1, mergeLine: make(201) }).mergeLine, null)
+  assert.equal(shapeStatus({ schemaVersion: 1 }).mergeLine, null)
+  for (const value of [null, undefined, {}, 'line', 42, true]) {
+    assert.equal(shapeStatus({ schemaVersion: 1, mergeLine: value }).mergeLine, null)
+  }
+  assert.deepEqual(shapeStatus({ schemaVersion: 1, mergeLine: [] }).mergeLine, [])
 })
