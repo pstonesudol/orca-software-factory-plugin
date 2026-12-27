@@ -12942,6 +12942,222 @@ test('a question on a finished ticket in the merge line appears once and is not 
   )
 })
 
+function questionRowsInCard(card) {
+  return elements(card).filter((node) => hasClass(node, 'question-entry'))
+}
+
+function assertFullQuestionRows(card, expected) {
+  const rows = questionRowsInCard(card)
+  assert.equal(rows.length, expected.length)
+  assert.deepEqual(
+    rows.map((row) => elements(row).find((node) => hasClass(node, 'question-text')).textContent),
+    expected.map((item) => item.text),
+  )
+  rows.forEach((row, index) => {
+    const expectedRow = expected[index]
+    assert.equal(
+      elements(row).find((node) => hasClass(node, 'question-waiting')).textContent,
+      expectedRow.waiting,
+    )
+    const button = elements(row).find((node) => hasClass(node, 'question-open'))
+    assert.ok(button)
+    assert.equal(button.textContent, 'Open the card in Orca')
+    const fallback = elements(row).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(fallback)
+    assert.match(fallback.textContent, new RegExp(expectedRow.title))
+    assert.match(fallback.textContent, /In Orca, open Factory Lead and look under Needs you/)
+  })
+}
+
+test('an unselectable merge line entry shows every question row in the list, board and wide tab', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [
+      questionRow({
+        number: 12,
+        issue: 'AA-1',
+        title: 'Newest line title',
+        text: 'Newest line question?',
+        since: null,
+      }),
+      questionRow({
+        number: 10,
+        issue: 'AA-1',
+        title: 'Oldest line title',
+        text: 'Oldest line question?',
+        since: '2026-02-01T09:00:00Z',
+      }),
+      questionRow({
+        number: 11,
+        issue: 'AA-1',
+        title: 'Middle line title',
+        text: 'Middle line question?',
+        since: '2026-02-01T10:00:00Z',
+      }),
+    ],
+  )
+  const expected = [
+    { title: 'Oldest line title', text: 'Oldest line question?', waiting: 'waiting 3 h' },
+    { title: 'Middle line title', text: 'Middle line question?', waiting: 'waiting 2 h' },
+    { title: 'Newest line title', text: 'Newest line question?', waiting: 'Waiting time unknown' },
+  ]
+
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.groups.some((group) => group.key === 'needs-you'), false)
+  const merging = model.columns.find((column) => column.key === 'merging')
+  assert.equal(merging.tickets.length, 1)
+  assert.equal(merging.tickets[0].selectable, false)
+  assert.equal(merging.tickets[0].questions.length, 3)
+
+  const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const lineCard = mergeLineCards(mergeLineSection(list.dom.content)).find(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.ok(lineCard)
+  assertFullQuestionRows(lineCard, expected)
+  assert.equal(elements(lineCard).some((node) => hasClass(node, 'question-more')), false)
+
+  const boardPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(boardPanel, 700)
+  const boardMerging = boardColumns(boardPanel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(boardMerging)
+  const boardCard = cardByKey(boardMerging, 'AA-1')
+  assert.ok(boardCard)
+  assertFullQuestionRows(boardCard, expected)
+  assert.equal(elements(boardCard).some((node) => hasClass(node, 'question-more')), false)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const wideMerging = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(wideMerging)
+  const wideCard = cardByKey(wideMerging, 'AA-1')
+  assert.ok(wideCard)
+  assertFullQuestionRows(wideCard, expected)
+  assert.equal(elements(wideCard).some((node) => hasClass(node, 'question-more')), false)
+})
+
+test('an unselectable finished ticket question card shows every question row in the list, board and wide tab', async () => {
+  const snapshot = finishedQuestionSnapshot({}, [
+    questionRow({
+      number: 22,
+      issue: 'AA-1',
+      title: 'Newest finished title',
+      text: 'Newest finished question?',
+      since: null,
+    }),
+    questionRow({
+      number: 20,
+      issue: 'AA-1',
+      title: 'Oldest finished title',
+      text: 'Oldest finished question?',
+      since: '2026-02-01T09:00:00Z',
+    }),
+    questionRow({
+      number: 21,
+      issue: 'AA-1',
+      title: 'Middle finished title',
+      text: 'Middle finished question?',
+      since: '2026-02-01T10:00:00Z',
+    }),
+  ])
+  const expected = [
+    { title: 'Oldest finished title', text: 'Oldest finished question?', waiting: 'waiting 3 h' },
+    { title: 'Middle finished title', text: 'Middle finished question?', waiting: 'waiting 2 h' },
+    { title: 'Newest finished title', text: 'Newest finished question?', waiting: 'Waiting time unknown' },
+  ]
+
+  const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const needsSection = elements(list.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(needsSection)
+  const listQuestionCards = cardsIn(needsSection).filter(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.equal(listQuestionCards.length, 1)
+  assert.equal(
+    elements(listQuestionCards[0]).some(
+      (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+    ),
+    false,
+  )
+  assertFullQuestionRows(listQuestionCards[0], expected)
+  assert.equal(elements(listQuestionCards[0]).some((node) => hasClass(node, 'question-more')), false)
+
+  const boardPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(boardPanel, 700)
+  const boardNeeds = boardColumns(boardPanel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(boardNeeds)
+  const boardCard = cardByKey(boardNeeds, 'AA-1')
+  assert.ok(boardCard)
+  assertFullQuestionRows(boardCard, expected)
+  assert.equal(elements(boardCard).some((node) => hasClass(node, 'question-more')), false)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const wideNeeds = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(wideNeeds)
+  const wideCard = cardByKey(wideNeeds, 'AA-1')
+  assert.ok(wideCard)
+  assertFullQuestionRows(wideCard, expected)
+  assert.equal(elements(wideCard).some((node) => hasClass(node, 'question-more')), false)
+})
+
+test('a single question row with askCount above one keeps and N more on an unselectable card', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({ claims: [] }),
+    [
+      questionRow({
+        number: 30,
+        issue: null,
+        title: 'Several asks on one card',
+        text: 'One card with several asks?',
+        askCount: 3,
+      }),
+    ],
+  )
+  const expected = [
+    {
+      title: 'Several asks on one card',
+      text: 'One card with several asks?',
+      waiting: 'waiting 1 h',
+    },
+  ]
+  for (const options of [
+    { surface: 'panel' },
+    { surface: 'panel', board: true },
+    { surface: 'editor' },
+  ]) {
+    const panel = await startPanel({ payload: okPayload(snapshot), surface: options.surface })
+    if (options.board) resizePanelWidth(panel, 700)
+    const card = cardsIn(panel.dom.content).find((item) =>
+      questionRowsInCard(item).length > 0,
+    )
+    assert.ok(card, JSON.stringify(options))
+    assertFullQuestionRows(card, expected)
+    const more = elements(card).find((node) => hasClass(node, 'question-more'))
+    assert.ok(more, JSON.stringify(options))
+    assert.equal(more.textContent, 'and 2 more')
+  }
+})
+
 test('the Needs you note, status bar number and visible cards agree for a finished ticket and one question', async () => {
   const now = Date.parse('2026-02-01T12:00:00Z')
   const snapshot = finishedQuestionSnapshot()

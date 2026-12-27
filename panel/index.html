@@ -5118,11 +5118,23 @@
           var questions = Array.isArray(ticket.questions) ? ticket.questions : []
           if (questions.length === 0) return null
           var wrap = el('div', 'card-questions')
-          appendQuestionRow(wrap, questions[0], ticket, generatedAt, { stale: currentFreshness !== null && currentFreshness.stale === true })
-          var more = questionTotal(questions) - 1
-          if (more > 0) {
-            wrap.appendChild(el('p', 'question-more muted small', 'and ' + more + ' more'))
+          var stale = currentFreshness !== null && currentFreshness.stale === true
+          if (ticket.selectable === true) {
+            appendQuestionRow(wrap, questions[0], ticket, generatedAt, { stale: stale })
+            var more = questionTotal(questions) - 1
+            if (more > 0) {
+              wrap.appendChild(el('p', 'question-more muted small', 'and ' + more + ' more'))
+            }
+            return wrap
           }
+          var ordered = sortVmQuestions(questions.slice())
+          ordered.forEach(function (question) {
+            appendQuestionRow(wrap, question, ticket, generatedAt, { stale: stale })
+            var remaining = questionTotal([question]) - 1
+            if (remaining > 0) {
+              wrap.appendChild(el('p', 'question-more muted small', 'and ' + remaining + ' more'))
+            }
+          })
           return wrap
         }
 
