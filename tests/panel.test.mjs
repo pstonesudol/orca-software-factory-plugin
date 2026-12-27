@@ -894,7 +894,7 @@ test('an unreadable owner queue says so while readable claims still show tickets
     payload: okPayload(baseSnapshot({ claims: null, ownerQueue: null })),
   })
   assert.match(unreadable.dom.content.textContent, /Tickets unavailable/)
-  assert.doesNotMatch(unreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.match(unreadable.dom.content.textContent, /Owner queue is unavailable/)
   assert.equal(unreadable.dom.statusLine.textContent, 'Factory status is incomplete.')
 })
 
@@ -8604,11 +8604,33 @@ test('board renders readable merge line cards when claims are unavailable and ke
   const snapshot = mergeLineSnapshot({ claims: null, ownerQueue: [] })
   const page = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
   assert.match(page.dom.content.textContent, /Tickets unavailable/)
-  assert.ok(boardIn(page.dom.content))
-  const merging = boardColumns(page.dom.content).find(
-    (column) => column.getAttribute('data-column') === 'merging',
+  assert.doesNotMatch(page.dom.content.textContent, /Owner queue is unavailable/)
+  const board = boardIn(page.dom.content)
+  assert.ok(board)
+  const columns = boardColumns(page.dom.content)
+  assert.deepEqual(
+    columns.map((column) => column.getAttribute('data-column')),
+    ['merging'],
+    'unreadable tickets draw only the readable Merging column',
   )
-  assert.ok(merging)
+  assert.equal(
+    elements(page.dom.content).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'No tickets',
+    ),
+    false,
+  )
+  assert.equal(
+    elements(page.dom.content).some(
+      (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+    ),
+    false,
+    'no zero badge for anything that depends on claims',
+  )
+  for (const node of elements(page.dom.content)) {
+    if (hasClass(node, 'step-count')) assert.equal(node.textContent, '?')
+  }
+  assert.doesNotMatch(page.dom.notices.textContent, /Nothing active/)
+  const merging = columns[0]
   const card = cardByKey(merging, 'AA-1')
   assert.ok(card)
   assert.match(card.textContent, /Place 1 of 2/)
@@ -8619,6 +8641,36 @@ test('board renders readable merge line cards when claims are unavailable and ke
     '3',
   )
 
+  const emptySnapshot = mergeLineSnapshot({ claims: null, ownerQueue: [], mergeLine: [] })
+  const emptyPage = await startPanel({ payload: okPayload(emptySnapshot), surface: 'editor' })
+  assert.match(emptyPage.dom.content.textContent, /Tickets unavailable/)
+  const emptyColumns = boardColumns(emptyPage.dom.content)
+  assert.deepEqual(
+    emptyColumns.map((column) => column.getAttribute('data-column')),
+    ['merging'],
+  )
+  const emptyMerging = emptyColumns[0]
+  const emptyNote = elements(emptyMerging).find((node) => hasClass(node, 'column-note'))
+  assert.equal(emptyNote.textContent, 'Nothing is merging')
+  assert.equal(
+    elements(emptyPage.dom.content).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'No tickets',
+    ),
+    false,
+    'a readable empty merge line says Nothing is merging and not No tickets',
+  )
+  assert.equal(
+    elements(emptyMerging).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  assert.equal(
+    elements(emptyPage.dom.content).some(
+      (node) => hasClass(node, 'count-badge') && node.textContent === '0' && elements(emptyMerging).indexOf(node) === -1,
+    ),
+    false,
+    'the empty merge line count is the only zero badge on the board',
+  )
+
   const unreadable = mergeLineSnapshot({ claims: null, ownerQueue: [], mergeLine: null })
   const unreadablePage = await startPanel({
     payload: okPayload(unreadable),
@@ -8626,6 +8678,318 @@ test('board renders readable merge line cards when claims are unavailable and ke
   })
   assert.match(unreadablePage.dom.content.textContent, /Tickets unavailable/)
   assert.equal(boardIn(unreadablePage.dom.content), undefined)
+  assert.doesNotMatch(unreadablePage.dom.content.textContent, /No tickets/)
+  assert.doesNotMatch(unreadablePage.dom.notices.textContent, /Nothing active/)
+})
+
+test('claims unavailable keeps the side panel to readable data without zero counts on either surface', async () => {
+  for (const surface of ['panel', 'editor']) {
+    const lineSnapshot = mergeLineSnapshot({ claims: null, ownerQueue: [] })
+    const linePage = await startPanel({ payload: okPayload(lineSnapshot), surface })
+    assert.match(linePage.dom.content.textContent, /Tickets unavailable/)
+    assert.doesNotMatch(linePage.dom.content.textContent, /Owner queue is unavailable/)
+    assert.doesNotMatch(linePage.dom.content.textContent, /No tickets/)
+    assert.doesNotMatch(linePage.dom.notices.textContent, /Nothing active/)
+    assert.equal(
+      elements(linePage.dom.content).some(
+        (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+      ),
+      false,
+    )
+    const steps = navSteps(linePage.dom.content)
+    assert.equal(steps.length, 7)
+    for (const node of elements(linePage.dom.content)) {
+      if (hasClass(node, 'step-count')) assert.equal(node.textContent, '?')
+    }
+    if (surface === 'panel') {
+      assert.ok(mergeLineSection(linePage.dom.content))
+      assert.equal(mergeLineCards(mergeLineSection(linePage.dom.content)).length, 3)
+      assert.equal(boardIn(linePage.dom.content), undefined)
+    } else {
+      assert.deepEqual(
+        boardColumns(linePage.dom.content).map((column) => column.getAttribute('data-column')),
+        ['merging'],
+      )
+    }
+
+    const emptySnapshot = mergeLineSnapshot({ claims: null, ownerQueue: [], mergeLine: [] })
+    const emptyPage = await startPanel({ payload: okPayload(emptySnapshot), surface })
+    assert.match(emptyPage.dom.content.textContent, /Tickets unavailable/)
+    assert.doesNotMatch(emptyPage.dom.content.textContent, /No tickets/)
+    assert.equal(
+      elements(emptyPage.dom.content).some(
+        (node) => hasClass(node, 'column-empty') && node.textContent === 'No tickets',
+      ),
+      false,
+    )
+    if (surface === 'panel') {
+      const section = mergeLineSection(emptyPage.dom.content)
+      assert.equal(
+        elements(section).find((node) => hasClass(node, 'merge-line-message')).textContent,
+        'Nothing is merging',
+      )
+      assert.equal(mergeLineCards(section).length, 0)
+      assert.equal(
+        elements(emptyPage.dom.content).some(
+          (node) => hasClass(node, 'count-badge') && node.textContent === '0' && elements(section).indexOf(node) === -1,
+        ),
+        false,
+      )
+    } else {
+      const columns = boardColumns(emptyPage.dom.content)
+      assert.deepEqual(
+        columns.map((column) => column.getAttribute('data-column')),
+        ['merging'],
+      )
+      assert.equal(
+        elements(columns[0]).find((node) => hasClass(node, 'column-note')).textContent,
+        'Nothing is merging',
+      )
+    }
+
+    const unreadableSnapshot = mergeLineSnapshot({ claims: null, ownerQueue: [], mergeLine: null })
+    const unreadablePage = await startPanel({ payload: okPayload(unreadableSnapshot), surface })
+    assert.match(unreadablePage.dom.content.textContent, /Tickets unavailable/)
+    assert.doesNotMatch(unreadablePage.dom.content.textContent, /No tickets/)
+    assert.doesNotMatch(unreadablePage.dom.notices.textContent, /Nothing active/)
+    if (surface === 'panel') {
+      assert.match(unreadablePage.dom.content.textContent, /The merge line could not be read/)
+    } else {
+      assert.equal(boardIn(unreadablePage.dom.content), undefined)
+    }
+
+    for (const filter of ['', 'alpha']) {
+      const filtered = mergeLineSnapshot({ claims: null, ownerQueue: [] })
+      const filteredPage = await startPanel({ payload: okPayload(filtered), surface })
+      if (filter) {
+        filteredPage.dom.select.value = filter
+        filteredPage.dom.select.dispatchEvent('change')
+      }
+      assert.match(filteredPage.dom.content.textContent, /Tickets unavailable/)
+      assert.doesNotMatch(filteredPage.dom.content.textContent, /No tickets/)
+      assert.equal(
+        elements(filteredPage.dom.content).some(
+          (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+        ),
+        false,
+      )
+      for (const node of elements(filteredPage.dom.content)) {
+        if (hasClass(node, 'step-count')) assert.equal(node.textContent, '?')
+      }
+      if (surface === 'editor') {
+        assert.deepEqual(
+          boardColumns(filteredPage.dom.content).map((column) =>
+            column.getAttribute('data-column'),
+          ),
+          ['merging'],
+        )
+      }
+    }
+  }
+})
+
+test('readable owner queue entries keep wording on board merge cards and explain entries the board hides', async () => {
+  const snapshot = mergeLineSnapshot({
+    claims: null,
+    ownerQueue: [
+      {
+        type: 'approve-merge',
+        issue: 'AA-1',
+        title: 'Queue merge ticket',
+        since: null,
+        url: null,
+      },
+      {
+        type: 'decision',
+        issue: 'Q-EXTRA',
+        title: 'Other queue ticket',
+        since: null,
+        url: null,
+      },
+    ],
+  })
+
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface })
+    assert.match(page.dom.content.textContent, /Tickets unavailable/)
+    assert.doesNotMatch(page.dom.content.textContent, /Owner queue is unavailable/)
+    assert.doesNotMatch(page.dom.content.textContent, /No tickets/)
+    assert.equal(
+      elements(page.dom.content).some(
+        (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+      ),
+      false,
+    )
+    assert.doesNotMatch(page.dom.notices.textContent, /Nothing active/)
+    if (surface === 'panel') {
+      const section = mergeLineSection(page.dom.content)
+      assert.equal(mergeLineCards(section).length, 3)
+      const extraCard = cardByKey(page.dom.content, 'Q-EXTRA')
+      assert.ok(extraCard)
+      assert.match(extraCard.textContent, /Other queue ticket/)
+      assert.doesNotMatch(page.dom.content.textContent, /not shown while tickets are unavailable/)
+    } else {
+      const columns = boardColumns(page.dom.content)
+      assert.deepEqual(
+        columns.map((column) => column.getAttribute('data-column')),
+        ['merging'],
+      )
+      const merging = columns[0]
+      const card = cardByKey(merging, 'AA-1')
+      assert.ok(card)
+      assert.match(card.textContent, /Queue merge ticket/)
+      assert.match(card.textContent, /Place 1 of 2/)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word'))
+        .map((node) => [
+          node.textContent,
+          hasClass(node, 'tone-owner'),
+          hasClass(node, 'owner-note'),
+        ])
+      assert.deepEqual(words, [
+        ['Merging now', false, false],
+        ['Approve the merge', true, false],
+        ['Needs the owner', true, true],
+      ])
+      assert.match(
+        page.dom.content.textContent,
+        /1 owner queue item is not shown while tickets are unavailable\./,
+      )
+      assert.equal(cardByKey(page.dom.content, 'Q-EXTRA'), undefined)
+    }
+  }
+
+  const filtered = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  filtered.dom.select.value = 'alpha'
+  filtered.dom.select.dispatchEvent('change')
+  assert.deepEqual(
+    boardColumns(filtered.dom.content).map((column) => column.getAttribute('data-column')),
+    ['merging'],
+  )
+  const merged = boardColumns(filtered.dom.content)[0]
+  assert.ok(cardByKey(merged, 'AA-1'))
+  assert.ok(cardByKey(merged, 'AA-2'))
+  assert.equal(cardByKey(merged, 'BB-1'), undefined)
+  assert.equal(
+    elements(merged).find((node) => hasClass(node, 'count-badge')).textContent,
+    '2',
+  )
+  assert.match(
+    filtered.dom.content.textContent,
+    /1 owner queue item is hidden by the repository filter\./,
+  )
+  assert.match(
+    filtered.dom.content.textContent,
+    /1 merge line entry is hidden by the repository filter\./,
+  )
+  assert.doesNotMatch(filtered.dom.content.textContent, /not shown while tickets are unavailable/)
+  assert.doesNotMatch(filtered.dom.content.textContent, /No tickets/)
+  assert.equal(
+    elements(filtered.dom.content).some(
+      (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+    ),
+    false,
+  )
+
+  const filteredPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  filteredPanel.dom.select.value = 'alpha'
+  filteredPanel.dom.select.dispatchEvent('change')
+  assert.match(filteredPanel.dom.content.textContent, /Tickets unavailable/)
+  assert.equal(mergeLineCards(mergeLineSection(filteredPanel.dom.content)).length, 2)
+  assert.ok(cardByKey(filteredPanel.dom.content, 'AA-1'))
+  assert.equal(cardByKey(filteredPanel.dom.content, 'Q-EXTRA'), undefined)
+  assert.match(
+    filteredPanel.dom.content.textContent,
+    /1 owner queue item is hidden by the repository filter\./,
+  )
+  assert.doesNotMatch(filteredPanel.dom.content.textContent, /No tickets/)
+})
+
+test('unreadable claims and owner queue show both warnings on both surfaces without zero counts', async () => {
+  for (const surface of ['panel', 'editor']) {
+    for (const mergeLine of [mergeLineSnapshot({ claims: null, ownerQueue: null }).mergeLine, [], null]) {
+      const snapshot = mergeLineSnapshot({
+        claims: null,
+        ownerQueue: null,
+        mergeLine,
+      })
+      const page = await startPanel({ payload: okPayload(snapshot), surface })
+      assert.match(page.dom.content.textContent, /Tickets unavailable/)
+      assert.match(page.dom.content.textContent, /Owner queue is unavailable/)
+      assert.doesNotMatch(page.dom.content.textContent, /No tickets/)
+      assert.doesNotMatch(page.dom.notices.textContent, /Nothing active/)
+      const zeroBadges = elements(page.dom.content).filter(
+        (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+      )
+      if (mergeLine !== null && mergeLine.length === 0) {
+        if (surface === 'panel') {
+          const section = mergeLineSection(page.dom.content)
+          assert.equal(
+            zeroBadges.every((node) => elements(section).indexOf(node) !== -1),
+            true,
+          )
+        } else {
+          const columns = boardColumns(page.dom.content)
+          assert.equal(
+            zeroBadges.every((node) => elements(columns[0]).indexOf(node) !== -1),
+            true,
+          )
+        }
+      } else {
+        assert.equal(zeroBadges.length, 0)
+      }
+      for (const node of elements(page.dom.content)) {
+        if (hasClass(node, 'step-count')) assert.equal(node.textContent, '?')
+      }
+      if (surface === 'editor') {
+        if (mergeLine === null) {
+          assert.equal(boardIn(page.dom.content), undefined)
+        } else {
+          const columns = boardColumns(page.dom.content)
+          assert.deepEqual(
+            columns.map((column) => column.getAttribute('data-column')),
+            ['merging'],
+          )
+          if (mergeLine.length === 0) {
+            assert.equal(
+              elements(columns[0]).find((node) => hasClass(node, 'column-note')).textContent,
+              'Nothing is merging',
+            )
+          }
+        }
+      }
+    }
+  }
+
+  const unreadableLine = mergeLineSnapshot({
+    claims: null,
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'Q-ONLY',
+        title: 'Readable queue item',
+        since: null,
+        url: null,
+      },
+    ],
+    mergeLine: null,
+  })
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(unreadableLine), surface })
+    assert.match(page.dom.content.textContent, /Tickets unavailable/)
+    assert.doesNotMatch(page.dom.content.textContent, /Owner queue is unavailable/)
+    assert.doesNotMatch(page.dom.content.textContent, /No tickets/)
+    if (surface === 'panel') {
+      assert.match(page.dom.content.textContent, /The merge line could not be read/)
+      assert.ok(cardByKey(page.dom.content, 'Q-ONLY'))
+    } else {
+      assert.equal(boardIn(page.dom.content), undefined)
+      assert.match(
+        page.dom.content.textContent,
+        /1 owner queue item is not shown while tickets are unavailable\./,
+      )
+    }
+  }
 })
 
 test('board merge line card uses the entry PR number when the matched claim names another and focus moves between them', async () => {

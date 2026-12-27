@@ -1937,6 +1937,18 @@
             }
           })
 
+          var ownerQueueUnshown = 0
+          if (ticketsUnavailable) {
+            GROUP_DEFS.forEach(function (def) {
+              if (def.key === 'done') return
+              buckets[def.key].forEach(function (ticket) {
+                if (!ticket || ticket.fromOwnerQueue !== true) return
+                if (matchQueueOnlyEntry(ticket) !== -1) return
+                ownerQueueUnshown += 1
+              })
+            })
+          }
+
           return {
             steps: steps,
             groups: groups,
@@ -1944,6 +1956,7 @@
             mergeLine: mergeLine,
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
+            ownerQueueUnshown: ownerQueueUnshown,
             filter: filter,
             factoryEnabled: factoryEnabled,
             claimsReadable: claimsReadable,
@@ -2883,8 +2896,14 @@
             var item = el('li', 'step' + (step.count > 0 && !stale ? ' step-active' : ''))
             item.setAttribute('data-step', step.name)
             item.appendChild(el('span', 'step-name', step.name))
-            item.appendChild(el('span', 'step-count', String(step.count)))
-            if (step.keys.length > 0) {
+            item.appendChild(
+              el(
+                'span',
+                'step-count',
+                model.claimsReadable === false ? '?' : String(step.count),
+              ),
+            )
+            if (model.claimsReadable !== false && step.keys.length > 0) {
               item.appendChild(el('span', 'step-keys', step.keys.join(', ')))
             }
             stepList.appendChild(item)
@@ -3022,7 +3041,8 @@
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
-          } else if (model.ownerQueueReadable === false) {
+          }
+          if (model.ownerQueueReadable === false) {
             var ownerQueueUnavailable = el('div', 'state-message')
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
@@ -3077,22 +3097,49 @@
           }
         }
 
+        function renderOwnerQueueUnshownNote(target, model) {
+          if (!model || !(model.ownerQueueUnshown > 0)) return
+          var count = model.ownerQueueUnshown
+          target.appendChild(
+            el(
+              'p',
+              'muted small owner-queue-note',
+              count +
+                ' owner queue ' +
+                (count === 1 ? 'item is' : 'items are') +
+                ' not shown while tickets are unavailable.',
+            ),
+          )
+        }
+
         function renderBoardInto(target, model, prAllowedHosts, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
-            if (!(model.mergeLine && model.mergeLine.readable === true)) return null
+            if (model.ownerQueueReadable === false) {
+              var ownerQueueUnavailableWithClaims = el('div', 'state-message')
+              ownerQueueUnavailableWithClaims.appendChild(
+                el('p', null, 'Owner queue is unavailable'),
+              )
+              target.appendChild(ownerQueueUnavailableWithClaims)
+            }
+            if (!(model.mergeLine && model.mergeLine.readable === true)) {
+              renderOwnerQueueUnshownNote(target, model)
+              return null
+            }
           } else if (model.ownerQueueReadable === false) {
             var ownerQueueUnavailable = el('div', 'state-message')
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
           }
 
+          var onlyMergingColumn = model.ticketsUnavailable === true
           var board = el('div', 'board')
           board.setAttribute('role', 'region')
           board.setAttribute('aria-label', 'Factory board')
           model.columns.forEach(function (column) {
+            if (onlyMergingColumn && column.key !== 'merging') return
             if (column.key === 'other' && column.count === 0) return
             var section = el(
               'section',
@@ -3114,7 +3161,9 @@
               }
             }
             if (column.count === 0) {
-              section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
+              if (!(onlyMergingColumn && column.key === 'merging')) {
+                section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
+              }
             } else {
               section.appendChild(
                 renderTicketList(
@@ -3128,6 +3177,7 @@
             board.appendChild(section)
           })
           target.appendChild(board)
+          renderOwnerQueueUnshownNote(target, model)
           renderOwnerQueueHiddenNote(target, model)
           if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
             var hiddenLineCount = model.mergeLine.hiddenByFilter
