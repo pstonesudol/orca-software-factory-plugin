@@ -6074,9 +6074,15 @@
               surface === 'panel',
             )
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
+              var demoConfirmHeading =
+                currentOptions &&
+                currentOptions.demo === true &&
+                currentOptions.demoState === 'approve-confirm' &&
+                requested.indexOf('approve-confirm-heading|') === 0
               if (
-                surface === 'editor' &&
-                (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0)
+                demoConfirmHeading ||
+                (surface === 'editor' &&
+                  (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0))
               ) {
                 pendingTarget.focus({ preventScroll: true })
               } else {

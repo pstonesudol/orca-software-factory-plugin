@@ -12153,6 +12153,7 @@ test('the confirmation has the facts, Cancel before Confirm, a separate containe
   assert.equal(heading.textContent, 'Are you sure?')
   assert.equal(heading.getAttribute('tabindex'), '-1')
   assert.equal(panel.dom.document.activeElement, heading)
+  assert.equal(heading._focusOptions, null)
   const confirmChildren = confirm.children
   assert.equal(confirmChildren[0], heading)
   const factsList = elements(confirm).find((node) => hasClass(node, 'approve-confirm-facts'))
@@ -12552,6 +12553,10 @@ test('demo approve states show the button, the confirmation on load and the swit
   const confirmNode = approveConfirmIn(confirm.dom.content)
   assert.ok(confirmNode)
   assert.equal(approveButtonIn(confirm.dom.content).hidden, true)
+  const confirmHeading = elements(confirmNode).find((node) => hasClass(node, 'approve-confirm-title'))
+  assert.ok(confirmHeading)
+  assert.equal(confirm.dom.document.activeElement, confirmHeading)
+  assert.equal(confirmHeading._focusOptions && confirmHeading._focusOptions.preventScroll, true)
   const confirmText = confirmNode.textContent
   assert.match(confirmText, /Repository: example-site/)
   assert.match(confirmText, /Ticket: ZZ-102, Fix the footer link/)
