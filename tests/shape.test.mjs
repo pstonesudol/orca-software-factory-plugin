@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { shapeStatus, text } from '../worker/shape.mjs'
+import { reviewText, shapeStatus, text } from '../worker/shape.mjs'
+import { shapeReview } from '../worker/review-shape.mjs'
 
 const sample = JSON.parse(
   readFileSync(new URL('./fixtures/status-sample.json', import.meta.url), 'utf8'),
@@ -580,4 +581,302 @@ test('mergeLine keeps exactly 200 entries, rejects 201 and missing or non-array 
     assert.equal(shapeStatus({ schemaVersion: 1, mergeLine: value }).mergeLine, null)
   }
   assert.deepEqual(shapeStatus({ schemaVersion: 1, mergeLine: [] }).mergeLine, [])
+})
+
+
+const reviewExamples = [
+  'test / unit (pull_request)',
+  'Dockerfile: pin the base image',
+  'Regex \\d+ misses negative numbers',
+  '/api/users returns 500 on an empty id',
+  'The save / delete paths are not tested',
+]
+
+test('reviewText keeps ordinary review prose that looks like a path in full', () => {
+  for (const example of reviewExamples) {
+    assert.equal(reviewText(example, 200), example)
+  }
+})
+
+test('reviewText and shapeReview handle long adversarial runs in under 500 ms', () => {
+  const runs = ['-', '-a.', '/', '//a', '\\', '\\a', 'a.', 'a:', '[', '~/', '/home', 'file:', ' ']
+  for (const run of runs) {
+    for (const suffix of ['', 'x']) {
+      const input = run.repeat(Math.ceil(200000 / run.length)) + suffix
+      assert.ok(input.length >= 200000, `expected at least 200000 characters for ${JSON.stringify(run)}${suffix}`)
+      for (const [name, call] of [
+        ['reviewText', () => reviewText(input, 2000)],
+        ['shapeReview', () => shapeReview({ findings: [{ text: input }] })],
+      ]) {
+        const start = performance.now()
+        call()
+        const elapsed = performance.now() - start
+        assert.ok(
+          elapsed <= 500,
+          `expected ${name} under 500 ms for ${JSON.stringify(run)}${suffix}, took ${elapsed.toFixed(1)} ms`,
+        )
+      }
+    }
+  }
+})
+
+test('reviewText drops real local paths, URLs with a scheme and Windows paths', () => {
+  const blocked = [
+    '/Users/example/secret',
+    '/home/dev/x',
+    '/private/tmp/x',
+    '/var/folders/x',
+    '/tmp/out.log',
+    '/Volumes/Work/client/key.pem',
+    '/root/.ssh/id_rsa',
+    '~/secret/file',
+    'file:///etc/passwd',
+    'file:/etc/passwd',
+    'https://example.invalid/x',
+    '\\\\server\\share\\x',
+    'C:\\Users\\x',
+    'D:/work/secret.txt',
+    'path C:/work/secret.txt',
+    '\\/Users\\/alex',
+    'Path at /Users/example/secret',
+    'see http://example.invalid/x',
+  ]
+  for (const value of blocked) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  for (const value of [null, undefined, 42, true, {}, [], '', '   ', '\n\t']) {
+    assert.equal(reviewText(value, 200), null, `expected null for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText drops local paths attached to a flag or a diff marker but keeps routes and prose', () => {
+  const blocked = [
+    'clang -I/Users/alex/include',
+    'cc -L/home/dev/lib',
+    '+/Users/alex/secret.txt',
+    '-/var/log/app.log',
+  ]
+  for (const value of blocked) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const kept = [
+    '/api/users returns 500 on an empty id',
+    'Regex:\\d+ is wrong',
+  ]
+  for (const value of kept) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+  for (const drive of ['C:\\work', 'path C:\\work\\secret.txt', 'clang -IC:\\work\\private\\include fails']) {
+    assert.equal(reviewText(drive, 200), null, `expected drive drop for ${JSON.stringify(drive)}`)
+  }
+})
+
+test('reviewText hides absolute paths under known roots but keeps relative paths and routes', () => {
+  const hide = [
+    'clang -I/Users/alex/include',
+    'cc -L/home/dev/lib',
+    '+/Users/alex/secret.txt',
+    '-/var/log/app.log',
+    'see /etc/passwd',
+    'key in /opt/secrets/k.pem',
+    '/Volumes/Work/client/key.pem',
+    '/root/.ssh/id_rsa',
+    '"/Users/a"',
+    '--prefix=/Users/a',
+    '(/tmp/x)',
+    'at:/private/tmp/x',
+    '/var/log/a',
+    '//Users/alex/secret.txt',
+    '++/Users/alex/secret.txt',
+    '--/Users/alex/secret.txt',
+    '_/Users/alex/secret.txt_',
+    '**/Users/alex/secret.txt**',
+    '`/home/dev/x`',
+    '/users/alex/secret.txt',
+    '/Users//alex/x',
+    '--- a/Users/alex/x',
+    '+++ b/home/dev/x',
+    '>/tmp/out.log',
+    '@/Users/alex/x',
+  ]
+  for (const value of hide) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const keep = [
+    'Rename src/home/page.tsx to index.tsx',
+    'src/home/page.tsx is untested',
+    'app/private/layout.tsx is not tested',
+    'src/var/names.ts shadows',
+    'docs/tmp/notes.md is stale',
+    'The bug is in /api/users',
+    'GET /api/users/{id} returns 500',
+    'Add a test for the /home/ route',
+    '/api/users returns 500 on an empty id',
+    'The save / delete paths are not tested',
+    'test / unit (pull_request)',
+    'my-lib/home/x.ts',
+    './home/x',
+    '../private/x',
+    'Dockerfile: pin the base image',
+    'Regex \\d+ misses negative numbers',
+    'Regex:\\d+ is wrong',
+    'Do not write "\\\\d+" here',
+  ]
+  for (const value of keep) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+  const uncHide = [
+    '\\\\server\\share\\x',
+    'see \\\\nas01\\work$',
+    'Log saved at \\\\a\\work$\\build.log',
+    'read \\\\nas01\\.private\\key.txt',
+  ]
+  for (const value of uncHide) {
+    assert.equal(reviewText(value, 200), null, `expected UNC drop for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText hides private roots after letters, digits, dots and network paths but keeps relative paths', () => {
+  const hide4 = [
+    '/System/Volumes/Data/Users/alex/secret.txt',
+    '/c/Users/alex/secret.txt',
+    'see.../Users/alex/secret.txt',
+    'ENOENT:\\n/Users/alex/secret.txt',
+    '[0m/Users/alex/secret.txt',
+    '//nas01/share/secret.txt',
+    '/System/Volumes/Data/home/alex/x',
+    '/c/home/alex/x',
+    'see.../home/alex/x',
+    'ENOENT:\\n/home/alex/x',
+    '[0m/home/alex/x',
+    'FAIL[0m/home/alex/x',
+    '[x]/home/alex/x',
+    '/api/../home/alex/x',
+    '[1;31m/tmp/x',
+    'foo//home/alex/x',
+    '_/home/alex/x_',
+    'src/home/x:/home/alex/y',
+    'a,/home/alex/x',
+    'x=/var/log/a',
+    '[link](/home/alex/x)',
+    '<a href="/home/alex/x">',
+    'file at /data/home/alex/x',
+    '(//nas01/share/x)',
+    '||/home/a/x',
+    '$HOME/home/a',
+  ]
+  for (const value of hide4) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const keep4 = [
+    'app/(auth)/private/layout.tsx is not tested',
+    'app/[locale]/home/page.tsx',
+    '(src/home/page.tsx)',
+    '`src/var/names.ts` shadows',
+    '"docs/tmp/notes.md"',
+    'packages/@scope/home/x.ts',
+    '// comment about slashes',
+    'and/or',
+    '/api/home/list returns 404',
+    'https only',
+  ]
+  for (const value of keep4) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText drops file and URL schemes glued to marker characters but keeps Dockerfile prose', () => {
+  const blocked = [
+    '-file:/data/x',
+    '-file:/data/secrets/key.pem',
+    '+file:/data/secrets/key.pem',
+    '-file://nas01/share/key.pem',
+    'log.file:/data/app.log',
+    '+https://internal.example/x',
+    '-https://internal.example/x',
+    '+http://internal.example/x',
+    '-http://internal.example/x',
+    '://nas01/share/secret.txt',
+  ]
+  for (const value of blocked) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  for (const value of ['Dockerfile: pin the base image', 'Dockerfile: copy the app']) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText hides every hidden kind directly after each marker character', () => {
+  const markers = [
+    '+',
+    '-',
+    '++',
+    '--',
+    '.',
+    '_',
+    '*',
+    '`',
+    '(',
+    '[',
+    '{',
+    '<',
+    '>',
+    '=',
+    ',',
+    ';',
+    ':',
+    '|',
+    '"',
+    "'",
+    '@',
+    '#',
+    '\\',
+  ]
+  const hidden = [
+    '/Users/alex/secret.txt',
+    '/home/alex/x',
+    '/private/tmp/x',
+    '/var/log/x',
+    '/tmp/x',
+    '/Volumes/Work/key.pem',
+    '/root/.ssh/id_rsa',
+    '/etc/passwd',
+    '/opt/x',
+    '/usr/local/x',
+    '/mnt/x',
+    '/srv/x',
+    '~/secret/file',
+    'file:/data/secrets/key.pem',
+    'http://internal.example/x',
+    'https://internal.example/x',
+    'C:\\Users\\x',
+    '\\\\nas01\\share\\key.pem',
+    '//nas01/share/secret.txt',
+  ]
+  for (const marker of markers) {
+    for (const example of hidden) {
+      // A dot before a non-Users root makes a relative path like ./home/x, which
+      // is kept like the other relative paths, so . + root is not expected null.
+      if (marker === '.' && example.startsWith('/') && !example.startsWith('/Users/')) continue
+      const value = marker + example
+      assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+    }
+  }
+})
+
+test('reviewText cleans and limits text like text()', () => {
+  assert.equal(reviewText('line one\nline two', 200), 'line one line two')
+  assert.equal(reviewText('line one\tline two', 200), 'line one line two')
+  assert.equal(reviewText('  spaced\r\n  words  ', 200), 'spaced words')
+  assert.equal(reviewText('Tab\tand\nnewline\u0000removed', 200), 'Tab and newlineremoved')
+  assert.equal(reviewText('a'.repeat(250), 200), 'a'.repeat(200))
+  assert.equal(reviewText('a'.repeat(200), 200), 'a'.repeat(200))
+  assert.equal(reviewText('a'.repeat(199) + '\u{1f600}', 200), 'a'.repeat(199))
+  assert.equal(reviewText('a'.repeat(4) + '\u{1f600}', 5), 'aaaa')
+})
+
+test('text() still drops all five path-looking review examples', () => {
+  for (const example of reviewExamples) {
+    assert.equal(text(example, 200), null, `expected text() drop for ${example}`)
+  }
 })

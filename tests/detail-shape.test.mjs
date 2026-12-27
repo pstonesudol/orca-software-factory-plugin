@@ -109,7 +109,7 @@ test('ticket detail shapes into exactly the allow-listed keys', () => {
       diff: { files: 3, additions: 42, deletions: 7 },
       checks: [
         { name: 'build', state: 'pass', at: '2026-01-15T09:30:00Z' },
-        { name: null, state: null, at: null },
+        { name: '<b onclick=alert(1)>hostile</b>', state: null, at: null },
       ],
       checksOmitted: 1,
       checksSummary: 'none',

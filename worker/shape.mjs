@@ -74,6 +74,128 @@ function hasUnsafePath(value) {
   return false
 }
 
+const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9])file:\//i
+const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
+const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
+const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9._$-]/
+const OPENING = /^["'`(<{*]+/
+const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
+const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
+
+// Anything that is not clearly a relative path or an /api route counts as a local path.
+function continuesSafePath(prefix) {
+  const start = prefix.replace(OPENING, '')
+  if (API_ROUTE.test(start)) return true
+  if (start === '' || /^[ab]$/.test(start)) return false
+  if (/\[[0-9;]*m/.test(start) || start.startsWith('[')) return false
+  return start.split('/').every((part) => !part.startsWith('-') && RELATIVE_SEGMENT.test(part))
+}
+
+export function hasLocalRoot(value) {
+  if (value.includes('/Users/')) return true
+  if (REVIEW_NETWORK_PATH.test(value) || REVIEW_WINDOWS_UNC.test(value)) return true
+  for (const token of value.split(/\s+/)) {
+    const matches = [...token.matchAll(REVIEW_ROOT)]
+    if (matches.length === 0) continue
+    if (matches.some((match) => match[0].startsWith('//'))) return true
+    // The longest prefix contains every shorter one, so the first and the last decide.
+    if (!continuesSafePath(token.slice(0, matches[0].index))) return true
+    if (!continuesSafePath(token.slice(0, matches[matches.length - 1].index))) return true
+  }
+  return false
+}
+
+function isSchemeChar(char) {
+  return (
+    (char >= 'A' && char <= 'Z') ||
+    (char >= 'a' && char <= 'z') ||
+    (char >= '0' && char <= '9') ||
+    char === '+' ||
+    char === '.' ||
+    char === '-'
+  )
+}
+
+function isLetter(char) {
+  return (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z')
+}
+
+function isDigit(char) {
+  return char >= '0' && char <= '9'
+}
+
+function codeIsLetter(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function codeIsAlnum(code) {
+  return codeIsLetter(code) || (code >= 48 && code <= 57)
+}
+
+function codeIsDriveName(code) {
+  return codeIsAlnum(code) || code === 46 || code === 95 || code === 45
+}
+
+function codeIsSlash(code) {
+  return code === 47 || code === 92
+}
+
+// Matches the old
+// /(^|[^A-Za-z])[A-Za-z]:[\\/]|(?:^|[^A-Za-z0-9])-+[A-Za-z][A-Za-z0-9._-]*:[\\/]/
+// rule without backtracking over long hyphen runs or long name runs.
+function hasWindowsDrive(value) {
+  for (let colon = value.indexOf(':'); colon !== -1; colon = value.indexOf(':', colon + 1)) {
+    if (!codeIsSlash(value.charCodeAt(colon + 1))) continue
+    if (colon >= 1 && codeIsLetter(value.charCodeAt(colon - 1))) {
+      if (colon === 1 || !codeIsLetter(value.charCodeAt(colon - 2))) return true
+    }
+    let start = colon
+    while (start > 0 && codeIsDriveName(value.charCodeAt(start - 1))) start--
+    for (let i = start; i < colon; ) {
+      if (value.charCodeAt(i) !== 45) {
+        i++
+        continue
+      }
+      let end = i + 1
+      while (end < colon && value.charCodeAt(end) === 45) end++
+      if (end < colon && codeIsLetter(value.charCodeAt(end))) {
+        const before = i === 0 ? -1 : value.charCodeAt(i - 1)
+        if (before === -1 || !codeIsAlnum(before) || end - i >= 2) return true
+      }
+      i = end
+    }
+  }
+  return false
+}
+
+// Matches the old /(^|[^A-Za-z0-9])[A-Za-z][A-Za-z0-9+.-]*:\/\// rule in
+// one pass over the string so repeated scheme fragments stay linear.
+function hasUrlScheme(value) {
+  let from = 0
+  for (;;) {
+    const at = value.indexOf('://', from)
+    if (at === -1) return false
+    let start = at
+    while (start > 0 && isSchemeChar(value[start - 1])) start--
+    for (let i = start; i < at; i++) {
+      if (!isLetter(value[i])) continue
+      if (i === 0 || (!isLetter(value[i - 1]) && !isDigit(value[i - 1]))) return true
+    }
+    from = at + 3
+  }
+}
+
+function hasLocalPath(value) {
+  const normalized = value.replace(/\\\//g, '/')
+  if (hasUrlScheme(normalized)) return true
+  if (REVIEW_FILE_SCHEME.test(normalized)) return true
+  if (hasLocalRoot(normalized)) return true
+  if (normalized.includes('~/')) return true
+  if (REVIEW_WINDOWS_UNC.test(value)) return true
+  if (hasWindowsDrive(normalized)) return true
+  return false
+}
+
 function unsafeString(value) {
   if (typeof value !== 'string') return true
   if (value.includes('/Users/')) return true
@@ -120,6 +242,18 @@ export function text(value, max) {
   if (typeof value !== 'string') return null
   const cleaned = cleanString(value)
   if (hasUnsafePath(cleaned)) return null
+  if (cleaned.length === 0) return null
+  if (cleaned.length <= max) return cleaned
+  let cut = cleaned.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)
+  return cut.length === 0 ? null : cut
+}
+
+export function reviewText(value, max) {
+  if (typeof value !== 'string') return null
+  const cleaned = cleanString(value)
+  if (hasLocalPath(cleaned)) return null
   if (cleaned.length === 0) return null
   if (cleaned.length <= max) return cleaned
   let cut = cleaned.slice(0, max)

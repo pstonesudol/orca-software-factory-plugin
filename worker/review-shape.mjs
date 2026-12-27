@@ -1,10 +1,14 @@
 // Output allow-lists for the ticket detail review, remote and source parts.
 // Every field is rebuilt from scratch and nothing outside the list is copied,
 // so URLs, thread ids, approval labels, paths and message text cannot reach
-// the panel. Text fields go through the status shaper's text helper again with
-// the contract's own limits.
+// the panel. Review prose (finding text, answer, note, comment bodies and
+// check names) goes through reviewText, which keeps ordinary prose and drops
+// real local paths (including flag-attached, diff-marker and JSON escaped
+// forms), URLs with a scheme and Windows paths; authors, finding ids and thread
+// paths keep the status shaper's stricter text helper and the contract's own
+// limits.
 
-import { enumOf, isoTimestamp, smallInt, text } from './shape.mjs'
+import { enumOf, isoTimestamp, reviewText, smallInt, text } from './shape.mjs'
 
 const MAX_ROUNDS = 50
 const MAX_FINDINGS = 100
@@ -40,9 +44,9 @@ function boolOr(value, fallback) {
 }
 
 function shapedText(value, max, flagged) {
-  const out = text(value, max)
+  const out = reviewText(value, max)
   if (out === null) return { value: null, shortened: false }
-  const shortened = flagged === true || text(value, max + 1) !== out
+  const shortened = flagged === true || reviewText(value, max + 1) !== out
   return { value: out, shortened }
 }
 
@@ -185,7 +189,7 @@ export function shapeReview(rawInput) {
 
 function shapeCheck(raw) {
   return {
-    name: text(raw.name, MAX_CHECK_NAME),
+    name: reviewText(raw.name, MAX_CHECK_NAME),
     state: checkState(raw.state),
     at: isoTimestamp(raw.at),
   }
