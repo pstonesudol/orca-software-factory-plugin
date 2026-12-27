@@ -597,6 +597,20 @@ test('reviewText keeps ordinary review prose that looks like a path in full', ()
   }
 })
 
+test('reviewText handles long slash, backslash and repeated root runs in under 500 ms', () => {
+  const inputs = [
+    '/'.repeat(40000) + 'x',
+    '\\'.repeat(40000) + 'x',
+    'aa/home/'.repeat(5000) + 'x',
+  ]
+  for (const input of inputs) {
+    const start = performance.now()
+    reviewText(input, 2000)
+    const elapsed = performance.now() - start
+    assert.ok(elapsed <= 500, `expected under 500 ms for ${JSON.stringify(input.slice(0, 12))}..., took ${elapsed.toFixed(1)} ms`)
+  }
+})
+
 test('reviewText drops real local paths, URLs with a scheme and Windows paths', () => {
   const blocked = [
     '/Users/example/secret',
