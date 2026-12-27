@@ -281,16 +281,26 @@ async function startPanel(options = {}) {
     windowListeners[key].push(listener)
   }
   const resizeObservers = []
-  windowObject.ResizeObserver = function (callback) {
-    const observer = {
-      callback,
-      observed: [],
-      observe: function (node) {
-        observer.observed.push(node)
-      },
+  if (options.noResizeObserver !== true) {
+    windowObject.ResizeObserver = function (callback) {
+      if (options.resizeObserverConstructorThrows === true) {
+        throw new Error('observer constructor failed')
+      }
+      const observer = {
+        callback,
+        observed: [],
+        observe: function (node) {
+          if (options.resizeObserverObserveThrows === true) {
+            throw new Error('observer observe failed')
+          }
+          observer.observed.push(node)
+        },
+        unobserve: function () {},
+        disconnect: function () {},
+      }
+      resizeObservers.push(observer)
+      return observer
     }
-    resizeObservers.push(observer)
-    return observer
   }
   const run = new Function('window', 'document', scriptSource)
   run(windowObject, dom.document)
@@ -313,6 +323,16 @@ async function startPanel(options = {}) {
 
 function elements(root) {
   return walk(root).filter((node) => node.nodeType === 1)
+}
+
+function contentWidthObserver(panel) {
+  return panel.resizeObservers.find((observer) => observer.observed.includes(panel.dom.content))
+}
+
+function resizePanelWidth(panel, width) {
+  const observer = contentWidthObserver(panel)
+  assert.ok(observer, 'the width observer observes the page main container')
+  observer.callback([{ target: panel.dom.content, contentRect: { width } }])
 }
 
 function hasClass(node, name) {
@@ -1776,11 +1796,17 @@ test('every control is a named native button or the one labelled select with no 
   const all = elements(panel.dom.document.body)
   const controlLike = all.filter(
     (node) =>
-      ['BUTTON', 'SELECT', 'INPUT', 'TEXTAREA', 'FORM', 'A'].includes(node.tagName) ||
-      node.getAttribute('tabindex') !== null ||
-      node.getAttribute('role') === 'button',
+      node.getAttribute('data-focus-heading') === null &&
+      (['BUTTON', 'SELECT', 'INPUT', 'TEXTAREA', 'FORM', 'A'].includes(node.tagName) ||
+        node.getAttribute('tabindex') !== null ||
+        node.getAttribute('role') === 'button'),
   )
   assert.ok(controlLike.length > 0)
+  for (const heading of all.filter((node) => node.getAttribute('data-focus-heading') !== null)) {
+    assert.equal(heading.tagName, 'H2')
+    assert.equal(heading.getAttribute('tabindex'), '-1')
+    assert.match(heading.getAttribute('data-focus-id') || '', /^(column-heading|group-heading)\|/)
+  }
   const labels = []
   for (const node of controlLike) {
     assert.ok(
@@ -3685,10 +3711,14 @@ test('the sticky header scroll offset tracks the measured header height, includi
   })
   const documentElement = panel.dom.document.documentElement
   assert.equal(documentElement.style.getPropertyValue('--sf-header-height'), '64px')
-  assert.equal(panel.resizeObservers.length, 1)
-  assert.equal(panel.resizeObservers[0].observed[0], panel.dom.header)
+  assert.equal(panel.resizeObservers.length, 2)
+  const headerObserver = panel.resizeObservers.find(
+    (observer) => observer.observed[0] === panel.dom.header,
+  )
+  assert.ok(headerObserver)
+  assert.equal(panel.resizeObservers[1].observed[0], panel.dom.content)
   panel.dom.header.offsetHeight = 92
-  panel.resizeObservers[0].callback([])
+  headerObserver.callback([])
   assert.equal(documentElement.style.getPropertyValue('--sf-header-height'), '100px')
   panel.dom.header.offsetHeight = 71.4
   panel.windowListeners.resize.forEach((listener) => listener({ type: 'resize' }))
@@ -9150,4 +9180,518 @@ test('demo merge-line states show the update hint, unreadable and empty messages
     ),
     true,
   )
+})
+
+function boardShape(content) {
+  return boardColumns(content).map((column) => ({
+    key: column.getAttribute('data-column'),
+    heading: elements(column).find((node) => hasClass(node, 'column-heading')).textContent,
+    count: elements(column).find((node) => hasClass(node, 'count-badge')).textContent,
+    cards: cardsIn(column).map((card) => card.textContent),
+  }))
+}
+
+function groupHeadings(content) {
+  return elements(content)
+    .filter((node) => node.getAttribute('data-focus-heading') !== null && hasClass(node, 'group-heading'))
+    .map((node) => node.textContent)
+}
+
+test('the panel shows the list at 699 pixels and the same board as the wide tab at 700 pixels', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'P-1', title: 'Planning ticket', stage: 'architect', status: 'working' }),
+      claim({ issue: 'B-1', title: 'Building ticket', stage: 'dev', status: 'working' }),
+      claim({ issue: 'C-1', title: 'Checking ticket', stage: 'qa', status: 'working' }),
+      claim({
+        issue: 'N-1',
+        title: 'Owner ticket',
+        stage: 'dev',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+    ],
+  })
+  const side = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(contentWidthObserver(side).observed[0], side.dom.content)
+  assert.ok(elements(side.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.equal(boardIn(side.dom.content), undefined)
+  assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'panel-board')), false)
+
+  resizePanelWidth(side, 699)
+  assert.equal(boardIn(side.dom.content), undefined)
+  assert.ok(elements(side.dom.content).some((node) => hasClass(node, 'group-working')))
+
+  resizePanelWidth(side, 700)
+  assert.ok(boardIn(side.dom.content))
+  assert.ok(elements(side.dom.content).some((node) => hasClass(node, 'panel-board')))
+  assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'group-working')), false)
+  assert.deepEqual(boardColumns(side.dom.content).map((node) => node.getAttribute('data-column')), [
+    'planning',
+    'building',
+    'checking',
+    'needs-you',
+    'merging',
+  ])
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')))
+  assert.deepEqual(boardShape(side.dom.content), boardShape(wide.dom.content))
+  assert.deepEqual(groupHeadings(side.dom.content), [])
+})
+
+test('a showing panel board stays until the width drops below 680 pixels', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })] })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(panel, 700)
+  assert.ok(boardIn(panel.dom.content))
+  resizePanelWidth(panel, 690)
+  assert.ok(boardIn(panel.dom.content))
+  resizePanelWidth(panel, 680)
+  assert.ok(boardIn(panel.dom.content))
+  resizePanelWidth(panel, 679)
+  assert.equal(boardIn(panel.dom.content), undefined)
+  assert.deepEqual(groupHeadings(panel.dom.content), ['Working'])
+  resizePanelWidth(panel, 699)
+  assert.equal(boardIn(panel.dom.content), undefined)
+  resizePanelWidth(panel, 700)
+  assert.ok(boardIn(panel.dom.content))
+})
+
+test('width changes leave the wide tab board, wrapper and controls unchanged', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', stage: 'dev', status: 'working' }),
+      claim({ issue: 'AA-2', stage: 'qa', status: 'working' }),
+    ],
+  })
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const before = boardShape(wide.dom.content)
+  for (const width of [320, 700, 1200]) {
+    resizePanelWidth(wide, width)
+    assert.ok(boardIn(wide.dom.content), `board stays at ${width} pixels`)
+    assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')))
+    assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'panel-board')), false)
+    assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'group-working')), false)
+    assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
+    assert.deepEqual(boardShape(wide.dom.content), before)
+  }
+  const heading = elements(wide.dom.content).find((node) => hasClass(node, 'column-heading'))
+  assert.equal(heading.getAttribute('tabindex'), '-1')
+  assert.equal(heading.getAttribute('data-focus-heading'), '')
+})
+
+test('open details keep their session list and answer across a width switch without another read', async () => {
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: 'Session ticket', stage: 'dev', status: 'working' })],
+  })
+  const sessionsAnswer = {
+    state: 'ok',
+    issue: 'AA-1',
+    workspaceKnown: true,
+    sessionsOmitted: 0,
+    historyState: 'complete',
+    sessions: [
+      {
+        dispatchId: 'ctx_1',
+        role: 'developer',
+        stage: 'dev',
+        running: 'no',
+        startedAt: '2026-02-01T11:30:00Z',
+        model: 'example-provider/example-model',
+      },
+    ],
+  }
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    sessionsRead: sessionsAnswer,
+    sessionOpen: 'opened-session-ended',
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush()
+  assert.ok(detailsIn(panel.dom.content))
+  assert.equal(panel.sessionsRequests.length, 1)
+  const openButton = buttonByText(panel.dom.content, 'Open workspace')
+  assert.ok(openButton)
+  openButton.click()
+  await flush()
+  await flush()
+  const sessionMessageBefore = elements(panel.dom.content).find((node) => hasClass(node, 'session-message'))
+  assert.ok(sessionMessageBefore)
+  assert.equal(
+    sessionMessageBefore.textContent,
+    'This session has ended. Opened its workspace.',
+  )
+  const detailsTextBefore = detailsIn(panel.dom.content).textContent
+  const sessionListBefore = elements(panel.dom.content).find((node) => hasClass(node, 'sessions-list'))
+  assert.ok(sessionListBefore)
+
+  resizePanelWidth(panel, 700)
+  assert.ok(detailsIn(panel.dom.content))
+  assert.equal(panel.sessionsRequests.length, 1)
+  assert.equal(buttonByText(panel.dom.content, 'Back to the board') !== undefined, true)
+  assert.equal(buttonByText(panel.dom.content, 'Back to the list'), undefined)
+  assert.equal(detailsIn(panel.dom.content).textContent, detailsTextBefore)
+  const sessionMessageAfter = elements(panel.dom.content).find((node) => hasClass(node, 'session-message'))
+  assert.equal(sessionMessageAfter.textContent, sessionMessageBefore.textContent)
+  assert.equal(
+    elements(panel.dom.content).find((node) => hasClass(node, 'sessions-list')).textContent,
+    sessionListBefore.textContent,
+  )
+
+  resizePanelWidth(panel, 690)
+  assert.equal(buttonByText(panel.dom.content, 'Back to the board') !== undefined, true)
+  resizePanelWidth(panel, 679)
+  assert.ok(detailsIn(panel.dom.content))
+  assert.equal(buttonByText(panel.dom.content, 'Back to the list') !== undefined, true)
+  assert.equal(buttonByText(panel.dom.content, 'Back to the board'), undefined)
+  assert.equal(panel.sessionsRequests.length, 1)
+  assert.equal(elements(panel.dom.content).find((node) => hasClass(node, 'session-message')).textContent, 'This session has ended. Opened its workspace.')
+})
+
+test('Back returns to the opened card from the other view and opens the Done group for a done ticket', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' }),
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+        pr: {
+          number: 12,
+          url: 'https://github.com/example-org/alpha/pull/12',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+    features: ['ticket-detail', 'merge-line'],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'DONE-1',
+        repository: 'alpha',
+        pr: 12,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+
+  const fromList = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  titleButtonIn(fromList.dom.content, 'AA-1').click()
+  assert.ok(detailsIn(fromList.dom.content))
+  resizePanelWidth(fromList, 700)
+  buttonByText(fromList.dom.content, 'Back to the board').click()
+  const boardTitle = focusById(fromList.dom.content, 'title|AA-1')
+  assert.equal(fromList.dom.document.activeElement, boardTitle)
+  assert.ok(elements(boardIn(fromList.dom.content)).includes(boardTitle))
+
+  const fromBoard = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(fromBoard, 700)
+  focusById(fromBoard.dom.content, 'title|AA-1').click()
+  assert.ok(detailsIn(fromBoard.dom.content))
+  resizePanelWidth(fromBoard, 679)
+  buttonByText(fromBoard.dom.content, 'Back to the list').click()
+  const listTitle = focusById(fromBoard.dom.content, 'title|AA-1')
+  assert.equal(fromBoard.dom.document.activeElement, listTitle)
+  assert.equal(elements(boardIn(fromBoard.dom.content) || fromBoard.dom.content).includes(listTitle), true)
+  assert.equal(elements(fromBoard.dom.content).some((node) => hasClass(node, 'panel-board')), false)
+
+  const donePanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(donePanel, 700)
+  const doneBoardTitle = focusById(donePanel.dom.content, 'merge-title|DONE-1|alpha|12')
+  assert.ok(doneBoardTitle)
+  doneBoardTitle.click()
+  assert.ok(detailsIn(donePanel.dom.content))
+  resizePanelWidth(donePanel, 679)
+  buttonByText(donePanel.dom.content, 'Back to the list').click()
+  const doneDetails = elements(donePanel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, true)
+  const active = donePanel.dom.document.activeElement
+  assert.ok(active)
+  assert.ok(
+    active.getAttribute('data-focus-id') === 'merge-title|DONE-1|alpha|12' ||
+      active.getAttribute('data-focus-id') === 'title|DONE-1',
+    'focus is on the done ticket card',
+  )
+})
+
+test('the repository filter survives switches in both directions', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'ALPHA-1', title: 'Alpha ticket', repository: 'alpha', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BETA-1', title: 'Beta ticket', repository: 'beta', stage: 'qa', status: 'working' }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  panel.dom.select.value = 'alpha'
+  panel.dom.select.dispatchEvent('change')
+  assert.ok(cardByKey(panel.dom.content, 'ALPHA-1'))
+  assert.equal(cardByKey(panel.dom.content, 'BETA-1'), undefined)
+
+  resizePanelWidth(panel, 700)
+  assert.equal(panel.dom.select.value, 'alpha')
+  assert.ok(cardByKey(panel.dom.content, 'ALPHA-1'))
+  assert.equal(cardByKey(panel.dom.content, 'BETA-1'), undefined)
+  assert.ok(boardIn(panel.dom.content))
+
+  resizePanelWidth(panel, 679)
+  assert.equal(panel.dom.select.value, 'alpha')
+  assert.ok(cardByKey(panel.dom.content, 'ALPHA-1'))
+  assert.equal(cardByKey(panel.dom.content, 'BETA-1'), undefined)
+  assert.equal(boardIn(panel.dom.content), undefined)
+})
+
+test('focus follows a ticket across a switch and falls back to the first heading when it cannot', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' }),
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+        pr: {
+          number: 12,
+          url: 'https://github.com/example-org/alpha/pull/12',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+    features: ['ticket-detail', 'merge-line'],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'DONE-1',
+        repository: 'alpha',
+        pr: 12,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const listTitle = focusById(panel.dom.content, 'title|AA-1')
+  listTitle.focus()
+  resizePanelWidth(panel, 700)
+  const boardTitle = focusById(panel.dom.content, 'title|AA-1')
+  assert.equal(panel.dom.document.activeElement, boardTitle)
+  assert.ok(elements(boardIn(panel.dom.content)).includes(boardTitle))
+
+  resizePanelWidth(panel, 679)
+  const listTitleAgain = focusById(panel.dom.content, 'title|AA-1')
+  assert.equal(panel.dom.document.activeElement, listTitleAgain)
+  assert.equal(elements(boardIn(panel.dom.content) || panel.dom.content).includes(listTitleAgain), true)
+
+  const doneOnly = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const donePanel = await startPanel({ payload: okPayload(doneOnly), surface: 'panel' })
+  const doneTitle = focusById(donePanel.dom.content, 'title|DONE-1')
+  assert.ok(doneTitle)
+  doneTitle.focus()
+  resizePanelWidth(donePanel, 700)
+  const heading = donePanel.dom.document.activeElement
+  assert.ok(heading)
+  assert.equal(heading.tagName, 'H2')
+  assert.ok(hasClass(heading, 'column-heading'))
+  assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|planning')
+  assert.equal(heading, elements(boardIn(donePanel.dom.content)).find((node) => hasClass(node, 'column-heading')))
+
+  resizePanelWidth(panel, 700)
+  const doneMergeTitle = focusById(panel.dom.content, 'merge-title|DONE-1|alpha|12')
+  assert.ok(doneMergeTitle)
+  doneMergeTitle.focus()
+  resizePanelWidth(panel, 679)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, true)
+  const active = panel.dom.document.activeElement
+  assert.ok(active)
+  assert.equal(active.getAttribute('data-focus-id'), 'merge-title|DONE-1|alpha|12')
+})
+
+test('a switch between list and board is silent in both live regions', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })] })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const sessionBefore = panel.dom.sessionStatus.textContent
+  const statusBefore = panel.dom.statusLine.textContent
+  const statusStateBefore = panel.dom.statusLine.getAttribute('data-state')
+  resizePanelWidth(panel, 700)
+  assert.equal(panel.dom.sessionStatus.textContent, sessionBefore)
+  assert.equal(panel.dom.statusLine.textContent, statusBefore)
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), statusStateBefore)
+  resizePanelWidth(panel, 679)
+  assert.equal(panel.dom.sessionStatus.textContent, sessionBefore)
+  assert.equal(panel.dom.statusLine.textContent, statusBefore)
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), statusStateBefore)
+})
+
+test('without a usable ResizeObserver the panel stays a list', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })] })
+  const missing = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    noResizeObserver: true,
+  })
+  assert.equal(boardIn(missing.dom.content), undefined)
+  assert.ok(elements(missing.dom.content).some((node) => hasClass(node, 'group-working')))
+  missing.windowListeners.resize.forEach((listener) => listener({ type: 'resize' }))
+  missing.dom.refresh.click()
+  await flush()
+  assert.equal(boardIn(missing.dom.content), undefined)
+  assert.ok(elements(missing.dom.content).some((node) => hasClass(node, 'group-working')))
+
+  const constructorThrows = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    resizeObserverConstructorThrows: true,
+  })
+  assert.equal(boardIn(constructorThrows.dom.content), undefined)
+  assert.ok(elements(constructorThrows.dom.content).some((node) => hasClass(node, 'group-working')))
+
+  const observeThrows = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    resizeObserverObserveThrows: true,
+  })
+  assert.equal(boardIn(observeThrows.dom.content), undefined)
+  assert.ok(elements(observeThrows.dom.content).some((node) => hasClass(node, 'group-working')))
+})
+
+test('unusable width entries leave the current panel view alone', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })] })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const observer = contentWidthObserver(panel)
+  assert.ok(observer)
+  for (const entries of [
+    [],
+    undefined,
+    [{ target: panel.dom.content }],
+    [{ target: panel.dom.content, contentRect: { width: 0 } }],
+    [{ target: panel.dom.content, contentRect: { width: -5 } }],
+    [{ target: panel.dom.content, contentRect: { width: NaN } }],
+    [{ target: panel.dom.content, contentRect: { width: Infinity } }],
+    [{ target: panel.dom.content, contentRect: { width: 700 } }, { target: panel.dom.content }],
+  ]) {
+    observer.callback(entries)
+    assert.equal(boardIn(panel.dom.content), undefined)
+  }
+  resizePanelWidth(panel, 700)
+  assert.ok(boardIn(panel.dom.content))
+  for (const width of [0, -1, NaN, Infinity]) {
+    observer.callback([{ target: panel.dom.content, contentRect: { width } }])
+    assert.ok(boardIn(panel.dom.content))
+  }
+  observer.callback([{ target: panel.dom.content, contentRect: { width: 679 } }, { target: panel.dom.content, contentRect: { width: 700 } }])
+  assert.ok(boardIn(panel.dom.content))
+})
+
+test('every state and Refresh work in the panel board view and Refresh keeps the view', async () => {
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' })],
+  })
+  const stalePayload = {
+    state: 'timed-out',
+    reason: 'sample-timeout',
+    readAt: '2026-02-01T12:05:00Z',
+    snapshot: null,
+    lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+  }
+  const stale = await startPanel({ payload: stalePayload, surface: 'panel' })
+  resizePanelWidth(stale, 700)
+  assert.ok(boardIn(stale.dom.content))
+  assert.match(stale.dom.notices.textContent, /Out of date/)
+  assert.equal(hasClass(stale.dom.document.body, 'stale-data'), true)
+
+  const notInstalled = await startPanel({
+    payload: { state: 'missing-command', reason: null, readAt: null, snapshot: null, lastGood: null },
+    surface: 'panel',
+  })
+  resizePanelWidth(notInstalled, 700)
+  assert.match(notInstalled.dom.notices.textContent, /Factory not installed/)
+  assert.equal(boardIn(notInstalled.dom.content), undefined)
+  assert.equal(elements(notInstalled.dom.content).some((node) => hasClass(node, 'panel-board')), false)
+
+  const offSnapshot = baseSnapshot({
+    factory: { enabled: false, templateCommit: 'abc123def456' },
+    claims: [claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' })],
+  })
+  const off = await startPanel({ payload: okPayload(offSnapshot), surface: 'panel' })
+  resizePanelWidth(off, 700)
+  assert.ok(boardIn(off.dom.content))
+  assert.match(off.dom.notices.textContent, /Factory is off/)
+
+  const idleSnapshot = baseSnapshot({ claims: [], ownerQueue: [] })
+  const idle = await startPanel({ payload: okPayload(idleSnapshot), surface: 'panel' })
+  resizePanelWidth(idle, 700)
+  assert.ok(boardIn(idle.dom.content))
+  assert.match(idle.dom.notices.textContent, /Nothing active/)
+  assert.equal(cardsIn(idle.dom.content).length, 0)
+
+  const unavailableSnapshot = baseSnapshot({ claims: null })
+  const unavailable = await startPanel({ payload: okPayload(unavailableSnapshot), surface: 'panel' })
+  resizePanelWidth(unavailable, 700)
+  assert.match(unavailable.dom.content.textContent, /Tickets unavailable/)
+  assert.ok(elements(unavailable.dom.content).some((node) => hasClass(node, 'panel-board')))
+  assert.equal(elements(unavailable.dom.content).some((node) => hasClass(node, 'group-working')), false)
+
+  const refreshed = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+  })
+  resizePanelWidth(refreshed, 700)
+  assert.ok(boardIn(refreshed.dom.content))
+  refreshed.dom.refresh.click()
+  await flush()
+  assert.ok(boardIn(refreshed.dom.content))
+  assert.ok(elements(refreshed.dom.content).some((node) => hasClass(node, 'panel-board')))
+  assert.equal(elements(refreshed.dom.content).some((node) => hasClass(node, 'group-working')), false)
+  assert.ok(refreshed.requests.filter((item) => item.method === 'status.read').length >= 2)
+})
+
+test('the Open the wide tab button stays in both panel views and is absent from the wide tab', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })] })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.ok(buttonByText(panel.dom.content, 'Open the wide tab'))
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'wide-tab-message')))
+  resizePanelWidth(panel, 700)
+  assert.ok(boardIn(panel.dom.content))
+  assert.ok(buttonByText(panel.dom.content, 'Open the wide tab'))
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'wide-tab-message')))
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
+  assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'wide-tab-message')), false)
+})
+
+test('panel board wrapper style and width constants are defined', () => {
+  const panelBoardRule = tokenBlock(styleSource, '.panel-board {')
+  assert.match(panelBoardRule, /min-width:\s*0/)
+  assert.match(panelBoardRule, /width:\s*100%/)
+  assert.match(scriptSource, /var BOARD_MIN_WIDTH_PX = 700\b/)
+  assert.match(scriptSource, /var BOARD_DROP_WIDTH_PX = 680\b/)
+  assert.doesNotMatch(styleSource, /@media[^{]*700/)
+  assert.doesNotMatch(scriptSource, /clientWidth|window\.innerWidth|matchMedia/)
 })

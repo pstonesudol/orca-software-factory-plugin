@@ -599,6 +599,10 @@
         width: 100%;
         min-width: 0;
       }
+      .panel-board {
+        width: 100%;
+        min-width: 0;
+      }
       .board {
         display: grid;
         grid-auto-flow: column;
@@ -2488,6 +2492,9 @@
         var currentFreshness = null
         var currentDisplayedReadAt = null
         var currentSurface = 'panel'
+        var BOARD_MIN_WIDTH_PX = 700
+        var BOARD_DROP_WIDTH_PX = 680
+        var panelBoardShown = false
         var selectedKey = null
         var selectedFocusId = null
         var selectedFocusInfo = null
@@ -3071,7 +3078,11 @@
             var headingClass = 'group-heading'
             if (group.tone === 'owner') headingClass += ' tone-owner'
             if (group.tone === 'alert') headingClass += ' tone-alert'
-            headingRow.appendChild(el('h2', headingClass, group.title))
+            var groupHeading = el('h2', headingClass, group.title)
+            groupHeading.setAttribute('tabindex', '-1')
+            groupHeading.setAttribute('data-focus-id', 'group-heading|' + group.key)
+            groupHeading.setAttribute('data-focus-heading', '')
+            headingRow.appendChild(groupHeading)
             headingRow.appendChild(el('span', 'count-badge', String(group.tickets.length)))
             section.appendChild(headingRow)
             section.appendChild(renderTicketList(group, prAllowedHosts, stale))
@@ -3112,6 +3123,39 @@
           )
         }
 
+        function panelViewMode() {
+          return currentSurface === 'panel' && panelBoardShown ? 'board' : 'list'
+        }
+
+        function openGroupForKey(key) {
+          if (!isText(key) || !currentModel || !Array.isArray(currentModel.groups)) return
+          currentModel.groups.forEach(function (group) {
+            if (!group || !group.collapsed || !Array.isArray(group.tickets)) return
+            var holdsKey = group.tickets.some(function (ticket) {
+              return ticket && ticket.key === key
+            })
+            if (holdsKey) savedOpenGroups[group.key] = true
+          })
+        }
+
+        function applyPanelWidth(width) {
+          if (currentSurface !== 'panel') return
+          if (typeof width !== 'number' || !isFinite(width) || width <= 0) return
+          if (renderingSnapshot) return
+          var changed = false
+          if (panelBoardShown && width < BOARD_DROP_WIDTH_PX) {
+            panelBoardShown = false
+            changed = true
+            var focused = focusedLinkInfo()
+            var key = selectedKey !== null ? selectedKey : focused ? focused.key : null
+            openGroupForKey(key)
+          } else if (!panelBoardShown && width >= BOARD_MIN_WIDTH_PX) {
+            panelBoardShown = true
+            changed = true
+          }
+          if (changed && currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
         function renderBoardInto(target, model, prAllowedHosts, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
@@ -3147,7 +3191,11 @@
             )
             section.setAttribute('data-column', column.key)
             var headingRow = el('div', 'column-heading-row')
-            headingRow.appendChild(el('h2', 'column-heading', column.title))
+            var columnHeading = el('h2', 'column-heading', column.title)
+            columnHeading.setAttribute('tabindex', '-1')
+            columnHeading.setAttribute('data-focus-id', 'column-heading|' + column.key)
+            columnHeading.setAttribute('data-focus-heading', '')
+            headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
             if (column.key === 'merging') {
@@ -3688,6 +3736,7 @@
             focusInfo && focusInfo.id === pendingFocus
               ? focusInfo
               : focusInfoFromFocusId(pendingFocus)
+          openGroupForKey(key)
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
@@ -3866,11 +3915,40 @@
           return null
         }
 
+        function firstHeadingFocusTarget(root) {
+          if (!root) return null
+          if (
+            root.nodeType === 1 &&
+            typeof root.getAttribute === 'function' &&
+            root.getAttribute('data-focus-heading') !== null
+          ) {
+            return root
+          }
+          var children = root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var found = firstHeadingFocusTarget(children[index])
+            if (found) return found
+          }
+          return null
+        }
+
         function findFocusTargetWithFallback(root, focusId, capturedInfo) {
           if (!isText(focusId)) return null
           var exact = findFocusTarget(root, focusId)
           if (exact) return exact
-          return findFocusFallback(root, focusId, capturedInfo)
+          var cardFallback = findFocusFallback(root, focusId, capturedInfo)
+          if (cardFallback) return cardFallback
+          var info =
+            capturedInfo && capturedInfo.id === focusId
+              ? capturedInfo
+              : focusInfoFromFocusId(focusId)
+          if (
+            info &&
+            (info.kind === 'title' || info.kind === 'ticket' || info.kind === 'pr')
+          ) {
+            return firstHeadingFocusTarget(root)
+          }
+          return null
         }
 
         function collectOpenGroups(node, open) {
@@ -3930,7 +4008,8 @@
           var detailsViewShown = containsClass(content, 'details-view')
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
-            savedOpenGroups = openGroups
+            savedOpenGroups = Object.assign({}, savedOpenGroups, openGroups)
+            openGroups = savedOpenGroups
             var currentBoard = findByClass(content, 'board')
             if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
               savedBoardScrollLeft = currentBoard.scrollLeft
@@ -3967,9 +4046,22 @@
             renderNav(content, model, stale)
             if (selectedTicket) {
               var detailsView = el('div', 'details-view')
-              detailsView.appendChild(renderBackButton(selectedTicket.key, 'Back to the list'))
+              var backLabel =
+                panelViewMode() === 'board' ? 'Back to the board' : 'Back to the list'
+              detailsView.appendChild(renderBackButton(selectedTicket.key, backLabel))
               detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
               content.appendChild(detailsView)
+            } else if (panelViewMode() === 'board') {
+              var panelBoard = el('div', 'panel-board')
+              var panelBoardNode = renderBoardInto(panelBoard, model, prAllowedHosts, stale)
+              content.appendChild(panelBoard)
+              if (panelBoardNode && savedBoardScrollLeft !== null) {
+                panelBoardNode.scrollLeft = savedBoardScrollLeft
+              }
+              if (savedBoardScrollTop !== null) {
+                var panelBoardRoot = document.documentElement
+                if (panelBoardRoot) panelBoardRoot.scrollTop = savedBoardScrollTop
+              }
             } else {
               renderListInto(content, model, prAllowedHosts, openGroups, stale)
             }
@@ -4851,6 +4943,18 @@
             }).observe(appHeader)
           } catch (error) {
             // The measured header height still refreshes on render and resize.
+          }
+        }
+        if (typeof window.ResizeObserver === 'function' && content) {
+          try {
+            new window.ResizeObserver(function (entries) {
+              if (!entries || entries.length === 0) return
+              var entry = entries[entries.length - 1]
+              if (!entry || !entry.contentRect) return
+              applyPanelWidth(entry.contentRect.width)
+            }).observe(content)
+          } catch (error) {
+            // Without a usable observer the side panel keeps the list.
           }
         }
         syncHeaderOffset()
