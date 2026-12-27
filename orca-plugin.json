@@ -3,7 +3,7 @@
   "id": "software-factory",
   "name": "Software Factory",
   "version": "0.2.0",
-  "description": "Read-only view of Software Factory status, read through the factory's own read-only status command.",
+  "description": "Software Factory dashboard. It reads by default and can start only the named factory commands in SECURITY.md, each after a press.",
   "author": {
     "name": "Patrick Stone-Sudol"
   },

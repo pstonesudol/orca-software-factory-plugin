@@ -18,6 +18,11 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.equal(manifest.engines.orca, '>=1.4.248')
   assert.equal(manifest.execution, 'trusted-worker')
   assert.equal(manifest.main, 'worker/index.mjs')
+  assert.equal(
+    manifest.description,
+    'Software Factory dashboard. It reads by default and can start only the named factory commands in SECURITY.md, each after a press.',
+  )
+  assert.doesNotMatch(manifest.description, /read-only/i)
   assert.deepEqual(manifest.capabilities, [
     { kind: 'workspace:read' },
     { kind: 'workspace:write' },
@@ -119,10 +124,12 @@ test('worker files import only Node built-ins from the allowed list and their ow
   const allowed = new Set(['node:child_process', 'node:fs', 'node:os', 'node:path', 'node:url'])
   for (const file of [
     'worker/index.mjs',
+    'worker/approve-shape.mjs',
     'worker/detail-shape.mjs',
     'worker/open-tab.mjs',
     'worker/open-workspace.mjs',
     'worker/review-shape.mjs',
+    'worker/run-approve.mjs',
     'worker/run-detail.mjs',
     'worker/run-status.mjs',
     'worker/shape.mjs',
@@ -165,10 +172,12 @@ test('preview server is development only, uses Node built-ins and is not referen
   assert.doesNotMatch(manifest, /preview-server/)
   for (const file of [
     'worker/index.mjs',
+    'worker/approve-shape.mjs',
     'worker/detail-shape.mjs',
     'worker/open-tab.mjs',
     'worker/open-workspace.mjs',
     'worker/review-shape.mjs',
+    'worker/run-approve.mjs',
     'worker/run-detail.mjs',
     'worker/run-status.mjs',
     'worker/shape.mjs',

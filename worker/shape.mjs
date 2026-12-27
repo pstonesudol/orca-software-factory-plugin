@@ -54,7 +54,7 @@ const SWEEP_NAMES = [
   'score-summary-sweep',
 ]
 
-const FEATURE_NAMES = ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions']
+const FEATURE_NAMES = ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions', 'owner-approve']
 const MERGE_LINE_STATUSES = ['waiting', 'merging']
 const MERGE_LINE_MAX = 200
 const QUESTIONS_MAX = 100
@@ -520,10 +520,15 @@ export function shapeStatus(raw) {
     message: text(source.message, 120),
   }))
 
+  const actionsRaw = isPlainObject(raw.actions) ? raw.actions : {}
+
   return {
     schemaVersion: 1,
     generatedAt: isoTimestamp(raw.generatedAt),
     features,
+    actions: {
+      approve: actionsRaw.approve === true,
+    },
     mergeLine: shapeMergeLine(raw),
     questions: shapeQuestions(raw),
     factory,

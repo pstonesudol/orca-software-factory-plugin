@@ -11,7 +11,8 @@ const sample = JSON.parse(
 const expected = {
   schemaVersion: 1,
   generatedAt: '2026-01-15T10:00:00Z',
-  features: ['ticket-detail', 'merge-line', 'questions'],
+  features: ['ticket-detail', 'merge-line', 'questions', 'owner-approve'],
+  actions: { approve: true },
   mergeLine: [
     {
       place: 1,
@@ -439,7 +440,7 @@ test('a payload with schemaVersion 2 and non-object payloads return null', () =>
 })
 
 test('features keeps only known slugs and missing or unreadable features becomes null', () => {
-  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail', 'merge-line', 'questions'])
+  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail', 'merge-line', 'questions', 'owner-approve'])
   assert.deepEqual(
     shapeStatus({
       schemaVersion: 1,
@@ -456,6 +457,25 @@ test('features keeps only known slugs and missing or unreadable features becomes
     features: Array.from({ length: 30 }, () => 'ticket-detail'),
   })
   assert.equal(many.features.length, 20)
+})
+
+test('actions.approve is true only for the JSON boolean and false otherwise', () => {
+  assert.deepEqual(shapeStatus(sample).actions, { approve: true })
+  for (const actions of [
+    { approve: false },
+    { approve: 'true' },
+    { approve: 1 },
+    {},
+    { approve: null },
+    null,
+    undefined,
+    'yes',
+    [],
+  ]) {
+    const shaped = shapeStatus({ schemaVersion: 1, actions })
+    assert.deepEqual(shaped.actions, { approve: false }, JSON.stringify(actions))
+  }
+  assert.deepEqual(shapeStatus({ schemaVersion: 1 }).actions, { approve: false })
 })
 
 test('branch survives only when it equals factory/<issue>', () => {
@@ -1013,7 +1033,7 @@ test('questions feature and the orca-questions source name are allow-listed', ()
       { name: 'orca-questions', state: 'failed', readAt: null, message: 'failed' },
     ],
   })
-  assert.deepEqual(shaped.features, ['questions'])
+  assert.deepEqual(shaped.features, ['questions', 'owner-approve'])
   assert.equal(shaped.sources.length, 2)
   assert.equal(shaped.sources[0].name, 'orca-questions')
   assert.equal(shaped.sources[1].name, 'orca-questions')
