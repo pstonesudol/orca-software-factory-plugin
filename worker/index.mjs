@@ -214,6 +214,15 @@ export default function activate(orca, deps = {}) {
     return state.shaped ?? (state.lastGood ? state.lastGood.shaped : null)
   }
 
+  function snapshotForQuestions() {
+    const live = state.state === 'ok' ? state.shaped : null
+    if (live && Array.isArray(live.questions)) return live
+    if (state.lastGood && state.lastGood.shaped && Array.isArray(state.lastGood.shaped.questions)) {
+      return state.lastGood.shaped
+    }
+    return live ?? (state.lastGood ? state.lastGood.shaped : null)
+  }
+
   function hasFeature(snapshot, name) {
     return Boolean(
       snapshot && Array.isArray(snapshot.features) && snapshot.features.includes(name),
@@ -831,7 +840,7 @@ export default function activate(orca, deps = {}) {
     if (!valid) {
       immediate = 'unavailable'
     } else {
-      const snapshot = snapshotForClaims()
+      const snapshot = snapshotForQuestions()
       if (!snapshot) {
         immediate = 'unavailable'
       } else if (!hasFeature(snapshot, 'questions')) {

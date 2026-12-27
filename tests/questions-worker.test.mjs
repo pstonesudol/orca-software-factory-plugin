@@ -206,6 +206,92 @@ test('card.open only opens a card listed in the worker snapshot', async () => {
   assert.equal(log, 'card open not-listed')
 })
 
+test('card.open checks the card against the current questions when claims are unreadable', async () => {
+  const orca = makeOrca()
+  let raw = rawSnapshot()
+  const runCardInputs = []
+  activate(orca, {
+    ...workerDeps(),
+    runStatus: async () => ({
+      state: 'ok',
+      reason: null,
+      shaped: shapeStatus(raw),
+      schemaVersion: 1,
+    }),
+    runCard: async (input) => {
+      runCardInputs.push(input)
+      return { state: 'sent' }
+    },
+  })
+  await flush()
+  await flush()
+  const open = (input) => orca.handlers.get('card.open')(input)
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 41 }), { state: 'sent' })
+
+  raw = rawSnapshot({
+    claims: null,
+    questions: [
+      {
+        botId: 'factory-lead',
+        number: 43,
+        title: 'New question while claims are unreadable',
+        text: 'Should this be listed?',
+        askCount: 1,
+        issue: 'AA-1',
+        since: '2026-02-01T11:30:00Z',
+      },
+    ],
+  })
+  await orca.handlers.get('status.read')()
+  const post = orca.posts.filter((item) => item.name === 'status.changed').pop()
+  assert.ok(post)
+  assert.equal(post.payload.snapshot.claims, null)
+  assert.equal(post.payload.snapshot.ownerNeeds.state, 'ok')
+
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 43 }), { state: 'sent' })
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 41 }), { state: 'not-listed' })
+  assert.equal(orca.logs.includes('card open sent'), true)
+  assert.equal(orca.logs.includes('card open not-listed'), true)
+  assert.deepEqual(
+    runCardInputs.map((item) => item.number),
+    [41, 43],
+  )
+})
+
+test('card.open falls back to the last good questions when the current questions are unreadable', async () => {
+  const orca = makeOrca()
+  let raw = rawSnapshot()
+  let state = 'ok'
+  activate(orca, {
+    ...workerDeps(),
+    runStatus: async () => ({
+      state,
+      reason: state === 'ok' ? null : 'timed-out',
+      shaped: state === 'ok' ? shapeStatus(raw) : null,
+      schemaVersion: 1,
+    }),
+    runCard: async () => ({ state: 'sent' }),
+  })
+  await flush()
+  await flush()
+  const open = (input) => orca.handlers.get('card.open')(input)
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 41 }), { state: 'sent' })
+
+  state = 'bad-output'
+  await orca.handlers.get('status.read')()
+  const post = orca.posts.filter((item) => item.name === 'status.changed').pop()
+  assert.equal(post.payload.snapshot, null)
+  assert.ok(post.payload.lastGood)
+  assert.equal(post.payload.lastGood.snapshot.questions.length, 2)
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 42 }), { state: 'sent' })
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 43 }), { state: 'not-listed' })
+
+  raw = rawSnapshot({ questions: null })
+  state = 'ok'
+  await orca.handlers.get('status.read')()
+  assert.deepEqual(await open({ botId: 'factory-lead', number: 41 }), { state: 'not-listed' })
+})
+
 test('card.open needs the questions feature and reports unsupported without it', async () => {
   let calls = 0
   const { orca, open } = await harness({
