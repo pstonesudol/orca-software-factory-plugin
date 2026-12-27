@@ -6106,7 +6106,7 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(
     readme,
-    /a ticket whose `needsOwner` value is missing also stays in the column of its step with its status word and `Needs the owner`, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
+    /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
   )
 })
 
