@@ -4977,7 +4977,7 @@
         var approveConfirmNode = null
         var approveDemoOpened = false
         var renderingSnapshot = false
-        var cardOpenBusy = null
+        var cardOpenBusy = {}
         var cardOpenResults = {}
 
         var CARD_OPEN_MESSAGES = {
@@ -5012,22 +5012,26 @@
 
         function requestCardOpen(botId, number, focusId) {
           var key = cardOpenKey(botId, number)
-          if (cardOpenBusy !== null) return
           if (!isText(botId) || typeof number !== 'number' || !isFinite(number) || number < 1) return
+          if (cardOpenBusy[key] === true) return
           if (isText(focusId)) pendingFocus = focusId
           if (currentOptions && currentOptions.demo === true) {
             cardOpenResults[key] = { message: 'Sample data (demo mode)', state: null }
+            announceSession('Sample data (demo mode)')
             if (currentSnapshot !== null) renderCurrentSnapshot()
             return
           }
-          cardOpenBusy = key
+          cardOpenBusy[key] = true
+          if (currentSnapshot !== null) renderCurrentSnapshot()
           function finish(word) {
-            if (cardOpenBusy === key) cardOpenBusy = null
+            delete cardOpenBusy[key]
             var answerWord = isText(word) ? word : 'unavailable'
+            var message = cardOpenMessage(answerWord)
             cardOpenResults[key] = {
-              message: cardOpenMessage(answerWord),
+              message: message,
               state: answerWord === 'sent' ? null : 'error',
             }
+            announceSession(message)
             if (currentSnapshot !== null) renderCurrentSnapshot()
           }
           var request
@@ -5071,7 +5075,7 @@
           meta.appendChild(waiting)
           item.appendChild(meta)
           var key = cardOpenKey(question.botId, question.number)
-          var busy = cardOpenBusy === key
+          var busy = cardOpenBusy[key] === true
           var openButton = el('button', 'question-open', 'Open the card in Orca')
           openButton.type = 'button'
           if (busy) openButton.disabled = true

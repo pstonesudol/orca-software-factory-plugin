@@ -231,7 +231,7 @@ test('card.open reports unsupported on a platform other than macOS', async () =>
   assert.equal(orca.logs.includes('card open unsupported'), true)
 })
 
-test('card.open runs one command for two presses at once and returns only a fixed state', async () => {
+test('card.open shares one command for two presses on the same card and returns only a fixed state', async () => {
   let calls = 0
   let release
   const gate = new Promise((resolve) => {
@@ -247,7 +247,7 @@ test('card.open runs one command for two presses at once and returns only a fixe
     },
   })
   const first = open({ botId: 'factory-lead', number: 41 })
-  const second = open({ botId: 'factory-lead', number: 42 })
+  const second = open({ botId: 'factory-lead', number: 41 })
   await flush()
   assert.equal(calls, 1)
   release()
@@ -261,6 +261,36 @@ test('card.open runs one command for two presses at once and returns only a fixe
     orca.logs.some((line) => line.includes('orca://') || line.includes('/usr/bin/open') || line.includes('secret')),
     false,
   )
+})
+
+test('card.open runs separate commands for different cards instead of sharing another card flight', async () => {
+  let calls = 0
+  const inputs = []
+  const releases = new Map()
+  const { orca, open } = await harness({
+    runCard: async (input) => {
+      calls += 1
+      inputs.push(input)
+      return await new Promise((resolve) => {
+        releases.set(input.number, resolve)
+      })
+    },
+  })
+  const first = open({ botId: 'factory-lead', number: 41 })
+  const second = open({ botId: 'factory-lead', number: 42 })
+  await flush()
+  assert.equal(calls, 2)
+  assert.deepEqual(
+    inputs.map((item) => item.number).sort(),
+    [41, 42],
+  )
+  releases.get(41)({ state: 'sent' })
+  releases.get(42)({ state: 'refused' })
+  const [a, b] = await Promise.all([first, second])
+  assert.deepEqual(a, { state: 'sent' })
+  assert.deepEqual(b, { state: 'refused' })
+  assert.equal(orca.logs.includes('card open sent'), true)
+  assert.equal(orca.logs.includes('card open refused'), true)
 })
 
 test('card.open maps unknown states and thrown runners to unavailable and logs only the state', async () => {

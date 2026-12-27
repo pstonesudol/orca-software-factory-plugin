@@ -12246,6 +12246,86 @@ test('Open the card in Orca sends only the card reference and shows fixed answer
   }
 })
 
+test('a pending card open disables only that card, another card still opens, and answers announce in the live region', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Ticket with first question',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+        claim({
+          issue: 'AA-2',
+          title: 'Ticket with second question',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+    }),
+    [
+      questionRow({ number: 5, issue: 'AA-1', text: 'First pending question?' }),
+      questionRow({ number: 6, issue: 'AA-2', text: 'Second pending question?' }),
+    ],
+  )
+  const pending = { 5: deferred(), 6: deferred() }
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'editor',
+    cardOpen: (args) => pending[args.number].promise,
+  })
+  function openButtonFor(key) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card ${key}`)
+    const button = elements(card).find((node) => hasClass(node, 'question-open'))
+    assert.ok(button, `button ${key}`)
+    return button
+  }
+  openButtonFor('AA-1').click()
+  await flush()
+  assert.equal(panel.cardOpenRequests.length, 1)
+  assert.equal(openButtonFor('AA-1').disabled, true)
+  assert.equal(openButtonFor('AA-2').disabled, false)
+  openButtonFor('AA-1').click()
+  await flush()
+  assert.equal(panel.cardOpenRequests.length, 1, 'the same pending card is not asked twice')
+
+  openButtonFor('AA-2').click()
+  await flush()
+  assert.equal(panel.cardOpenRequests.length, 2)
+  assert.equal(panel.cardOpenRequests[1].args.number, 6)
+  assert.equal(openButtonFor('AA-1').disabled, true)
+  assert.equal(openButtonFor('AA-2').disabled, true)
+
+  pending[5].resolve({ state: 'sent' })
+  await flush()
+  await flush()
+  const firstAnswer = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'question-answer'),
+  )
+  assert.ok(firstAnswer)
+  assert.equal(firstAnswer.textContent, 'Orca was asked to open the card')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Orca was asked to open the card')
+  assert.equal(openButtonFor('AA-1').disabled, false)
+  assert.equal(openButtonFor('AA-2').disabled, true)
+
+  pending[6].resolve({ state: 'refused' })
+  await flush()
+  await flush()
+  const secondAnswer = elements(cardByKey(panel.dom.content, 'AA-2')).find((node) =>
+    hasClass(node, 'question-answer'),
+  )
+  assert.ok(secondAnswer)
+  assert.equal(secondAnswer.textContent, 'Orca refused to open the card')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Orca refused to open the card')
+  assert.equal(openButtonFor('AA-2').disabled, false)
+})
+
 test('questions show update, unreadable and readable-empty messages distinctly in both views', async () => {
   const baseClaims = [
     claim({

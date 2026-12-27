@@ -807,7 +807,7 @@ export default function activate(orca, deps = {}) {
   ]
   const runCard = (input) =>
     typeof deps.runCard === 'function' ? deps.runCard(input, deps) : runOpenCard(input, deps)
-  let cardInFlight = null
+  const cardInFlight = new Map()
 
   function logCardOpen(state) {
     try {
@@ -851,9 +851,10 @@ export default function activate(orca, deps = {}) {
       logCardOpen(immediate)
       return Promise.resolve({ state: immediate })
     }
-    if (cardInFlight) return cardInFlight
+    const flightKey = String(input.botId) + '\u0000' + String(input.number)
+    if (cardInFlight.has(flightKey)) return cardInFlight.get(flightKey)
     const request = { botId: input.botId, number: input.number }
-    cardInFlight = Promise.resolve()
+    const flight = Promise.resolve()
       .then(() => runCard(request))
       .then((result) => {
         const candidate = result && typeof result === 'object' ? result.state : null
@@ -866,9 +867,10 @@ export default function activate(orca, deps = {}) {
         return { state: 'unavailable' }
       })
       .finally(() => {
-        cardInFlight = null
+        if (cardInFlight.get(flightKey) === flight) cardInFlight.delete(flightKey)
       })
-    return cardInFlight
+    cardInFlight.set(flightKey, flight)
+    return flight
   }
 
   const runTab = deps.runTab ?? runOpenTab
