@@ -76,17 +76,18 @@ function hasUnsafePath(value) {
 
 const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\//
 const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9+.-])file:\//i
-const REVIEW_LOCAL_ROOT = /(^|[^A-Za-z0-9+.-])\/(?:Users|home|private|var|tmp)(?:\/|$)/i
+const REVIEW_LOCAL_ROOT = /\/(?:Users|home|private|var|tmp|Volumes|root)(?:\/|$)/i
 const REVIEW_WINDOWS_UNC = /\\\\/
-const REVIEW_WINDOWS_DRIVE = /[A-Za-z]:\\/
+const REVIEW_WINDOWS_DRIVE = /(^|[^A-Za-z])[A-Za-z]:[\\/]/
 
 function hasLocalPath(value) {
-  if (REVIEW_SAFE_URL_SCHEME.test(value)) return true
-  if (REVIEW_FILE_SCHEME.test(value)) return true
-  if (REVIEW_LOCAL_ROOT.test(value)) return true
-  if (value.includes('~/')) return true
+  const normalized = value.replace(/\\\//g, '/')
+  if (REVIEW_SAFE_URL_SCHEME.test(normalized)) return true
+  if (REVIEW_FILE_SCHEME.test(normalized)) return true
+  if (REVIEW_LOCAL_ROOT.test(normalized)) return true
+  if (normalized.includes('~/')) return true
   if (REVIEW_WINDOWS_UNC.test(value)) return true
-  if (REVIEW_WINDOWS_DRIVE.test(value)) return true
+  if (REVIEW_WINDOWS_DRIVE.test(normalized)) return true
   return false
 }
 

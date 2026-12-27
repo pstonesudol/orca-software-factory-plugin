@@ -650,6 +650,57 @@ test('real local paths, URLs with a scheme and Windows paths stay null in every 
   }
 })
 
+test('review prose drops flag, diff marker, extra root, forward-slash drive and JSON escaped paths', () => {
+  const blocked = [
+    'clang -I/Users/alex/include',
+    'cc -L/home/dev/lib',
+    '+/Users/alex/secret.txt',
+    '-/var/log/app.log',
+    '/Volumes/Work/client/key.pem',
+    '/root/.ssh/id_rsa',
+    'D:/work/secret.txt',
+    '\\/Users\\/alex',
+  ]
+  for (const value of blocked) {
+    const review = shapeReview({
+      findings: [finding({ text: value, answer: value, note: value })],
+    })
+    assert.equal(review.findings[0].text, null, `expected finding text drop for ${JSON.stringify(value)}`)
+    assert.equal(review.findings[0].answer, null, `expected answer drop for ${JSON.stringify(value)}`)
+    assert.equal(review.findings[0].note, null, `expected note drop for ${JSON.stringify(value)}`)
+
+    const remote = shapeRemote({
+      checks: [check({ name: value })],
+      threads: [thread({ body: value })],
+    })
+    assert.equal(remote.checks[0].name, null, `expected check drop for ${JSON.stringify(value)}`)
+    assert.equal(remote.threads[0].body, null, `expected body drop for ${JSON.stringify(value)}`)
+  }
+})
+
+test('review prose keeps a route and Regex prose while still dropping a real drive path', () => {
+  for (const value of ['/api/users returns 500 on an empty id', 'Regex:\\d+ is wrong']) {
+    const review = shapeReview({
+      findings: [finding({ text: value, answer: value, note: value })],
+    })
+    assert.equal(review.findings[0].text, value)
+    assert.equal(review.findings[0].answer, value)
+    assert.equal(review.findings[0].note, value)
+    const remote = shapeRemote({
+      checks: [check({ name: value })],
+      threads: [thread({ body: value })],
+    })
+    assert.equal(remote.checks[0].name, value)
+    assert.equal(remote.threads[0].body, value)
+  }
+  const drive = shapeReview({
+    findings: [finding({ text: 'C:\\work', answer: 'D:\\work', note: 'C:\\work\\secret.txt' })],
+  })
+  assert.equal(drive.findings[0].text, null)
+  assert.equal(drive.findings[0].answer, null)
+  assert.equal(drive.findings[0].note, null)
+})
+
 test('thread author, thread path and finding id keep the stricter text helper rule', () => {
   const review = shapeReview({
     findings: [finding({ id: '~/finding', text: 'ok text' })],

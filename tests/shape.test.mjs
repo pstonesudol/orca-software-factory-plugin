@@ -604,12 +604,17 @@ test('reviewText drops real local paths, URLs with a scheme and Windows paths', 
     '/private/tmp/x',
     '/var/folders/x',
     '/tmp/out.log',
+    '/Volumes/Work/client/key.pem',
+    '/root/.ssh/id_rsa',
     '~/secret/file',
     'file:///etc/passwd',
     'file:/etc/passwd',
     'https://example.invalid/x',
     '\\\\server\\share\\x',
     'C:\\Users\\x',
+    'D:/work/secret.txt',
+    'path C:/work/secret.txt',
+    '\\/Users\\/alex',
     'Path at /Users/example/secret',
     'see http://example.invalid/x',
   ]
@@ -618,6 +623,28 @@ test('reviewText drops real local paths, URLs with a scheme and Windows paths', 
   }
   for (const value of [null, undefined, 42, true, {}, [], '', '   ', '\n\t']) {
     assert.equal(reviewText(value, 200), null, `expected null for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText drops local paths attached to a flag or a diff marker but keeps routes and prose', () => {
+  const blocked = [
+    'clang -I/Users/alex/include',
+    'cc -L/home/dev/lib',
+    '+/Users/alex/secret.txt',
+    '-/var/log/app.log',
+  ]
+  for (const value of blocked) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const kept = [
+    '/api/users returns 500 on an empty id',
+    'Regex:\\d+ is wrong',
+  ]
+  for (const value of kept) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+  for (const drive of ['C:\\work', 'path C:\\work\\secret.txt']) {
+    assert.equal(reviewText(drive, 200), null, `expected drive drop for ${JSON.stringify(drive)}`)
   }
 })
 
