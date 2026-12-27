@@ -206,6 +206,23 @@ test('review limits cut lists and text, count what was left out and mark shorten
   assert.equal(textFinding.findings[1].noteShortened, false)
 })
 
+test('more than 50 rounds keeps the newest 50 in stored order and counts the dropped oldest', () => {
+  const rounds = Array.from({ length: 51 }, (_, index) =>
+    round({
+      round: index + 1,
+      verdict: index === 50 ? 'changes-requested' : 'approved',
+      head: (index === 50 ? 'b' : 'a').repeat(40),
+    }),
+  )
+  const shaped = shapeReview({ rounds, roundsOmitted: 2 })
+  assert.equal(shaped.rounds.length, 50)
+  assert.equal(shaped.rounds[0].round, 2)
+  assert.equal(shaped.rounds[49].round, 51)
+  assert.equal(shaped.rounds[49].verdict, 'changes-requested')
+  assert.equal(shaped.rounds[49].head, 'b'.repeat(40))
+  assert.equal(shaped.roundsOmitted, 3)
+})
+
 test('factory shortened flags are kept when the text is already cut to the limit', () => {
   const findingText = 'f'.repeat(2000)
   const review = shapeReview({

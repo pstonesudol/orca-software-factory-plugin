@@ -134,7 +134,10 @@ export function shapeReview(rawInput) {
   if (!raw) return null
 
   const allRounds = plainList(raw.rounds)
-  const keptRounds = allRounds === null ? null : allRounds.slice(0, MAX_ROUNDS)
+  const keptRounds =
+    allRounds === null
+      ? null
+      : allRounds.slice(Math.max(0, allRounds.length - MAX_ROUNDS))
   const rounds =
     keptRounds === null
       ? null
