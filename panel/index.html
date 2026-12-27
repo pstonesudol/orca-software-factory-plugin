@@ -2233,6 +2233,13 @@
                 claimTicket.group = 'needs-you'
                 claimTicket.needsOwner = true
                 claimTicket.word = queueWord(item.type)
+                if (issue && questionsByIssue[issue] && claimTicket.questionCount === 0) {
+                  var queuedQuestions = questionsByIssue[issue].slice()
+                  claimTicket.questions = queuedQuestions
+                  claimTicket.questionCount = queuedQuestions.length
+                  claimTicket.ownerCounted = true
+                  attachedQuestionIssues[issue] = true
+                }
                 buckets['needs-you'].push(claimTicket)
               }
               return
@@ -5089,7 +5096,7 @@
           var busy = cardOpenBusy[key] === true
           var openButton = el('button', 'question-open', 'Open the card in Orca')
           openButton.type = 'button'
-          if (busy) openButton.disabled = true
+          if (busy) openButton.setAttribute('aria-disabled', 'true')
           var focusId = cardOpenQuestionFocusId(ticket.key, question)
           openButton.setAttribute('data-focus-id', focusId)
           openButton.setAttribute('data-focus-control', 'question-open')
@@ -5145,7 +5152,9 @@
             var countText =
               (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
               String(model.ownerNeedsCount) +
-              ' tickets and questions need you'
+              (model.ownerNeedsCount === 1
+                ? ' ticket and question needs you'
+                : ' tickets and questions need you')
             box.appendChild(el('p', 'muted small owner-needs-count', countText))
           }
           if (model.questionsState === 'unsupported') {

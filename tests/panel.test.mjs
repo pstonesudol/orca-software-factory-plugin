@@ -12349,8 +12349,10 @@ test('a pending card open disables only that card, another card still opens, and
   openButtonFor('AA-1').click()
   await flush()
   assert.equal(panel.cardOpenRequests.length, 1)
-  assert.equal(openButtonFor('AA-1').disabled, true)
+  assert.equal(openButtonFor('AA-1').disabled, false)
+  assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), 'true')
   assert.equal(openButtonFor('AA-2').disabled, false)
+  assert.equal(openButtonFor('AA-2').getAttribute('aria-disabled'), null)
   openButtonFor('AA-1').click()
   await flush()
   assert.equal(panel.cardOpenRequests.length, 1, 'the same pending card is not asked twice')
@@ -12359,8 +12361,8 @@ test('a pending card open disables only that card, another card still opens, and
   await flush()
   assert.equal(panel.cardOpenRequests.length, 2)
   assert.equal(panel.cardOpenRequests[1].args.number, 6)
-  assert.equal(openButtonFor('AA-1').disabled, true)
-  assert.equal(openButtonFor('AA-2').disabled, true)
+  assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), 'true')
+  assert.equal(openButtonFor('AA-2').getAttribute('aria-disabled'), 'true')
 
   pending[5].resolve({ state: 'sent' })
   await flush()
@@ -12372,7 +12374,9 @@ test('a pending card open disables only that card, another card still opens, and
   assert.equal(firstAnswer.textContent, 'Orca was asked to open the card')
   assert.equal(panel.dom.sessionStatus.textContent, 'Orca was asked to open the card')
   assert.equal(openButtonFor('AA-1').disabled, false)
-  assert.equal(openButtonFor('AA-2').disabled, true)
+  assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), null)
+  assert.equal(openButtonFor('AA-2').disabled, false)
+  assert.equal(openButtonFor('AA-2').getAttribute('aria-disabled'), 'true')
 
   pending[6].resolve({ state: 'refused' })
   await flush()
@@ -12384,6 +12388,104 @@ test('a pending card open disables only that card, another card still opens, and
   assert.equal(secondAnswer.textContent, 'Orca refused to open the card')
   assert.equal(panel.dom.sessionStatus.textContent, 'Orca refused to open the card')
   assert.equal(openButtonFor('AA-2').disabled, false)
+  assert.equal(openButtonFor('AA-2').getAttribute('aria-disabled'), null)
+})
+
+test('Open the card in Orca keeps keyboard focus while pending and after the answer in every place it is drawn', async () => {
+  const activeSnapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Ticket with a question',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+    }),
+    [questionRow({ number: 7, issue: 'AA-1', text: 'Focus this card?' })],
+  )
+  const unreadableSnapshot = withOwnerQuestions(
+    baseSnapshot({ claims: null, ownerQueue: [], mergeLine: [] }),
+    [questionRow({ number: 8, issue: null, title: 'Unreadable claim question', text: 'Still focusable?' })],
+  )
+  const places = [
+    { name: 'list card', snapshot: activeSnapshot, options: { surface: 'panel' } },
+    { name: 'board card', snapshot: activeSnapshot, options: { surface: 'panel' }, board: true },
+    { name: 'wide tab', snapshot: activeSnapshot, options: { surface: 'editor' } },
+    { name: 'ticket details', snapshot: activeSnapshot, options: { surface: 'panel' }, details: true },
+    {
+      name: 'unreadable claims section in the panel board',
+      snapshot: unreadableSnapshot,
+      options: { surface: 'panel' },
+      board: true,
+    },
+    {
+      name: 'unreadable claims section in the wide tab',
+      snapshot: unreadableSnapshot,
+      options: { surface: 'editor' },
+    },
+  ]
+  for (const place of places) {
+    const pending = deferred()
+    const panel = await startPanel({
+      payload: okPayload(place.snapshot),
+      ...place.options,
+      cardOpen: () => pending.promise,
+    })
+    if (place.board) resizePanelWidth(panel, 700)
+    if (place.details) {
+      titleButtonIn(panel.dom.content, 'AA-1').click()
+      await flush()
+      const details = detailsIn(panel.dom.content)
+      assert.ok(details, place.name)
+      assert.ok(elements(details).some((node) => hasClass(node, 'question-open')), place.name)
+    }
+    const firstButton = elements(panel.dom.content).find((node) => hasClass(node, 'question-open'))
+    assert.ok(firstButton, place.name)
+    const focusId = firstButton.getAttribute('data-focus-id')
+    assert.ok(focusId, place.name)
+    assert.equal(firstButton.disabled, false, place.name)
+    assert.equal(firstButton.getAttribute('aria-disabled'), null, place.name)
+    firstButton.focus()
+    assert.equal(panel.dom.document.activeElement, firstButton, `${place.name} starts focused`)
+
+    firstButton.click()
+    await flush()
+    assert.equal(panel.cardOpenRequests.length, 1, `${place.name} asks once`)
+    const busyButton = elements(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === focusId,
+    )
+    assert.ok(busyButton, `${place.name} busy button`)
+    assert.equal(busyButton.disabled, false, `${place.name} uses aria-disabled, not disabled`)
+    assert.equal(busyButton.getAttribute('aria-disabled'), 'true', place.name)
+    assert.equal(
+      panel.dom.document.activeElement,
+      busyButton,
+      `${place.name} keeps focus while pending`,
+    )
+    busyButton.click()
+    await flush()
+    assert.equal(panel.cardOpenRequests.length, 1, `${place.name} ignores a repeat press`)
+
+    pending.resolve({ state: 'sent' })
+    await flush()
+    await flush()
+    const finalButton = elements(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === focusId,
+    )
+    assert.ok(finalButton, `${place.name} final button`)
+    assert.equal(finalButton.disabled, false, place.name)
+    assert.equal(finalButton.getAttribute('aria-disabled'), null, place.name)
+    assert.equal(
+      panel.dom.document.activeElement,
+      finalButton,
+      `${place.name} keeps focus after the answer`,
+    )
+    assert.equal(panel.dom.sessionStatus.textContent, 'Orca was asked to open the card', place.name)
+  }
 })
 
 test('questions show update, unreadable and readable-empty messages distinctly in both views', async () => {
@@ -12536,7 +12638,7 @@ test('a failed questions read never makes the status bar claim a smaller number'
   const panel = await startPanel({ payload: okPayload(snapshot), now })
   const note = elements(panel.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
   assert.ok(note)
-  assert.equal(note.textContent, 'at least 1 tickets and questions need you')
+  assert.equal(note.textContent, 'at least 1 ticket and question needs you')
 })
 
 test('demo question states and default questions render from the demo preview', async () => {
@@ -12545,7 +12647,10 @@ test('demo question states and default questions render from the demo preview', 
     location: { protocol: 'https:', search: '?demo=1&state=questions-unreadable' },
   })
   assert.match(unreadable.dom.content.textContent, /Questions could not be read/)
-  assert.match(unreadable.dom.content.textContent, /at least \d+ tickets and questions need you/)
+  assert.match(
+    unreadable.dom.content.textContent,
+    /at least \d+ (tickets and questions need|ticket and question needs) you/,
+  )
   assert.match(unreadable.dom.content.textContent, /Could not read:.*Orca questions/)
 
   const unsupported = await startPanel({
@@ -12621,7 +12726,7 @@ test('a question on an owner queue entry without a claim attaches to that one ca
   const now = Date.parse('2026-02-01T12:00:00Z')
   assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
   const note = elements(wide.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
-  assert.equal(note.textContent, '1 tickets and questions need you')
+  assert.equal(note.textContent, '1 ticket and question needs you')
 })
 
 test('a question on a merge line entry without a claim attaches to the merging entry once', async () => {
@@ -12807,7 +12912,7 @@ test('a finished ticket with an open question shows one question card in Needs y
   assert.equal((wide.dom.content.textContent.match(/Still needed\?/g) || []).length, 1)
 })
 
-test('a question on a finished ticket in the owner queue appears once and is not only in a collapsed group', async () => {
+test('a question on a finished ticket in the owner queue attaches to the moved card once and opens its details', async () => {
   const snapshot = finishedQuestionSnapshot(
     {
       ownerQueue: [
@@ -12822,53 +12927,111 @@ test('a question on a finished ticket in the owner queue appears once and is not
     },
     [questionRow({ number: 4, issue: 'AA-1', text: 'Queued finished question?' })],
   )
-  const model = viewModel.buildViewModel(snapshot, '')
-  assert.equal(model.ownerNeedsCount, 1)
-  const groupQuestions = model.groups.flatMap((group) =>
-    group.tickets.flatMap((ticket) => ticket.questions || []),
-  )
-  assert.deepEqual(groupQuestions.map((item) => item.number), [4])
-  const needsYou = model.groups.find((group) => group.key === 'needs-you')
-  assert.ok(needsYou)
-  const questionCard = needsYou.tickets.find(
-    (ticket) => ticket.key === 'AA-1' && ticket.fromQuestionOnly === true,
-  )
-  assert.ok(questionCard)
-  assert.equal(questionCard.selectable, false)
-  assert.equal(questionCard.questionCount, 1)
-  const columnQuestions = model.columns.flatMap((column) =>
-    column.tickets.flatMap((ticket) => ticket.questions || []),
-  )
-  assert.deepEqual(columnQuestions.map((item) => item.number), [4])
-  const needsYouColumn = model.columns.find((column) => column.key === 'needs-you')
-  assert.equal(
-    needsYouColumn.tickets.some(
-      (ticket) => ticket.key === 'AA-1' && ticket.fromQuestionOnly === true,
-    ),
-    true,
-  )
+  for (const filter of ['', 'alpha']) {
+    const model = viewModel.buildViewModel(snapshot, filter)
+    assert.equal(model.ownerNeedsCount, 1, filter)
+    assert.equal(model.questionsHidden, 0, filter)
+    const groupQuestions = model.groups.flatMap((group) =>
+      group.tickets.flatMap((ticket) => ticket.questions || []),
+    )
+    assert.deepEqual(groupQuestions.map((item) => item.number), [4], filter)
+    const needsYou = model.groups.find((group) => group.key === 'needs-you')
+    assert.ok(needsYou, filter)
+    assert.equal(needsYou.tickets.length, 1, filter)
+    const movedCard = needsYou.tickets[0]
+    assert.equal(movedCard.key, 'AA-1', filter)
+    assert.equal(movedCard.fromQuestionOnly, false, filter)
+    assert.equal(movedCard.selectable, true, filter)
+    assert.equal(movedCard.repository, 'alpha', filter)
+    assert.equal(movedCard.questionCount, 1, filter)
+    assert.deepEqual(movedCard.questions.map((item) => item.number), [4], filter)
+    assert.deepEqual(movedCard.kinds, ['Needs the owner', 'Question'], filter)
+    assert.equal(model.groups.some((group) => group.key === 'done'), false, filter)
+    const columnQuestions = model.columns.flatMap((column) =>
+      column.tickets.flatMap((ticket) => ticket.questions || []),
+    )
+    assert.deepEqual(columnQuestions.map((item) => item.number), [4], filter)
+    const needsYouColumn = model.columns.find((column) => column.key === 'needs-you')
+    assert.equal(needsYouColumn.count, 1, filter)
+    assert.equal(
+      needsYouColumn.tickets.some(
+        (ticket) => ticket.key === 'AA-1' && ticket.fromQuestionOnly === true,
+      ),
+      false,
+      filter,
+    )
+  }
 
-  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const listNeeds = elements(panel.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
-  )
-  assert.ok(listNeeds)
-  assert.match(listNeeds.textContent, /Queued finished question\?/)
-  assert.equal((panel.dom.content.textContent.match(/Queued finished question\?/g) || []).length, 1)
-  assert.equal(
-    elements(panel.dom.content).find(
-      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
-    ),
-    undefined,
-  )
-
-  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
-  const wideNeeds = boardColumns(wide.dom.content).find(
-    (column) => column.getAttribute('data-column') === 'needs-you',
-  )
-  assert.ok(wideNeeds)
-  assert.match(wideNeeds.textContent, /Queued finished question\?/)
-  assert.equal((wide.dom.content.textContent.match(/Queued finished question\?/g) || []).length, 1)
+  for (const surface of ['panel', 'editor']) {
+    for (const filter of ['', 'alpha']) {
+      const panel = await startPanel({ payload: okPayload(snapshot), surface })
+      if (filter !== '') {
+        panel.dom.select.value = filter
+        panel.dom.select.dispatchEvent('change')
+        await flush()
+      }
+      if (surface === 'panel') {
+        const listNeeds = elements(panel.dom.content).find(
+          (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+        )
+        assert.ok(listNeeds)
+        assert.equal(cardsIn(listNeeds).length, 1)
+        assert.match(listNeeds.textContent, /Queued finished question\?/)
+        const movedTitle = elements(listNeeds).find(
+          (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+        )
+        assert.ok(movedTitle, 'the moved card opens its details')
+        movedTitle.click()
+        await flush()
+        const details = detailsIn(panel.dom.content)
+        assert.ok(details)
+        assert.match(details.textContent, /Finished ticket/)
+        assert.match(details.textContent, /AA-1, alpha/)
+        const labels = elements(details)
+          .filter((node) => hasClass(node, 'link'))
+          .map((node) => node.textContent)
+        assert.equal(labels.includes('Open ticket'), true)
+        assert.equal(labels.includes('Open pull request #42'), true)
+        const questionRows = elements(details).filter((node) =>
+          hasClass(node, 'question-entry'),
+        )
+        assert.equal(questionRows.length, 1)
+        assert.match(questionRows[0].textContent, /Queued finished question\?/)
+      } else {
+        const wideNeeds = boardColumns(panel.dom.content).find(
+          (column) => column.getAttribute('data-column') === 'needs-you',
+        )
+        assert.ok(wideNeeds)
+        assert.equal(cardsIn(wideNeeds).length, 1)
+        assert.match(wideNeeds.textContent, /Queued finished question\?/)
+      }
+      assert.equal(
+        (panel.dom.content.textContent.match(/Queued finished question\?/g) || []).length,
+        1,
+        `${surface} ${filter}`,
+      )
+    }
+  }
+  for (const filter of ['', 'alpha']) {
+    const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+    if (filter !== '') {
+      panel.dom.select.value = filter
+      panel.dom.select.dispatchEvent('change')
+      await flush()
+    }
+    resizePanelWidth(panel, 700)
+    const boardNeeds = boardColumns(panel.dom.content).find(
+      (column) => column.getAttribute('data-column') === 'needs-you',
+    )
+    assert.ok(boardNeeds)
+    assert.equal(cardsIn(boardNeeds).length, 1)
+    assert.match(boardNeeds.textContent, /Queued finished question\?/)
+    assert.equal(
+      (panel.dom.content.textContent.match(/Queued finished question\?/g) || []).length,
+      1,
+      `board ${filter}`,
+    )
+  }
 })
 
 test('a question on a finished ticket in the merge line appears once and is not only in a collapsed group', async () => {
@@ -13171,8 +13334,8 @@ test('the Needs you note, status bar number and visible cards agree for a finish
   const list = await startPanel({ payload: okPayload(snapshot), now, surface: 'panel' })
   const listNote = elements(list.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
   assert.ok(listNote)
-  assert.equal(listNote.textContent, '1 tickets and questions need you')
-  assert.match(listNote.textContent, new RegExp(`^${Number(statusMatch[1])} tickets and questions need you$`))
+  assert.equal(listNote.textContent, '1 ticket and question needs you')
+  assert.match(listNote.textContent, new RegExp(`^${Number(statusMatch[1])} ticket and question needs you$`))
   const listNeeds = elements(list.dom.content).find(
     (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
   )
@@ -13194,7 +13357,7 @@ test('the Needs you note, status bar number and visible cards agree for a finish
     hasClass(node, 'owner-needs-count'),
   )
   assert.ok(boardNote)
-  assert.equal(boardNote.textContent, '1 tickets and questions need you')
+  assert.equal(boardNote.textContent, '1 ticket and question needs you')
   assert.equal(Number(statusMatch[1]), cardsIn(boardNeeds).length)
 
   const wide = await startPanel({ payload: okPayload(snapshot), now, surface: 'editor' })
@@ -13205,8 +13368,214 @@ test('the Needs you note, status bar number and visible cards agree for a finish
   assert.equal(cardsIn(wideNeeds).length, 1)
   assert.match(wideNeeds.textContent, /Still needed\?/)
   const wideNote = elements(wide.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
-  assert.equal(wideNote.textContent, '1 tickets and questions need you')
+  assert.equal(wideNote.textContent, '1 ticket and question needs you')
   assert.equal(Number(statusMatch[1]), cardsIn(wideNeeds).length)
+})
+
+test('table: every question is shown once and can be opened for every claim, queue, merge line, count and filter combination', async () => {
+  for (const claimState of ['active', 'finished', 'missing']) {
+    for (const hasQueue of [false, true]) {
+      for (const hasMerge of [false, true]) {
+        for (const questionCount of [1, 2]) {
+          for (const filter of ['', 'alpha']) {
+            const label = `claim=${claimState} queue=${hasQueue} merge=${hasMerge} questions=${questionCount} filter=${filter || 'none'}`
+            const claims =
+              claimState === 'missing'
+                ? []
+                : [
+                    claim({
+                      issue: 'AA-1',
+                      title: 'Table invented ticket',
+                      stage: claimState === 'finished' ? 'done' : 'dev',
+                      status: claimState === 'finished' ? 'done' : 'working',
+                      needsOwner: false,
+                      repository: 'alpha',
+                      issueUrl: 'https://linear.app/example/issue/AA-1',
+                      pr: {
+                        number: 42,
+                        url: 'https://github.com/example-org/alpha/pull/42',
+                        state: claimState === 'finished' ? 'merged' : 'open',
+                        checks: 'passing',
+                      },
+                    }),
+                  ]
+            const ownerQueue = hasQueue
+              ? [
+                  {
+                    type: 'decision',
+                    issue: 'AA-1',
+                    title: 'Table queued ticket',
+                    since: '2026-02-01T11:00:00Z',
+                    url: null,
+                  },
+                ]
+              : []
+            const mergeLine = hasMerge
+              ? [
+                  mergeLineEntry({
+                    issue: 'AA-1',
+                    repository: 'alpha',
+                    pr: 42,
+                    place: 1,
+                    status: 'merging',
+                  }),
+                ]
+              : []
+            const questions = Array.from({ length: questionCount }, (_, index) =>
+              questionRow({
+                number: 100 + index,
+                issue: 'AA-1',
+                title: 'Table question title ' + (index + 1),
+                text: 'Table question ' + (index + 1) + '?',
+                since:
+                  index === 0 ? '2026-02-01T11:00:00Z' : '2026-02-01T11:30:00Z',
+              }),
+            )
+            const snapshot = withOwnerQuestions(
+              baseSnapshot({ claims, ownerQueue, mergeLine }),
+              questions,
+            )
+            const model = viewModel.buildViewModel(snapshot, filter)
+            const hidden = filter !== '' && claimState === 'missing' && !hasMerge
+            const expectedNumbers = questions.map((item) => item.number).sort((a, b) => a - b)
+            assert.equal(model.ownerNeedsCount, 1, label)
+            assert.equal(model.questionsHidden, hidden ? questionCount : 0, label)
+            const groupNumbers = model.groups.flatMap((group) =>
+              group.tickets.flatMap((ticket) => (ticket.questions || []).map((item) => item.number)),
+            )
+            const columnNumbers = model.columns.flatMap((column) =>
+              column.tickets.flatMap((ticket) => (ticket.questions || []).map((item) => item.number)),
+            )
+            const groupQuestionCards = model.groups.flatMap((group) =>
+              group.tickets.filter((ticket) => ticket.questionCount > 0),
+            )
+            const columnQuestionCards = model.columns.flatMap((column) =>
+              column.tickets.filter((ticket) => ticket.questionCount > 0),
+            )
+            if (hidden) {
+              assert.deepEqual(groupNumbers, [], label)
+              assert.deepEqual(columnNumbers, [], label)
+            } else {
+              assert.equal(columnQuestionCards.length, 1, label)
+              assert.deepEqual(columnNumbers.slice().sort((a, b) => a - b), expectedNumbers, label)
+              if (groupQuestionCards.length === 0) {
+                assert.equal(
+                  claimState === 'missing' && !hasQueue && hasMerge,
+                  true,
+                  `${label} only a claimless line entry holds the question without a group card`,
+                )
+              } else {
+                assert.equal(groupQuestionCards.length, 1, label)
+                assert.deepEqual(groupNumbers.slice().sort((a, b) => a - b), expectedNumbers, label)
+              }
+            }
+
+            for (const surface of [
+              { name: 'list', options: { surface: 'panel' } },
+              { name: 'board', options: { surface: 'panel' }, board: true },
+              { name: 'wide', options: { surface: 'editor' } },
+            ]) {
+              const panel = await startPanel({
+                payload: okPayload(snapshot),
+                ...surface.options,
+              })
+              if (surface.board) resizePanelWidth(panel, 700)
+              if (filter !== '') {
+                panel.dom.select.value = filter
+                panel.dom.select.dispatchEvent('change')
+                await flush()
+              }
+              const content = panel.dom.content
+              const surfaceLabel = `${label} ${surface.name}`
+              if (hidden) {
+                for (const item of questions) {
+                  assert.equal(
+                    content.textContent.split(item.text).length - 1,
+                    0,
+                    `${surfaceLabel} hides ${item.text}`,
+                  )
+                }
+                const hiddenNote = elements(content).find((node) =>
+                  hasClass(node, 'questions-hidden-note'),
+                )
+                assert.ok(hiddenNote, surfaceLabel)
+                assert.equal(
+                  hiddenNote.textContent,
+                  questionCount +
+                    (questionCount === 1
+                      ? ' question is hidden by the repository filter.'
+                      : ' questions are hidden by the repository filter.'),
+                  surfaceLabel,
+                )
+                const countNote = elements(content).find((node) =>
+                  hasClass(node, 'owner-needs-count'),
+                )
+                assert.ok(countNote, surfaceLabel)
+                assert.equal(countNote.textContent, '1 ticket and question needs you', surfaceLabel)
+                continue
+              }
+              const initialCounts = questions.map(
+                (item) => content.textContent.split(item.text).length - 1,
+              )
+              if (!initialCounts.every((value) => value === 1)) {
+                assert.equal(initialCounts[0], 1, surfaceLabel)
+                for (let index = 1; index < questionCount; index += 1) {
+                  assert.equal(initialCounts[index], 0, surfaceLabel)
+                }
+                const more = elements(content).find((node) => hasClass(node, 'question-more'))
+                assert.ok(more, surfaceLabel)
+                assert.equal(more.textContent, 'and ' + (questionCount - 1) + ' more', surfaceLabel)
+                const card = elements(content)
+                  .filter((node) => hasClass(node, 'card'))
+                  .find((item) =>
+                    elements(item).some((node) => hasClass(node, 'question-open')),
+                  )
+                assert.ok(card, surfaceLabel)
+                const titleButton = elements(card).find(
+                  (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+                )
+                assert.ok(titleButton, surfaceLabel)
+                titleButton.click()
+                await flush()
+                assert.ok(detailsIn(content), surfaceLabel)
+              }
+              for (const item of questions) {
+                assert.equal(
+                  content.textContent.split(item.text).length - 1,
+                  1,
+                  `${surfaceLabel} shows ${item.text} once`,
+                )
+                const row = elements(content).find(
+                  (node) =>
+                    hasClass(node, 'question-entry') &&
+                    node.textContent.includes(item.text),
+                )
+                assert.ok(row, `${surfaceLabel} row ${item.number}`)
+                const button = elements(row).find((node) => hasClass(node, 'question-open'))
+                assert.ok(button, `${surfaceLabel} button ${item.number}`)
+                assert.equal(button.textContent, 'Open the card in Orca', surfaceLabel)
+                const before = panel.cardOpenRequests.length
+                button.click()
+                await flush()
+                await flush()
+                assert.equal(panel.cardOpenRequests.length, before + 1, surfaceLabel)
+                assert.deepEqual(
+                  panel.cardOpenRequests[panel.cardOpenRequests.length - 1].args,
+                  { botId: 'factory-lead', number: item.number },
+                  surfaceLabel,
+                )
+                assert.equal(
+                  (content.textContent.match(/Orca was asked to open the card/g) || []).length,
+                  before + 1,
+                  surfaceLabel,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 })
 
 function approveSnapshot(overrides = {}) {
