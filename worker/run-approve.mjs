@@ -90,6 +90,7 @@ export async function runOwnerApprove(deps = {}) {
     maxOutputBytes: MAX_APPROVE_OUTPUT_BYTES,
     errorExitJson: true,
     killGraceMs: APPROVE_KILL_GRACE_MS,
+    graceOnEarlyClose: true,
   })
 
   if (result.state === 'ok' || result.state === 'command-error') {

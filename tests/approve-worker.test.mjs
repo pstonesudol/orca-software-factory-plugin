@@ -692,6 +692,85 @@ test('deactivate aborts a running approval with SIGTERM then SIGKILL only after 
   ])
 })
 
+test('deactivate keeps the full 30 second grace when the leader closes early with a child alive and stays busy until the group is gone', async (t) => {
+  t.after(() => deactivate())
+  const groupSignals = []
+  let groupAlive = true
+  const h = makeHarness({
+    realApprove: true,
+    deps: {
+      killProcess(pid, signal) {
+        if (signal === 0) {
+          if (!groupAlive) {
+            const error = new Error('ESRCH')
+            error.code = 'ESRCH'
+            throw error
+          }
+          return true
+        }
+        groupSignals.push([pid, signal])
+        if (signal === 'SIGKILL') groupAlive = false
+        return true
+      },
+    },
+  })
+  await flush()
+  const remote = await h.call('review.remote.read', { issue: 'ZZ-101' })
+  assert.equal(remote.state, 'ok')
+  const pending = h.call('approve.run', { issue: 'ZZ-101', head: HEAD })
+  await flush()
+  deactivate()
+  await flush()
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  h.fakeClock.advance(1)
+  h.spawning.calls[0].child.emit('close', null)
+  await flush()
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  assert.equal((await h.call('approve.run', { issue: 'ZZ-101', head: HEAD })).state, 'busy')
+  h.fakeClock.advance(APPROVE_KILL_GRACE_MS - 2)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  assert.equal((await h.call('approve.run', { issue: 'ZZ-101', head: HEAD })).state, 'busy')
+  h.fakeClock.advance(1)
+  assert.deepEqual(groupSignals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  assert.equal((await pending).state, 'unclear')
+})
+
+test('deactivate ends at once without SIGKILL when the leader closes early with an empty process group', async (t) => {
+  t.after(() => deactivate())
+  const groupSignals = []
+  const h = makeHarness({
+    realApprove: true,
+    deps: {
+      killProcess(pid, signal) {
+        if (signal === 0) {
+          const error = new Error('ESRCH')
+          error.code = 'ESRCH'
+          throw error
+        }
+        groupSignals.push([pid, signal])
+        return true
+      },
+    },
+  })
+  await flush()
+  const remote = await h.call('review.remote.read', { issue: 'ZZ-101' })
+  assert.equal(remote.state, 'ok')
+  const pending = h.call('approve.run', { issue: 'ZZ-101', head: HEAD })
+  await flush()
+  deactivate()
+  await flush()
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  h.fakeClock.advance(1)
+  h.spawning.calls[0].child.emit('close', null)
+  assert.equal((await pending).state, 'unclear')
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+  h.fakeClock.advance(APPROVE_KILL_GRACE_MS)
+  assert.deepEqual(groupSignals, [[-4321, 'SIGTERM']])
+})
+
 test('approve.run log lines carry no key, commit, pull request number or command text', async (t) => {
   t.after(() => deactivate())
   const h = await readyHarness({

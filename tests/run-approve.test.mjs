@@ -267,6 +267,105 @@ test('the 120 second time limit sends SIGTERM then SIGKILL only after 30 seconds
   assert.equal(result.durationMs, 120000)
 })
 
+test('leader closing 1 ms after SIGTERM with a child alive keeps the full 30 second grace before SIGKILL', async () => {
+  const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
+  const signals = []
+  let groupAlive = true
+  deps.killProcess = (pid, signal) => {
+    if (signal === 0) {
+      if (!groupAlive) {
+        const error = new Error('ESRCH')
+        error.code = 'ESRCH'
+        throw error
+      }
+      return true
+    }
+    signals.push([pid, signal])
+    if (signal === 'SIGKILL') groupAlive = false
+    return true
+  }
+  const pending = runOwnerApprove(deps)
+  await flush()
+  fakeClock.advance(APPROVE_TIMEOUT_MS)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(1)
+  spawning.calls[0].child.emit('close', null)
+  await flush()
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(APPROVE_KILL_GRACE_MS - 2)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(1)
+  assert.deepEqual(signals, [
+    [-4321, 'SIGTERM'],
+    [-4321, 'SIGKILL'],
+  ])
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.reason, 'timeout')
+})
+
+test('leader closing 1 ms after SIGTERM with an empty process group ends at once without SIGKILL', async () => {
+  const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
+  const signals = []
+  deps.killProcess = (pid, signal) => {
+    if (signal === 0) {
+      const error = new Error('ESRCH')
+      error.code = 'ESRCH'
+      throw error
+    }
+    signals.push([pid, signal])
+    return true
+  }
+  const pending = runOwnerApprove(deps)
+  await flush()
+  fakeClock.advance(APPROVE_TIMEOUT_MS)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(1)
+  spawning.calls[0].child.emit('close', null)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.reason, 'timeout')
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(APPROVE_KILL_GRACE_MS)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+})
+
+test('leader closing early stops waiting as soon as the process group is empty before the grace', async () => {
+  const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
+  const signals = []
+  let groupAlive = true
+  deps.killProcess = (pid, signal) => {
+    if (signal === 0) {
+      if (!groupAlive) {
+        const error = new Error('ESRCH')
+        error.code = 'ESRCH'
+        throw error
+      }
+      return true
+    }
+    signals.push([pid, signal])
+    return true
+  }
+  const pending = runOwnerApprove(deps)
+  await flush()
+  fakeClock.advance(APPROVE_TIMEOUT_MS + 1)
+  spawning.calls[0].child.emit('close', null)
+  await flush()
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  fakeClock.advance(1000)
+  assert.equal(settled, false)
+  groupAlive = false
+  fakeClock.advance(100)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(APPROVE_KILL_GRACE_MS)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+})
+
 test('the 1 MB output limit applies and stops the child', async () => {
   const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
   const pending = runOwnerApprove(deps)

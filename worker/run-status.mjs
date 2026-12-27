@@ -13,6 +13,7 @@ export const REMOTE_TIMEOUT_MS = 60000
 export const MAX_OUTPUT_BYTES = 1000000
 export const KILL_GRACE_MS = 2000
 export const CLOSE_FALLBACK_MS = 2000
+export const GROUP_POLL_MS = 100
 export const STATUS_ARGS = Object.freeze(['--json'])
 export const REMOTE_ARGS = Object.freeze(['--json', '--remote'])
 
@@ -88,6 +89,7 @@ export async function runJsonCommand(deps = {}) {
     typeof deps.killGraceMs === 'number' && Number.isFinite(deps.killGraceMs) && deps.killGraceMs >= 0
       ? deps.killGraceMs
       : KILL_GRACE_MS
+  const graceOnEarlyClose = deps.graceOnEarlyClose === true
 
   const makeResult = (state, reason, payload = null, schemaVersion = null) => ({
     state,
@@ -140,8 +142,10 @@ export async function runJsonCommand(deps = {}) {
     let abortListener = null
     let killTimer = null
     let fallbackTimer = null
+    let groupPollTimer = null
     let termSent = false
     let sigkillSent = false
+    let earlyClosed = false
     let terminationResult = null
     let stdoutBytes = 0
     let stderrBytes = 0
@@ -159,6 +163,10 @@ export async function runJsonCommand(deps = {}) {
       if (fallbackTimer !== null) {
         clock.clearTimeout(fallbackTimer)
         fallbackTimer = null
+      }
+      if (groupPollTimer !== null) {
+        clock.clearTimeout(groupPollTimer)
+        groupPollTimer = null
       }
     }
 
@@ -193,6 +201,40 @@ export async function runJsonCommand(deps = {}) {
       }
     }
 
+    const canProbeGroup =
+      detached && typeof child.pid === 'number' && child.pid > 0
+
+    const groupHasMembers = () => {
+      if (!canProbeGroup) return true
+      try {
+        return processKill(-child.pid, 0) !== false
+      } catch (error) {
+        if (error && error.code === 'ESRCH') return false
+        if (error && error.message === 'ESRCH') return false
+        return true
+      }
+    }
+
+    const clearGroupPoll = () => {
+      if (groupPollTimer !== null) {
+        clock.clearTimeout(groupPollTimer)
+        groupPollTimer = null
+      }
+    }
+
+    const scheduleGroupPoll = () => {
+      if (settled || groupPollTimer !== null) return
+      groupPollTimer = clock.setTimeout(() => {
+        groupPollTimer = null
+        if (settled || terminationResult === null) return
+        if (canProbeGroup && !groupHasMembers()) {
+          settle(terminationResult)
+          return
+        }
+        if (killTimer !== null || fallbackTimer !== null) scheduleGroupPoll()
+      }, GROUP_POLL_MS)
+    }
+
     const sendSigkill = () => {
       if (sigkillSent) return
       sigkillSent = true
@@ -200,12 +242,31 @@ export async function runJsonCommand(deps = {}) {
         clock.clearTimeout(killTimer)
         killTimer = null
       }
+      clearGroupPoll()
       killChild('SIGKILL')
     }
 
     const settleTermination = () => {
       sendSigkill()
       settle(terminationResult)
+    }
+
+    const finishAfterEarlyClose = () => {
+      if (
+        graceOnEarlyClose &&
+        canProbeGroup &&
+        !sigkillSent &&
+        terminationResult !== null
+      ) {
+        earlyClosed = true
+        if (!groupHasMembers()) {
+          settle(terminationResult)
+          return
+        }
+        scheduleGroupPoll()
+        return
+      }
+      settleTermination()
     }
 
     const stopReading = () => {
@@ -238,12 +299,34 @@ export async function runJsonCommand(deps = {}) {
       if (killTimer === null) {
         killTimer = clock.setTimeout(() => {
           killTimer = null
+          if (settled) return
+          if (
+            earlyClosed &&
+            graceOnEarlyClose &&
+            canProbeGroup &&
+            !groupHasMembers()
+          ) {
+            settle(terminationResult)
+            return
+          }
           sendSigkill()
+          if (
+            earlyClosed &&
+            graceOnEarlyClose &&
+            canProbeGroup &&
+            !groupHasMembers()
+          ) {
+            settle(terminationResult)
+            return
+          }
           if (fallbackTimer === null) {
             fallbackTimer = clock.setTimeout(() => {
               fallbackTimer = null
               settle(terminationResult)
             }, CLOSE_FALLBACK_MS)
+          }
+          if (earlyClosed && graceOnEarlyClose && canProbeGroup) {
+            scheduleGroupPoll()
           }
         }, killGraceMs)
       }
@@ -278,7 +361,7 @@ export async function runJsonCommand(deps = {}) {
     child.on('error', (error) => {
       if (settled) return
       if (terminationResult !== null) {
-        settleTermination()
+        finishAfterEarlyClose()
         return
       }
       if (error && (error.code === 'ENOENT' || error.code === 'EACCES')) {
@@ -294,7 +377,7 @@ export async function runJsonCommand(deps = {}) {
     child.on('close', (code) => {
       if (settled) return
       if (terminationResult !== null) {
-        settleTermination()
+        finishAfterEarlyClose()
         return
       }
       if (code !== 0) {
