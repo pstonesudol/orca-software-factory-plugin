@@ -273,17 +273,18 @@ test('focus outlines and card hover borders reach at least 3 to 1 against all fo
   }
 })
 
-test('the panel defines no unused --sf-* token except the documented --sf-mono family', () => {
+function assertNoUnusedSfTokens(pageHtml) {
+  const pageStyle = pageHtml.match(/<style>([\s\S]*?)<\/style>/)[1]
   // --sf-mono is the reserved monospace family; it stays defined even though no rule reads it yet.
   const allowedUnused = ['--sf-mono']
-  const light = declarations(tokenBlock(styleSource, ':root'))
-  const dark = declarations(tokenBlock(styleSource, 'html.dark'))
+  const light = declarations(tokenBlock(pageStyle, ':root'))
+  const dark = declarations(tokenBlock(pageStyle, 'html.dark'))
   const sfLight = Object.keys(light).filter((name) => name.startsWith('--sf-'))
   const sfDark = Object.keys(dark).filter((name) => name.startsWith('--sf-'))
   assert.deepEqual(sfDark.sort(), sfLight.sort())
-  assert.doesNotMatch(styleSource, /--sf-ring/)
+  assert.doesNotMatch(pageStyle, /--sf-ring/)
   const isRead = (name) =>
-    html.includes(`var(${name})`) || html.includes(`var(${name},`)
+    pageHtml.includes(`var(${name})`) || pageHtml.includes(`var(${name},`)
   for (const name of sfLight) {
     if (allowedUnused.includes(name)) continue
     assert.ok(isRead(name), `${name} is defined but never read`)
@@ -292,6 +293,22 @@ test('the panel defines no unused --sf-* token except the documented --sf-mono f
     assert.ok(sfLight.includes(name), `${name} is still defined in :root`)
     assert.ok(!isRead(name), `${name} is no longer unused, remove it from the allow-list`)
   }
+}
+
+test('the panel defines no unused --sf-* token except the documented --sf-mono family', () => {
+  assertNoUnusedSfTokens(html)
+})
+
+test('the unused token check catches a digit token defined in both themes and never read', () => {
+  const pageHtml = `<style>
+  :root { --sf-mono: var(--orca-font-mono, monospace); --sf-text: var(--orca-foreground, #000); --sf-space-2: 8px; }
+  html.dark { --sf-mono: var(--orca-font-mono, monospace); --sf-text: var(--orca-foreground, #fff); --sf-space-2: 8px; }
+</style>
+<p style="color: var(--sf-text)">x</p>`
+  assert.throws(
+    () => assertNoUnusedSfTokens(pageHtml),
+    /--sf-space-2 is defined but never read/,
+  )
 })
 
 function splitSelectorList(text) {
