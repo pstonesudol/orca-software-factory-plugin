@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { reviewText, shapeStatus, text } from '../worker/shape.mjs'
+import { shapeReview } from '../worker/review-shape.mjs'
 
 const sample = JSON.parse(
   readFileSync(new URL('./fixtures/status-sample.json', import.meta.url), 'utf8'),
@@ -597,19 +598,25 @@ test('reviewText keeps ordinary review prose that looks like a path in full', ()
   }
 })
 
-test('reviewText handles long slash, backslash and repeated root runs in under 500 ms', () => {
-  const inputs = [
-    '/'.repeat(40000) + 'x',
-    '\\'.repeat(40000) + 'x',
-    'aa/home/'.repeat(5000) + 'x',
-    'a.'.repeat(32000) + 'x',
-    'a.'.repeat(32000) + '://x',
-  ]
-  for (const input of inputs) {
-    const start = performance.now()
-    reviewText(input, 2000)
-    const elapsed = performance.now() - start
-    assert.ok(elapsed <= 500, `expected under 500 ms for ${JSON.stringify(input.slice(0, 12))}..., took ${elapsed.toFixed(1)} ms`)
+test('reviewText and shapeReview handle long adversarial runs in under 500 ms', () => {
+  const runs = ['-', '-a.', '/', '//a', '\\', '\\a', 'a.', 'a:', '[', '~/', '/home', 'file:', ' ']
+  for (const run of runs) {
+    for (const suffix of ['', 'x']) {
+      const input = run.repeat(Math.ceil(200000 / run.length)) + suffix
+      assert.ok(input.length >= 200000, `expected at least 200000 characters for ${JSON.stringify(run)}${suffix}`)
+      for (const [name, call] of [
+        ['reviewText', () => reviewText(input, 2000)],
+        ['shapeReview', () => shapeReview({ findings: [{ text: input }] })],
+      ]) {
+        const start = performance.now()
+        call()
+        const elapsed = performance.now() - start
+        assert.ok(
+          elapsed <= 500,
+          `expected ${name} under 500 ms for ${JSON.stringify(run)}${suffix}, took ${elapsed.toFixed(1)} ms`,
+        )
+      }
+    }
   }
 })
 
@@ -697,6 +704,7 @@ test('reviewText hides absolute paths under known roots but keeps relative paths
   }
   const keep = [
     'Rename src/home/page.tsx to index.tsx',
+    'src/home/page.tsx is untested',
     'app/private/layout.tsx is not tested',
     'src/var/names.ts shadows',
     'docs/tmp/notes.md is stale',
@@ -779,6 +787,7 @@ test('reviewText hides private roots after letters, digits, dots and network pat
 
 test('reviewText drops file and URL schemes glued to marker characters but keeps Dockerfile prose', () => {
   const blocked = [
+    '-file:/data/x',
     '-file:/data/secrets/key.pem',
     '+file:/data/secrets/key.pem',
     '-file://nas01/share/key.pem',
