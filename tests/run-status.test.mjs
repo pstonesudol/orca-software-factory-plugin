@@ -211,6 +211,23 @@ test('timed-out: the read holds until close, then reports SIGTERM and SIGKILL', 
   assertNoLeak(result)
 })
 
+test('the default kill grace stays two seconds and an injected killGraceMs is honoured', async () => {
+  assert.equal(KILL_GRACE_MS, 2000)
+  const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
+  deps.killGraceMs = 30000
+  const pending = runStatus(deps)
+  await flush()
+  fakeClock.advance(TIMEOUT_MS)
+  await flush()
+  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM'])
+  fakeClock.advance(29999)
+  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM'])
+  fakeClock.advance(1)
+  assert.deepEqual(spawning.calls[0].signals, ['SIGTERM', 'SIGKILL'])
+  spawning.calls[0].child.emit('close', null)
+  assert.equal((await pending).state, 'timed-out')
+})
+
 test('timed-out: a child that never closes settles through the bounded fallback', async () => {
   const { deps, spawning, fakeClock } = baseDeps({ behaviors: () => {} })
   const pending = runStatus(deps)

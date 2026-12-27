@@ -158,6 +158,11 @@ function sampleRemote() {
     ],
     threadsOmitted: 0,
     unresolvedThreads: 1,
+    approval: {
+      ready: false,
+      reason: 'review threads are unresolved',
+      headMatches: true,
+    },
   }
 }
 
@@ -407,6 +412,8 @@ test('review.remote.read needs its feature, short circuits no pull request and a
     issue: 'ZZ-101',
     remote: null,
     forgeOk: false,
+    approval: null,
+    pullRequest: null,
   })
   assert.equal(localOnly.detailCalls.filter((call) => call.remote === true).length, 0)
   deactivate()
@@ -425,6 +432,8 @@ test('review.remote.read needs its feature, short circuits no pull request and a
     issue: 'ZZ-104',
     remote: null,
     forgeOk: false,
+    approval: null,
+    pullRequest: null,
   })
   assert.equal(h.detailCalls.length, 0)
 
@@ -434,6 +443,8 @@ test('review.remote.read needs its feature, short circuits no pull request and a
     issue: 'ZZ-101',
     remote: sampleRemote(),
     forgeOk: true,
+    approval: sampleRemote().approval,
+    pullRequest: sampleRemote().pullRequest,
   })
   assert.equal(h.detailCalls.length, 1)
   assert.equal(h.detailCalls[0].remote, true)
@@ -621,7 +632,6 @@ test('review answers carry no URL, thread id, approval label, path or command ou
       'https://',
       'PRRT_',
       'approvalLabel',
-      'approval',
       '/Users/',
       'command output',
       'workspace-secret',
@@ -637,5 +647,12 @@ test('review answers carry no URL, thread id, approval label, path or command ou
     'review',
     'state',
   ])
-  assert.deepEqual(Object.keys(remote).sort(), ['forgeOk', 'issue', 'remote', 'state'])
+  assert.deepEqual(Object.keys(remote).sort(), [
+    'approval',
+    'forgeOk',
+    'issue',
+    'pullRequest',
+    'remote',
+    'state',
+  ])
 })

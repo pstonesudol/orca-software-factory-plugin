@@ -904,6 +904,109 @@
       body.stale-data .review .review-entry .review-shortened {
         color: var(--sf-card-muted);
       }
+      .approve {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+        color: var(--sf-text);
+      }
+      .approve-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .approve-actions {
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+      }
+      .approve-reason,
+      .approve-message,
+      .approve-sending {
+        margin-top: 3px;
+        color: var(--sf-muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .notice-approve-left-behind {
+        border-color: var(--sf-warn);
+        color: var(--sf-warn);
+      }
+      .approve-left-behind-dismiss {
+        margin-top: 4px;
+      }
+      .approve-message[data-state='ok'] {
+        color: var(--sf-ok);
+      }
+      .approve-message[data-state='warn'] {
+        color: var(--sf-warn);
+      }
+      .approve-message[data-state='danger'] {
+        color: var(--sf-danger);
+      }
+      .approve-confirm {
+        margin-top: 4px;
+        padding: 8px 10px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+      }
+      .approve-confirm-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .approve-confirm-facts {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 2px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .approve-confirm-label {
+        font-weight: 600;
+      }
+      button.approve-merge-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 24px;
+        min-width: 24px;
+        margin: 0;
+        padding: 4px 4px;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        font: inherit;
+        font-size: 11px;
+        line-height: 1.25;
+        text-decoration: underline;
+        cursor: pointer;
+      }
+      button.approve-merge-button:hover {
+        background: none;
+        color: inherit;
+      }
+      body.stale-data .approve .approve-title,
+      body.stale-data .approve .approve-reason,
+      body.stale-data .approve .approve-message,
+      body.stale-data .approve .approve-sending {
+        color: var(--sf-muted);
+      }
       .meta,
       .role-line {
         font-size: 11px;
@@ -2932,7 +3035,9 @@
         }
 
         function reviewLocalAnswer() {
-          if (reviewStatus === 'reading' || reviewStatus === 'idle') return { state: 'reading' }
+          if (reviewStatus === 'reading' || reviewStatus === 'idle') {
+            return { state: 'reading', review: null }
+          }
           if (reviewStatus === 'ok') {
             return {
               state: 'ok',
@@ -2946,22 +3051,44 @@
         }
 
         function reviewRemoteAnswerData() {
-          if (remoteStatus === 'reading' || remoteStatus === 'idle') return { state: 'reading' }
+          if (remoteStatus === 'reading' || remoteStatus === 'idle') {
+            return { state: 'reading', remote: null, approval: null, pullRequest: null }
+          }
           if (remoteStatus === 'ok') {
+            var remoteValue = remoteData && reviewIsObject(remoteData.remote) ? remoteData.remote : null
+            var approvalValue =
+              remoteData && reviewIsObject(remoteData.approval)
+                ? remoteData.approval
+                : remoteValue && reviewIsObject(remoteValue.approval)
+                  ? remoteValue.approval
+                  : null
+            var pullRequestValue =
+              remoteData && reviewIsObject(remoteData.pullRequest)
+                ? remoteData.pullRequest
+                : remoteValue && reviewIsObject(remoteValue.pullRequest)
+                  ? remoteValue.pullRequest
+                  : null
             return {
               state: 'ok',
-              remote: remoteData && reviewIsObject(remoteData.remote) ? remoteData.remote : null,
+              remote: remoteValue,
               forgeOk: remoteData ? remoteData.forgeOk !== false : true,
+              approval: approvalValue,
+              pullRequest: pullRequestValue,
             }
           }
-          if (remoteStatus === 'failed') return { state: 'read-failed' }
-          return { state: remoteStatus }
+          if (remoteStatus === 'failed') {
+            return { state: 'read-failed', remote: null, approval: null, pullRequest: null }
+          }
+          return { state: remoteStatus, remote: null, approval: null, pullRequest: null }
         }
 
         function renderReview(ticket, snapshot) {
           var section = el('section', 'review')
           section.setAttribute('data-review', ticket.key)
-          section.appendChild(el('h3', 'review-title', 'Review'))
+          var reviewTitle = el('h3', 'review-title', 'Review')
+          reviewTitle.setAttribute('tabindex', '-1')
+          reviewTitle.setAttribute('data-focus-id', 'review-heading|' + ticket.key)
+          section.appendChild(reviewTitle)
           var stale = currentFreshness !== null && currentFreshness.stale === true
           if (currentOptions && currentOptions.demo === true) {
             var demoAnswers = demoReviewsFor(ticket.key, currentOptions.demoState)
@@ -3010,11 +3137,14 @@
           reviewData = null
           remoteStatus = 'idle'
           remoteData = null
+          localReadAt = null
+          remoteReadAt = null
         }
 
         function discardTicketReads() {
           discardSessions()
           discardReview()
+          discardApprove()
         }
 
         function requestReviewLocal(key, token) {
@@ -3022,6 +3152,7 @@
             if (token !== reviewToken || reviewKey !== key) return
             reviewStatus = failed
             reviewData = null
+            localReadAt = null
             refreshReviewView()
           }
           var request
@@ -3066,6 +3197,7 @@
               }
               if (result.state === 'ok') {
                 reviewStatus = 'ok'
+                localReadAt = nowMs()
                 reviewData = {
                   review: reviewIsObject(result.review) ? result.review : null,
                   factoryFilesOk: result.factoryFilesOk !== false,
@@ -3089,6 +3221,7 @@
             if (token !== remoteToken || reviewKey !== key) return
             remoteStatus = failed
             remoteData = null
+            remoteReadAt = null
             refreshReviewView()
           }
           var request
@@ -3131,9 +3264,35 @@
               }
               if (result.state === 'ok') {
                 remoteStatus = 'ok'
+                remoteReadAt = nowMs()
+                var resultRemote = reviewIsObject(result.remote) ? result.remote : null
                 remoteData = {
-                  remote: reviewIsObject(result.remote) ? result.remote : null,
+                  remote: resultRemote,
                   forgeOk: result.forgeOk !== false,
+                  approval: reviewIsObject(result.approval)
+                    ? result.approval
+                    : resultRemote && reviewIsObject(resultRemote.approval)
+                      ? resultRemote.approval
+                      : null,
+                  pullRequest: reviewIsObject(result.pullRequest)
+                    ? result.pullRequest
+                    : resultRemote && reviewIsObject(resultRemote.pullRequest)
+                      ? resultRemote.pullRequest
+                      : null,
+                }
+                if (
+                  (approveFlow === 'confirming' || approveFlow === 'sending') &&
+                  approveKey === key &&
+                  isText(approveConfirmHead)
+                ) {
+                  var nextHead =
+                    remoteData.pullRequest && reviewIsText(remoteData.pullRequest.headSha)
+                      ? remoteData.pullRequest.headSha
+                      : null
+                  if (isText(nextHead) && nextHead !== approveConfirmHead) {
+                    handleConfirmCommitMoved(key)
+                    return
+                  }
                 }
                 refreshReviewView()
                 return
@@ -3164,9 +3323,39 @@
           reviewKey = key
           reviewData = null
           remoteData = null
+          localReadAt = null
+          remoteReadAt = null
           if (currentOptions && currentOptions.demo === true) {
             reviewStatus = 'ok'
             remoteStatus = 'ok'
+            localReadAt = nowMs()
+            remoteReadAt = nowMs()
+            var demoAnswers = demoReviewsFor(key, currentOptions.demoState)
+            var demoLocal = reviewIsObject(demoAnswers.local) ? demoAnswers.local : {}
+            var demoRemote = reviewIsObject(demoAnswers.remote) ? demoAnswers.remote : {}
+            var demoRemoteValue = reviewIsObject(demoRemote.remote) ? demoRemote.remote : null
+            reviewData = {
+              review: reviewIsObject(demoLocal.review) ? demoLocal.review : null,
+              factoryFilesOk: demoLocal.factoryFilesOk !== false,
+              prNumber:
+                typeof demoLocal.prNumber === 'number' && isFinite(demoLocal.prNumber)
+                  ? demoLocal.prNumber
+                  : null,
+            }
+            remoteData = {
+              remote: demoRemoteValue,
+              forgeOk: demoRemote.forgeOk !== false,
+              approval: reviewIsObject(demoRemote.approval)
+                ? demoRemote.approval
+                : demoRemoteValue && reviewIsObject(demoRemoteValue.approval)
+                  ? demoRemoteValue.approval
+                  : null,
+              pullRequest: reviewIsObject(demoRemote.pullRequest)
+                ? demoRemote.pullRequest
+                : demoRemoteValue && reviewIsObject(demoRemoteValue.pullRequest)
+                  ? demoRemoteValue.pullRequest
+                  : null,
+            }
             return
           }
           reviewStatus = 'reading'
@@ -3175,6 +3364,1045 @@
           requestReviewRemote(key, remoteToken)
         }
         // END REVIEW
+
+        // BEGIN APPROVE
+        var APPROVE_MAX_AGE_MS = 10 * 60 * 1000
+        var APPROVE_REASON_TEXT = {
+          'the forge read could not be completed':
+            'The pull request could not be read. Read the details again.',
+          'the pull request merge state is unknown':
+            'The pull request state is still being worked out. Read the details again.',
+          'no pull request on the claim': 'There is no pull request yet',
+          'the claim is not waiting for approval':
+            'The factory is not waiting for your approval yet',
+          'the code review is not recorded as approved': 'The code review is not approved yet',
+          'the approval baseline is missing': 'The factory has not recorded what to approve',
+          'the pull request is merged': 'The pull request is already merged',
+          'the pull request is closed': 'The pull request is closed',
+          'the pull request is a draft': 'The pull request is a draft',
+          'the head moved after the approval baseline':
+            'This change was updated. Look at it again before you approve.',
+          'the pull request has merge conflicts': 'The pull request has merge conflicts',
+          'changes were requested on the pull request':
+            'Someone asked for changes on the pull request',
+          'the repository check configuration is missing or invalid':
+            'The repository check settings are missing or wrong',
+          'checks are failing': 'Checks are failing',
+          'checks have not finished': 'Checks have not finished',
+          'no checks have reported': 'No checks have reported',
+          'review threads are unresolved': 'There are open comments on the pull request',
+          'already approved': 'Already approved',
+        }
+        var APPROVE_READ_AGAIN_REASONS = {
+          'the forge read could not be completed': true,
+          'the pull request merge state is unknown': true,
+          'no pull request on the claim': true,
+          'the claim is not waiting for approval': true,
+          'the code review is not recorded as approved': true,
+          'the approval baseline is missing': true,
+          'the pull request is a draft': true,
+          'the head moved after the approval baseline': true,
+          'the pull request has merge conflicts': true,
+          'changes were requested on the pull request': true,
+          'checks are failing': true,
+          'checks have not finished': true,
+          'no checks have reported': true,
+          'review threads are unresolved': true,
+        }
+        var APPROVE_RESULT_TEXT = {
+          approved: 'Approved. The factory merges it when its checks pass',
+          'already-approved': 'Already approved',
+          'claim-busy': 'The factory is working on this ticket. Try again in a moment',
+          changed: 'This change was updated. Look at it again before you approve.',
+          'label-left-behind':
+            'The approval could not be taken back. The label must be removed on the pull request by hand.',
+          'switch-off': 'Approving from the dashboard is off',
+          unsupported: 'Update the factory to use this',
+          'bot-merge-off':
+            'This repository is merged by hand, so approving here does nothing',
+          'wrong-stage': 'The factory is not waiting for your approval yet',
+          'wrong-pull-request':
+            'The factory has another pull request for this ticket. Read the details again.',
+          'pull-request-merged': 'The pull request is already merged',
+          'pull-request-closed': 'The pull request is closed',
+          busy: 'An approval is already running. Wait for it to finish',
+        }
+        var APPROVE_SENDING_TEXT = 'Sending your approval. This can take a few minutes.'
+        var APPROVE_STALE_RESULT_TEXT =
+          'The details need to be read again. Look at them before you approve.'
+        var APPROVE_SHORT_LIVED_WORDS = {
+          busy: true,
+          'claim-busy': true,
+          stale: true,
+          'head-mismatch': true,
+          'not-ready': true,
+          unclear: true,
+          unavailable: true,
+        }
+        var APPROVE_KNOWN_RESULT_WORDS = {
+          approved: true,
+          'already-approved': true,
+          changed: true,
+          'claim-busy': true,
+          'label-left-behind': true,
+          'switch-off': true,
+          unsupported: true,
+          'bot-merge-off': true,
+          'wrong-stage': true,
+          'wrong-pull-request': true,
+          'pull-request-merged': true,
+          'pull-request-closed': true,
+          busy: true,
+          'not-ready': true,
+          'head-mismatch': true,
+          stale: true,
+          'no-claim': true,
+          ambiguous: true,
+          unclear: true,
+          unavailable: true,
+        }
+        var APPROVE_LAST_BEHIND_TEXT =
+          'The approval could not be taken back. The label must be removed on the pull request by hand.'
+        var FAILED_VALUE_TEXT = 'could not read'
+
+        function approveIsObject(value) {
+          return value !== null && typeof value === 'object' && !Array.isArray(value)
+        }
+
+        function approveIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        function approveIsShortLivedAnswer(word) {
+          if (
+            typeof word !== 'string' ||
+            !Object.prototype.hasOwnProperty.call(APPROVE_KNOWN_RESULT_WORDS, word)
+          ) {
+            return true
+          }
+          return APPROVE_SHORT_LIVED_WORDS[word] === true
+        }
+
+        function approveReasonText(reason) {
+          if (
+            typeof reason === 'string' &&
+            Object.prototype.hasOwnProperty.call(APPROVE_REASON_TEXT, reason)
+          ) {
+            return APPROVE_REASON_TEXT[reason]
+          }
+          return 'This ticket is not ready to approve'
+        }
+
+        function approveReasonReadAgain(reason) {
+          return (
+            typeof reason === 'string' &&
+            Object.prototype.hasOwnProperty.call(APPROVE_READ_AGAIN_REASONS, reason) &&
+            APPROVE_READ_AGAIN_REASONS[reason] === true
+          )
+        }
+
+        function approveAvailability(input) {
+          var item = approveIsObject(input) ? input : {}
+          function no(reason, readAgain) {
+            return {
+              available: false,
+              reason: reason,
+              readAgain: readAgain === true,
+              headSha: null,
+              pullRequestNumber: null,
+            }
+          }
+          if (item.fromOwnerQueue === true) {
+            return no('No active work found for this ticket', false)
+          }
+          if (item.featuresOk !== true) {
+            return no('Update the factory to use this', false)
+          }
+          if (item.switchOn !== true) {
+            return no('Approving from the dashboard is off', false)
+          }
+          if (item.localStatus === 'no-claim' || item.remoteStatus === 'no-claim') {
+            return no('No active work found for this ticket', false)
+          }
+          if (item.localStatus === 'unsupported' || item.remoteStatus === 'unsupported') {
+            return no('Update the factory to use this', false)
+          }
+          if (
+            item.localStatus === 'reading' ||
+            item.localStatus === 'idle' ||
+            item.remoteStatus === 'reading' ||
+            item.remoteStatus === 'idle'
+          ) {
+            return no('Reading the details...', false)
+          }
+          if (item.localStatus === 'ambiguous' || item.remoteStatus === 'ambiguous') {
+            return no('This ticket is not ready to approve', false)
+          }
+          if (item.staleSnapshot === true) {
+            return no('This data is more than 10 minutes old. Read the details again.', true)
+          }
+          if (item.localStatus === 'ok' && item.localFresh !== true) {
+            return no('This data is more than 10 minutes old. Read the details again.', true)
+          }
+          if (item.remoteStatus === 'ok' && item.remoteFresh !== true) {
+            return no('This data is more than 10 minutes old. Read the details again.', true)
+          }
+          if (item.remoteStatus === 'no-pull-request') {
+            return no('There is no pull request yet', true)
+          }
+          if (item.localStatus !== 'ok') {
+            return no('This ticket is not ready to approve', true)
+          }
+          if (item.remoteStatus !== 'ok') {
+            return no('The pull request could not be read. Read the details again.', true)
+          }
+          var approval = approveIsObject(item.approval) ? item.approval : null
+          if (!approval) {
+            return no('This ticket is not ready to approve', true)
+          }
+          if (approval.ready === false || approval.ready === null) {
+            return no(approveReasonText(approval.reason), approveReasonReadAgain(approval.reason))
+          }
+          if (approval.ready !== true || approval.headMatches !== true) {
+            return no('This ticket is not ready to approve', true)
+          }
+          var headSha = approveIsText(item.headSha) ? item.headSha : null
+          if (!headSha || !/^[0-9a-f]{40,64}$/.test(headSha)) {
+            return no('This ticket is not ready to approve', true)
+          }
+          var pr = item.pullRequestNumber
+          if (
+            typeof pr !== 'number' ||
+            !isFinite(pr) ||
+            Math.floor(pr) !== pr ||
+            pr < 1 ||
+            pr > 999999
+          ) {
+            return no('This ticket is not ready to approve', true)
+          }
+          if (
+            !approveIsText(item.repository) ||
+            item.repository.length > 64 ||
+            !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(item.repository)
+          ) {
+            return no('This ticket is not ready to approve', true)
+          }
+          return {
+            available: true,
+            reason: null,
+            readAgain: false,
+            headSha: headSha,
+            pullRequestNumber: pr,
+          }
+        }
+
+        function approveResultMessage(word, availability) {
+          if (
+            typeof word === 'string' &&
+            Object.prototype.hasOwnProperty.call(APPROVE_RESULT_TEXT, word)
+          ) {
+            return APPROVE_RESULT_TEXT[word]
+          }
+          if (word === 'not-ready') {
+            return availability && approveIsText(availability.reason)
+              ? availability.reason
+              : 'This ticket is not ready to approve'
+          }
+          if (word === 'head-mismatch') {
+            return 'This change was updated. Look at it again before you approve.'
+          }
+          if (word === 'stale') {
+            return APPROVE_STALE_RESULT_TEXT
+          }
+          if (word === 'no-claim') return 'No active work found for this ticket'
+          if (word === 'ambiguous') {
+            return availability && approveIsText(availability.reason)
+              ? availability.reason
+              : 'This ticket is not ready to approve'
+          }
+          return 'No clear answer. Check the pull request before you try again'
+        }
+
+        function approveCountText(value) {
+          return typeof value === 'number' && isFinite(value) ? String(value) : FAILED_VALUE_TEXT
+        }
+
+        function approveConfirmFacts(ticket, localAnswer, remoteAnswer) {
+          var t = approveIsObject(ticket) ? ticket : {}
+          var key = approveIsText(t.key) ? t.key : FAILED_VALUE_TEXT
+          var title = approveIsText(t.title) ? t.title : FAILED_VALUE_TEXT
+          var repository = approveIsText(t.repository) ? t.repository : FAILED_VALUE_TEXT
+          var remoteAnswerValue = approveIsObject(remoteAnswer) ? remoteAnswer : {}
+          var localAnswerValue = approveIsObject(localAnswer) ? localAnswer : {}
+          var pullRequest = approveIsObject(remoteAnswerValue.pullRequest)
+            ? remoteAnswerValue.pullRequest
+            : approveIsObject(remoteAnswerValue.remote) &&
+                approveIsObject(remoteAnswerValue.remote.pullRequest)
+              ? remoteAnswerValue.remote.pullRequest
+              : null
+          var prNumber =
+            pullRequest &&
+            typeof pullRequest.number === 'number' &&
+            isFinite(pullRequest.number) &&
+            Math.floor(pullRequest.number) === pullRequest.number &&
+            pullRequest.number > 0
+              ? pullRequest.number
+              : null
+          var headSha =
+            pullRequest && approveIsText(pullRequest.headSha) ? pullRequest.headSha : null
+          var shortHead = headSha ? headSha.slice(0, 12) : null
+
+          var review =
+            localAnswerValue.state === 'ok' && approveIsObject(localAnswerValue.review)
+              ? localAnswerValue.review
+              : null
+          var findings = review && Array.isArray(review.findings) ? review.findings : null
+          var openFindingsText = FAILED_VALUE_TEXT
+          if (findings !== null) {
+            var openFindings = 0
+            findings.forEach(function (finding) {
+              if (approveIsObject(finding) && finding.status === 'open') openFindings += 1
+            })
+            var findingsOmitted =
+              review &&
+              typeof review.findingsOmitted === 'number' &&
+              isFinite(review.findingsOmitted)
+                ? review.findingsOmitted
+                : null
+            openFindingsText =
+              findingsOmitted === 0
+                ? String(openFindings)
+                : 'at least ' + String(openFindings)
+          }
+
+          var remote =
+            remoteAnswerValue.state === 'ok' && approveIsObject(remoteAnswerValue.remote)
+              ? remoteAnswerValue.remote
+              : null
+          var threads = remote && Array.isArray(remote.threads) ? remote.threads : null
+          var unresolvedThreads =
+            remote &&
+            typeof remote.unresolvedThreads === 'number' &&
+            isFinite(remote.unresolvedThreads)
+              ? remote.unresolvedThreads
+              : null
+          var threadsOmitted =
+            remote &&
+            typeof remote.threadsOmitted === 'number' &&
+            isFinite(remote.threadsOmitted)
+              ? remote.threadsOmitted
+              : null
+          var openCommentsText = FAILED_VALUE_TEXT
+          if (threads !== null) {
+            var keptOpenComments = 0
+            threads.forEach(function (thread) {
+              if (approveIsObject(thread)) keptOpenComments += 1
+            })
+            if (threadsOmitted === 0) {
+              openCommentsText = String(
+                unresolvedThreads !== null
+                  ? Math.max(unresolvedThreads, keptOpenComments)
+                  : keptOpenComments,
+              )
+            } else {
+              openCommentsText = 'at least ' + String(keptOpenComments)
+            }
+          } else if (unresolvedThreads !== null) {
+            openCommentsText = String(unresolvedThreads)
+          }
+          var diff = remote && approveIsObject(remote.diff) ? remote.diff : null
+
+          return [
+            { label: 'Repository', value: repository },
+            { label: 'Ticket', value: key + ', ' + title },
+            {
+              label: 'Pull request',
+              value: prNumber !== null ? '#' + String(prNumber) : FAILED_VALUE_TEXT,
+            },
+            { label: 'Commit', value: shortHead !== null ? shortHead : FAILED_VALUE_TEXT },
+            { label: 'Open findings', value: openFindingsText },
+            { label: 'Open comments', value: openCommentsText },
+            {
+              label: 'Size',
+              value:
+                (diff ? approveCountText(diff.files) : FAILED_VALUE_TEXT) +
+                ' files changed, ' +
+                (diff ? approveCountText(diff.additions) : FAILED_VALUE_TEXT) +
+                ' lines added, ' +
+                (diff ? approveCountText(diff.deletions) : FAILED_VALUE_TEXT) +
+                ' lines removed',
+            },
+          ]
+        }
+
+        function approveAvailabilityFor(ticket, snapshot) {
+          var features =
+            snapshot && Array.isArray(snapshot.features) ? snapshot.features : []
+          var featuresOk =
+            features.indexOf('ticket-detail') !== -1 &&
+            features.indexOf('ticket-detail-remote') !== -1 &&
+            features.indexOf('owner-approve') !== -1
+          var switchOn = !!(snapshot && snapshot.actions && snapshot.actions.approve === true)
+          var localStatus =
+            reviewStatus === 'ok'
+              ? 'ok'
+              : reviewStatus === 'no-claim' ||
+                  reviewStatus === 'ambiguous' ||
+                  reviewStatus === 'unsupported'
+                ? reviewStatus
+                : reviewStatus === 'reading' || reviewStatus === 'idle'
+                  ? 'reading'
+                  : 'failed'
+          var rawRemoteState =
+            remoteStatus === 'ok'
+              ? 'ok'
+              : remoteStatus === 'no-pull-request' ||
+                  remoteStatus === 'no-claim' ||
+                  remoteStatus === 'ambiguous' ||
+                  remoteStatus === 'unsupported'
+                ? remoteStatus
+                : remoteStatus === 'reading' || remoteStatus === 'idle'
+                  ? 'reading'
+                  : 'failed'
+          var currentNow = nowMs()
+          var localFresh =
+            typeof localReadAt === 'number' &&
+            currentNow - localReadAt <= APPROVE_MAX_AGE_MS
+          var remoteFresh =
+            typeof remoteReadAt === 'number' &&
+            currentNow - remoteReadAt <= APPROVE_MAX_AGE_MS
+          var remoteAnswer = reviewRemoteAnswerData()
+          var approval =
+            remoteAnswer.state === 'ok' && approveIsObject(remoteAnswer.approval)
+              ? remoteAnswer.approval
+              : null
+          var pullRequest =
+            remoteAnswer.state === 'ok' && approveIsObject(remoteAnswer.pullRequest)
+              ? remoteAnswer.pullRequest
+              : null
+          return approveAvailability({
+            featuresOk: featuresOk,
+            switchOn: switchOn,
+            staleSnapshot: currentFreshness !== null && currentFreshness.stale === true,
+            localStatus: localStatus,
+            remoteStatus: rawRemoteState,
+            localFresh: localFresh,
+            remoteFresh: remoteFresh,
+            approval: approval,
+            pullRequestNumber:
+              pullRequest &&
+              typeof pullRequest.number === 'number' &&
+              isFinite(pullRequest.number)
+                ? pullRequest.number
+                : null,
+            headSha:
+              pullRequest && approveIsText(pullRequest.headSha)
+                ? pullRequest.headSha
+                : null,
+            repository: ticket && approveIsText(ticket.repository) ? ticket.repository : null,
+            fromOwnerQueue: ticket && ticket.fromOwnerQueue === true,
+          })
+        }
+
+        function approveClearTimer() {
+          if (approveConfirmTimer !== null) {
+            try {
+              clearTimeout(approveConfirmTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            approveConfirmTimer = null
+          }
+        }
+
+        function approveScheduleConfirmTimer() {
+          approveClearTimer()
+          if (approveFlow !== 'confirming') return
+          var delay = Math.max(0, approveConfirmReadyAt - nowMs())
+          approveConfirmTimer = setTimeout(function () {
+            approveConfirmTimer = null
+            if (approveFlow !== 'confirming') return
+            approveConfirmTimerFired = true
+            if (approveConfirmNode) {
+              approveConfirmNode.disabled = false
+              if (typeof approveConfirmNode.removeAttribute === 'function') {
+                approveConfirmNode.removeAttribute('disabled')
+              }
+            }
+          }, delay)
+        }
+
+        function discardApprove() {
+          approveClearTimer()
+          approveKey = null
+          approveFlow = 'idle'
+          approveNotice = null
+          approveConfirmHead = null
+          approveConfirmFactsData = null
+          approveConfirmReadyAt = 0
+          approveConfirmTimerFired = false
+          approveConfirmNode = null
+          approveFocusAfterRead = null
+          approveDemoOpened = false
+        }
+
+        function initializeApproveForTicket(key) {
+          if (approveKey === key) return
+          if (approveKey !== null) discardApprove()
+          approveKey = key
+          approveFlow = 'idle'
+          approveNotice = null
+        }
+
+        function approveHeadFromAnswer(remoteAnswer) {
+          if (!approveIsObject(remoteAnswer) || remoteAnswer.state !== 'ok') return null
+          var pullRequest = approveIsObject(remoteAnswer.pullRequest)
+            ? remoteAnswer.pullRequest
+            : null
+          if (
+            !pullRequest &&
+            approveIsObject(remoteAnswer.remote) &&
+            approveIsObject(remoteAnswer.remote.pullRequest)
+          ) {
+            pullRequest = remoteAnswer.remote.pullRequest
+          }
+          return pullRequest && approveIsText(pullRequest.headSha) ? pullRequest.headSha : null
+        }
+
+        function approveSyncKeptAnswer(key, remoteAnswer) {
+          var head = approveHeadFromAnswer(remoteAnswer)
+          if (
+            approveNotice &&
+            approveIsText(approveNotice.head) &&
+            isText(head) &&
+            approveNotice.head !== head &&
+            (approveNotice.kept === true ||
+              approveNotice.word === 'approved' ||
+              approveNotice.word === 'already-approved')
+          ) {
+            approveNotice = null
+          }
+          if (!approveIsText(key) || !approveIsObject(approveLastAnswers[key])) return
+          var saved = approveLastAnswers[key]
+          if (!approveIsText(saved.text)) {
+            delete approveLastAnswers[key]
+            return
+          }
+          if (isText(head) && (!approveIsText(saved.head) || saved.head !== head)) {
+            delete approveLastAnswers[key]
+            return
+          }
+          if (!isText(head)) return
+          if (approveNotice !== null || approveFlow !== 'idle') return
+          approveNotice = {
+            text: saved.text,
+            state: saved.state || null,
+            word: saved.word || null,
+            head: saved.head,
+            kept: true,
+          }
+          if (saved.shortLived === true) delete approveLastAnswers[key]
+        }
+
+        function refreshApproveView() {
+          if (renderingSnapshot) return
+          if (currentSnapshot === null) return
+          if (!approveIsText(selectedKey)) return
+          if (reviewKey !== selectedKey) return
+          renderCurrentSnapshot()
+        }
+
+        function startApproveConfirmState(key, headSha, facts) {
+          approveKey = key
+          approveFlow = 'confirming'
+          approveNotice = null
+          approveConfirmHead = headSha
+          approveConfirmFactsData = Array.isArray(facts) ? facts : []
+          approveConfirmReadyAt = nowMs() + 1000
+          approveConfirmTimerFired = false
+          approveConfirmNode = null
+          approveScheduleConfirmTimer()
+        }
+
+        function openApproveConfirm(ticket, availability, facts) {
+          if (!approveIsObject(ticket) || !approveIsObject(availability)) return
+          if (availability.available !== true || approveFlow === 'sending') return
+          startApproveConfirmState(ticket.key, availability.headSha, facts)
+          pendingFocus = 'approve-confirm-heading|' + ticket.key
+          pendingFocusInfo = null
+          refreshApproveView()
+        }
+
+        function closeApproveConfirm(returnFocus) {
+          if (approveFlow !== 'confirming') return
+          approveClearTimer()
+          approveFlow = 'idle'
+          approveConfirmReadyAt = 0
+          approveConfirmTimerFired = false
+          approveConfirmHead = null
+          approveConfirmFactsData = null
+          approveConfirmNode = null
+          if (returnFocus === true && approveIsText(approveKey)) {
+            pendingFocus = 'approve|' + approveKey
+            pendingFocusInfo = null
+          }
+          refreshApproveView()
+        }
+
+        function reloadTicketDetails(key) {
+          if (reviewKey !== key) return
+          reviewToken += 1
+          remoteToken += 1
+          reviewStatus = 'reading'
+          reviewData = null
+          localReadAt = null
+          remoteStatus = 'reading'
+          remoteData = null
+          remoteReadAt = null
+          if (currentOptions && currentOptions.demo === true) {
+            reviewStatus = 'ok'
+            remoteStatus = 'ok'
+            localReadAt = nowMs()
+            remoteReadAt = nowMs()
+            refreshApproveView()
+            return
+          }
+          requestReviewLocal(key, reviewToken)
+          requestReviewRemote(key, remoteToken)
+          if (!renderingSnapshot) renderCurrentSnapshot()
+        }
+
+        function handleConfirmCommitMoved(key) {
+          if (approveKey !== key) return
+          if (approveFlow !== 'confirming' && approveFlow !== 'sending') return
+          approveClearTimer()
+          approveFlow = 'idle'
+          approveConfirmReadyAt = 0
+          approveConfirmTimerFired = false
+          approveConfirmHead = null
+          approveConfirmFactsData = null
+          approveConfirmNode = null
+          approveNotice = {
+            text: 'This change was updated. Look at it again before you approve.',
+            state: 'warn',
+          }
+          announceSession(approveNotice.text)
+          reloadTicketDetails(key)
+        }
+
+        function handleApproveAnswer(result, issue, head) {
+          var word = approveIsObject(result) && approveIsText(result.state) ? result.state : 'unclear'
+          var sentHead = approveIsText(head) ? head : null
+          var open = selectedKey === issue && reviewKey === issue
+          var currentTicket = null
+          if (currentModel && approveIsText(issue)) currentTicket = findModelTicket(currentModel, issue)
+          var availability =
+            open && currentTicket && currentSnapshot
+              ? approveAvailabilityFor(currentTicket, currentSnapshot)
+              : null
+          var message = approveResultMessage(word, availability)
+          announceSession(message)
+          var tone = 'warn'
+          if (word === 'approved' || word === 'already-approved') tone = 'ok'
+          else if (word === 'label-left-behind' || word === 'unclear') tone = 'danger'
+          if (approveIsText(issue)) {
+            approveLastAnswers[issue] = {
+              text: message,
+              state: tone,
+              word: word,
+              head: sentHead,
+              shortLived: approveIsShortLivedAnswer(word),
+            }
+            if (word === 'label-left-behind') {
+              approveLeftBehindNotices[issue] = {
+                key: issue,
+                text: message || APPROVE_LAST_BEHIND_TEXT,
+              }
+            }
+          }
+          if (!open) {
+            if (
+              word === 'label-left-behind' &&
+              currentSnapshot !== null &&
+              !renderingSnapshot
+            ) {
+              renderCurrentSnapshot()
+            }
+            return
+          }
+          approveKey = issue
+          approveNotice = { text: message, state: tone, word: word, head: sentHead }
+          approveClearTimer()
+          approveConfirmReadyAt = 0
+          approveConfirmTimerFired = false
+          approveConfirmHead = null
+          approveConfirmFactsData = null
+          approveConfirmNode = null
+          approveFlow = 'idle'
+          if (word === 'label-left-behind') {
+            pendingFocus = 'approve-message|' + issue
+            pendingFocusInfo = null
+            refreshApproveView()
+            return
+          }
+          var reloadWords = [
+            'changed',
+            'unclear',
+            'wrong-pull-request',
+            'approved',
+            'already-approved',
+            'not-ready',
+            'head-mismatch',
+            'stale',
+          ]
+          var knownWords = [
+            'approved',
+            'already-approved',
+            'claim-busy',
+            'changed',
+            'label-left-behind',
+            'switch-off',
+            'unsupported',
+            'bot-merge-off',
+            'wrong-stage',
+            'wrong-pull-request',
+            'pull-request-merged',
+            'pull-request-closed',
+            'busy',
+            'not-ready',
+            'head-mismatch',
+            'stale',
+            'no-claim',
+            'ambiguous',
+            'unclear',
+          ]
+          var isUnclear = word === 'unclear' || knownWords.indexOf(word) === -1
+          pendingFocus = 'approve-message|' + issue
+          pendingFocusInfo = null
+          if (
+            (reloadWords.indexOf(word) !== -1 || isUnclear) &&
+            reviewKey === issue
+          ) {
+            reloadTicketDetails(issue)
+          } else {
+            refreshApproveView()
+          }
+        }
+
+        function sendApprove(issue, head) {
+          if (currentOptions && currentOptions.demo === true) {
+            approveFlow = 'idle'
+            approveConfirmHead = null
+            approveConfirmFactsData = null
+            approveNotice = { text: 'Sample data (demo mode)', state: null }
+            announceSession('Sample data (demo mode)')
+            refreshApproveView()
+            return
+          }
+          if (approveIsText(issue) && Object.prototype.hasOwnProperty.call(approveLastAnswers, issue)) {
+            delete approveLastAnswers[issue]
+          }
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request(
+              'approve.run',
+              { issue: issue, head: head },
+              { timeoutMs: 180000 },
+            )
+          } catch (error) {
+            handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (!approveIsObject(result) || !approveIsText(result.state)) {
+                handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+                return
+              }
+              if (approveIsText(result.issue) && result.issue !== issue) return
+              handleApproveAnswer(result, issue, head)
+            })
+            .catch(function () {
+              handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+            })
+        }
+
+        function approveCancelOrEscape(event) {
+          if (event && event.key === 'Escape') {
+            if (event.preventDefault) event.preventDefault()
+            if (approveFlow === 'confirming') closeApproveConfirm(true)
+          }
+        }
+
+        function approveConfirmKeydown(event) {
+          if (event && event.repeat === true) return
+          if (event && event.key === 'Escape') {
+            if (event.preventDefault) event.preventDefault()
+            if (approveFlow === 'confirming') closeApproveConfirm(true)
+          }
+        }
+
+        function approveButtonKeydown(event, action) {
+          if (!event) return
+          if (event.repeat === true) {
+            if (event.preventDefault) event.preventDefault()
+            return
+          }
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            if (event.preventDefault) event.preventDefault()
+            action()
+          }
+        }
+
+        function approveMergeWordNode(text, className, ticket) {
+          if (text !== 'Approve the merge') return el('span', className, text)
+          var button = el('button', className + ' approve-merge-button', text)
+          button.type = 'button'
+          if (ticket && approveIsText(ticket.key)) {
+            var focusId = 'card-approve|' + ticket.key
+            if (ticket.inMergeLine === true) {
+              var mergeRepositoryKey =
+                ticket.mergeRepository === null || ticket.mergeRepository === undefined
+                  ? 'unknown'
+                  : ticket.mergeRepository
+              var mergePrNumber =
+                ticket.mergePr !== null && ticket.mergePr !== undefined
+                  ? ticket.mergePr
+                  : ticket.prNumber !== null && ticket.prNumber !== undefined
+                    ? ticket.prNumber
+                    : 'none'
+              focusId =
+                'merge-approve|' +
+                ticket.key +
+                '|' +
+                mergeRepositoryKey +
+                '|' +
+                String(mergePrNumber)
+            }
+            button.setAttribute('data-focus-id', focusId)
+            markFocusControl(button, 'button')
+            var openReview = function () {
+              chooseTicket(
+                ticket.key,
+                'title|' + ticket.key,
+                focusInfoFromNode(button, focusId),
+                'review-heading|' + ticket.key,
+              )
+            }
+            button.addEventListener('click', openReview)
+            button.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, openReview)
+            })
+          }
+          return button
+        }
+
+        function moveFocusToReview(key) {
+          if (!approveIsText(key)) return
+          var target = findFocusTarget(content, 'review-heading|' + key)
+          if (target && typeof target.focus === 'function') {
+            target.focus()
+            bringFocusIntoView(target)
+          }
+        }
+
+        function renderApprove(ticket, snapshot) {
+          var key = ticket.key
+          initializeApproveForTicket(key)
+          var localAnswer = reviewLocalAnswer()
+          var remoteAnswer = reviewRemoteAnswerData()
+          approveSyncKeptAnswer(key, remoteAnswer)
+          var availability = approveAvailabilityFor(ticket, snapshot)
+          if (
+            currentOptions &&
+            currentOptions.demo === true &&
+            currentOptions.demoState === 'approve-confirm' &&
+            key === 'ZZ-102' &&
+            approveFlow === 'idle' &&
+            approveKey === key &&
+            !approveDemoOpened &&
+            !approveNotice &&
+            availability.available === true
+          ) {
+            approveDemoOpened = true
+            startApproveConfirmState(
+              key,
+              availability.headSha,
+              approveConfirmFacts(ticket, localAnswer, remoteAnswer),
+            )
+            pendingFocus = 'approve-confirm-heading|' + key
+            pendingFocusInfo = null
+          }
+          if (
+            approveFocusAfterRead === key &&
+            availability.reason !== 'Reading the details...'
+          ) {
+            approveFocusAfterRead = null
+            if (availability.available === true && approveFlow === 'idle') {
+              pendingFocus = 'approve|' + key
+              pendingFocusInfo = null
+            } else if (approveNotice && approveIsText(approveNotice.text)) {
+              pendingFocus = 'approve-message|' + key
+              pendingFocusInfo = null
+            } else if (availability.available !== true) {
+              pendingFocus = 'approve-reason|' + key
+              pendingFocusInfo = null
+            }
+          }
+          var section = el('section', 'approve')
+          section.setAttribute('data-approve', key)
+          section.addEventListener('keydown', approveConfirmKeydown)
+          var title = el('h3', 'approve-title', 'Approve')
+          section.appendChild(title)
+
+          var actions = el('div', 'approve-actions')
+          if (availability.available === true) {
+            var approveButton = el('button', 'approve-button', 'Approve')
+            approveButton.type = 'button'
+            approveButton.setAttribute('data-focus-id', 'approve|' + key)
+            approveButton.hidden = approveFlow !== 'idle'
+            if (approveFlow !== 'idle') approveButton.setAttribute('hidden', 'hidden')
+            var openConfirm = function () {
+              var facts = approveConfirmFacts(ticket, localAnswer, remoteAnswer)
+              openApproveConfirm(ticket, availability, facts)
+            }
+            approveButton.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              openConfirm()
+            })
+            approveButton.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, openConfirm)
+            })
+            actions.appendChild(approveButton)
+          } else if (approveFlow === 'idle') {
+            var reasonNode = el('p', 'approve-reason', availability.reason)
+            reasonNode.setAttribute('tabindex', '-1')
+            reasonNode.setAttribute('data-focus-id', 'approve-reason|' + key)
+            actions.appendChild(reasonNode)
+            if (availability.readAgain === true) {
+              var readAgain = el('button', 'approve-read-again', 'Read again')
+              readAgain.type = 'button'
+              readAgain.setAttribute('data-focus-id', 'approve-read-again|' + key)
+              markFocusControl(readAgain, 'button')
+              var readAgainAction = function () {
+                if (approveFlow === 'sending') return
+                approveFocusAfterRead = key
+                reloadTicketDetails(key)
+              }
+              readAgain.addEventListener('click', readAgainAction)
+              readAgain.addEventListener('keydown', function (event) {
+                approveButtonKeydown(event, readAgainAction)
+              })
+              actions.appendChild(readAgain)
+            }
+          }
+          section.appendChild(actions)
+
+          if (approveFlow === 'confirming' || approveFlow === 'sending') {
+            var confirmWrap = el('div', 'approve-confirm')
+            confirmWrap.addEventListener('keydown', approveConfirmKeydown)
+            var heading = el('h4', 'approve-confirm-title', 'Are you sure?')
+            heading.setAttribute('tabindex', '-1')
+            heading.setAttribute('data-focus-id', 'approve-confirm-heading|' + key)
+            heading.addEventListener('keydown', approveConfirmKeydown)
+            confirmWrap.appendChild(heading)
+            var factList = el('ul', 'approve-confirm-facts')
+            var factsList = Array.isArray(approveConfirmFactsData) ? approveConfirmFactsData : []
+            factsList.forEach(function (fact) {
+              var li = el('li', 'approve-confirm-fact')
+              li.appendChild(
+                el('span', 'approve-confirm-label', String(fact.label) + ': '),
+              )
+              li.appendChild(el('span', 'approve-confirm-value', String(fact.value)))
+              factList.appendChild(li)
+            })
+            confirmWrap.appendChild(factList)
+            var cancelButton = el('button', 'approve-cancel', 'Cancel')
+            cancelButton.type = 'button'
+            cancelButton.setAttribute('data-focus-id', 'approve-cancel|' + key)
+            markFocusControl(cancelButton, 'button')
+            if (approveFlow === 'sending') {
+              cancelButton.disabled = true
+              cancelButton.setAttribute('disabled', 'disabled')
+            }
+            var cancelAction = function () {
+              if (approveFlow !== 'confirming') return
+              closeApproveConfirm(true)
+            }
+            cancelButton.addEventListener('keydown', function (event) {
+              approveConfirmKeydown(event)
+              approveButtonKeydown(event, cancelAction)
+            })
+            cancelButton.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              cancelAction()
+            })
+            confirmWrap.appendChild(cancelButton)
+            var confirmButton = el('button', 'approve-confirm-button', 'Confirm')
+            confirmButton.type = 'button'
+            confirmButton.setAttribute('data-focus-id', 'approve-confirm-button|' + key)
+            markFocusControl(confirmButton, 'button')
+            var confirmReady =
+              approveFlow === 'confirming' &&
+              (approveConfirmTimerFired === true || nowMs() >= approveConfirmReadyAt)
+            confirmButton.disabled = !confirmReady
+            if (!confirmReady) confirmButton.setAttribute('disabled', 'disabled')
+            var confirmAction = function () {
+              if (approveFlow !== 'confirming') return
+              if (approveConfirmTimerFired !== true && nowMs() < approveConfirmReadyAt) return
+              confirmButton.disabled = true
+              confirmButton.setAttribute('disabled', 'disabled')
+              approveFlow = 'sending'
+              approveClearTimer()
+              announceSession(APPROVE_SENDING_TEXT)
+              pendingFocus = 'approve-sending|' + key
+              pendingFocusInfo = null
+              refreshApproveView()
+              sendApprove(key, approveConfirmHead)
+            }
+            confirmButton.addEventListener('keydown', function (event) {
+              approveConfirmKeydown(event)
+              approveButtonKeydown(event, confirmAction)
+            })
+            confirmButton.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              confirmAction()
+            })
+            confirmWrap.appendChild(confirmButton)
+            approveConfirmNode = confirmButton
+            section.appendChild(confirmWrap)
+          } else {
+            approveConfirmNode = null
+          }
+
+          if (approveFlow === 'sending') {
+            var sendingNode = el('p', 'approve-sending', APPROVE_SENDING_TEXT)
+            sendingNode.setAttribute('tabindex', '-1')
+            sendingNode.setAttribute('data-focus-id', 'approve-sending|' + key)
+            section.appendChild(sendingNode)
+          }
+
+          if (approveNotice && approveIsText(approveNotice.text)) {
+            var notice = el('p', 'approve-message', approveNotice.text)
+            if (approveNotice.state) notice.setAttribute('data-state', approveNotice.state)
+            notice.setAttribute('tabindex', '-1')
+            notice.setAttribute('data-focus-id', 'approve-message|' + key)
+            section.appendChild(notice)
+          }
+          return section
+        }
+
+        if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+          window.addEventListener('keydown', approveCancelOrEscape)
+        }
+        // END APPROVE
 
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
@@ -3300,6 +4528,21 @@
         var remoteToken = 0
         var remoteStatus = 'idle'
         var remoteData = null
+        var localReadAt = null
+        var remoteReadAt = null
+        var approveKey = null
+        var approveFlow = 'idle'
+        var approveNotice = null
+        var approveLastAnswers = {}
+        var approveLeftBehindNotices = {}
+        var approveFocusAfterRead = null
+        var approveConfirmHead = null
+        var approveConfirmFactsData = null
+        var approveConfirmReadyAt = 0
+        var approveConfirmTimer = null
+        var approveConfirmTimerFired = false
+        var approveConfirmNode = null
+        var approveDemoOpened = false
         var renderingSnapshot = false
 
         function nowMs() {
@@ -3402,8 +4645,72 @@
           repoFilterSelect.value = normalizedFilter
         }
 
+        function approveDismissFocusTarget() {
+          var controls = []
+          collectFocusControls(notices, controls)
+          for (var controlIndex = 0; controlIndex < controls.length; controlIndex += 1) {
+            var controlId = controls[controlIndex].getAttribute('data-focus-id')
+            if (isText(controlId) && controlId.indexOf('approve-left-behind-dismiss|') === 0) {
+              return controls[controlIndex]
+            }
+          }
+          if (isText(selectedKey)) {
+            var ticketTargets = [
+              'approve|' + selectedKey,
+              'approve-read-again|' + selectedKey,
+              'approve-reason|' + selectedKey,
+              'approve-message|' + selectedKey,
+              'back|' + selectedKey,
+            ]
+            for (var ticketIndex = 0; ticketIndex < ticketTargets.length; ticketIndex += 1) {
+              var ticketTarget = findFocusTarget(content, ticketTargets[ticketIndex])
+              if (ticketTarget && typeof ticketTarget.focus === 'function') return ticketTarget
+            }
+          }
+          var firstControl = firstControlFocusTarget(content)
+          if (firstControl) return firstControl
+          return firstExistingControlFocusTarget(content)
+        }
+
+        function dismissApproveLeftBehind(key) {
+          if (!approveIsText(key)) return
+          delete approveLeftBehindNotices[key]
+          var saved = approveIsObject(approveLastAnswers[key]) ? approveLastAnswers[key] : null
+          if (saved && saved.word === 'label-left-behind') delete approveLastAnswers[key]
+          var clearNotice =
+            approveKey === key && approveNotice && approveNotice.word === 'label-left-behind'
+          if (clearNotice) approveNotice = null
+          renderNotices(currentFreshness, currentModel)
+          if (clearNotice) refreshApproveView()
+          var target = approveDismissFocusTarget()
+          if (target && typeof target.focus === 'function') {
+            target.focus()
+            bringFocusIntoView(target)
+          }
+        }
+
+        function renderApproveLeftBehindNotices() {
+          Object.keys(approveLeftBehindNotices).forEach(function (key) {
+            var entry = approveLeftBehindNotices[key]
+            if (!entry || !approveIsText(entry.text)) return
+            var box = el('div', 'notice notice-approve-left-behind')
+            box.setAttribute('data-approve-left-behind', key)
+            box.appendChild(el('p', 'notice-title', 'Approval label left behind: ' + key))
+            box.appendChild(el('p', null, entry.text))
+            var dismiss = el('button', 'approve-left-behind-dismiss', 'Dismiss')
+            dismiss.type = 'button'
+            dismiss.setAttribute('data-focus-id', 'approve-left-behind-dismiss|' + key)
+            dismiss.addEventListener('click', function () {
+              dismissApproveLeftBehind(key)
+            })
+            box.appendChild(dismiss)
+            notices.appendChild(box)
+          })
+        }
+
         function renderNotices(freshness, model) {
           clear(notices)
+          renderApproveLeftBehindNotices()
           if (!freshness) return
 
           if (freshness.notInstalled && !freshness.snapshot) {
@@ -3605,13 +4912,16 @@
               ticket.mergeLineUnmatched === true ? null : boardWordForTicket(ticket),
             ).forEach(function (item) {
               top.appendChild(
-                el('span', item.fromTicket ? wordClass : 'status-word', item.text),
+                approveMergeWordNode(
+                  item.text,
+                  item.fromTicket ? wordClass : 'status-word',
+                  ticket,
+                ),
               )
             })
           } else {
-            top.appendChild(
-              el('span', wordClass, opts.board === true ? boardWordForTicket(ticket) : ticket.word),
-            )
+            var cardWord = opts.board === true ? boardWordForTicket(ticket) : ticket.word
+            top.appendChild(approveMergeWordNode(cardWord, wordClass, ticket))
           }
           if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
             top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
@@ -4444,7 +5754,22 @@
               ? ticket.ownerAction
               : 'Needs you'
             : 'Nothing needs you'
-          box.appendChild(el('p', 'owner-action', ownerText))
+          if (ownerText === 'Approve the merge') {
+            var ownerApprove = el('button', 'owner-action approve-merge-button', ownerText)
+            ownerApprove.type = 'button'
+            ownerApprove.setAttribute('data-focus-id', 'details-approve|' + ticket.key)
+            markFocusControl(ownerApprove, 'button')
+            var ownerAction = function () {
+              moveFocusToReview(ticket.key)
+            }
+            ownerApprove.addEventListener('click', ownerAction)
+            ownerApprove.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, ownerAction)
+            })
+            box.appendChild(ownerApprove)
+          } else {
+            box.appendChild(el('p', 'owner-action', ownerText))
+          }
           var links = el('div', 'detail-links')
           if (isText(ticket.issueUrl)) {
             links.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
@@ -4492,12 +5817,13 @@
           }
           updateReviewForTicket(ticket.key)
           container.appendChild(renderReview(ticket, snapshot))
+          container.appendChild(renderApprove(ticket, snapshot))
           updateSessionsForTicket(ticket.key)
           container.appendChild(renderSessions(ticket, snapshot))
           return container
         }
 
-        function chooseTicket(key, focusId, focusInfo) {
+        function chooseTicket(key, focusId, focusInfo, reviewFocus) {
           if (!isText(key)) return
           if (selectedKey !== key) discardTicketReads()
           selectedKey = key
@@ -4506,7 +5832,7 @@
             focusInfo && focusInfo.id === selectedFocusId
               ? focusInfo
               : focusInfoFromFocusId(selectedFocusId)
-          pendingFocus = 'back|' + key
+          pendingFocus = isText(reviewFocus) ? reviewFocus : 'back|' + key
           pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
@@ -4593,6 +5919,70 @@
               pr: '',
             }
           }
+          if (focusId.indexOf('review-heading|') === 0) {
+            return {
+              id: focusId,
+              kind: 'heading',
+              key: focusId.slice('review-heading|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('merge-approve|') === 0) {
+            var approveParts = focusId.slice('merge-approve|'.length).split('|')
+            return {
+              id: focusId,
+              kind: 'button',
+              key: approveParts[0] || '',
+              repository: approveParts[1] === 'unknown' ? '' : approveParts[1] || '',
+              pr: approveParts[2] === 'none' ? '' : approveParts[2] || '',
+            }
+          }
+          if (focusId.indexOf('approve-confirm-heading|') === 0) {
+            return {
+              id: focusId,
+              kind: 'heading',
+              key: focusId.slice('approve-confirm-heading|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          var approveButtonPrefixes = [
+            'approve|',
+            'approve-cancel|',
+            'approve-confirm-button|',
+            'approve-read-again|',
+            'card-approve|',
+            'details-approve|',
+            'approve-left-behind-dismiss|',
+          ]
+          for (var approveButtonIndex = 0; approveButtonIndex < approveButtonPrefixes.length; approveButtonIndex += 1) {
+            var approveButtonPrefix = approveButtonPrefixes[approveButtonIndex]
+            if (focusId.indexOf(approveButtonPrefix) !== 0) continue
+            return {
+              id: focusId,
+              kind: 'button',
+              key: focusId.slice(approveButtonPrefix.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          var approveMessagePrefixes = [
+            'approve-message|',
+            'approve-reason|',
+            'approve-sending|',
+          ]
+          for (var approveMessageIndex = 0; approveMessageIndex < approveMessagePrefixes.length; approveMessageIndex += 1) {
+            var approveMessagePrefix = approveMessagePrefixes[approveMessageIndex]
+            if (focusId.indexOf(approveMessagePrefix) !== 0) continue
+            return {
+              id: focusId,
+              kind: 'message',
+              key: focusId.slice(approveMessagePrefix.length),
+              repository: '',
+              pr: '',
+            }
+          }
           return null
         }
 
@@ -4618,7 +6008,7 @@
           if (!active || typeof active.getAttribute !== 'function') return null
           var node = active
           while (node) {
-            if (node === content) {
+            if (node === content || node === notices) {
               var focusId = active.getAttribute('data-focus-id')
               if (!isText(focusId)) return null
               return focusInfoFromNode(active, focusId)
@@ -5031,9 +6421,15 @@
               surface === 'panel',
             )
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
+              var demoConfirmHeading =
+                currentOptions &&
+                currentOptions.demo === true &&
+                currentOptions.demoState === 'approve-confirm' &&
+                requested.indexOf('approve-confirm-heading|') === 0
               if (
-                surface === 'editor' &&
-                (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0)
+                demoConfirmHeading ||
+                (surface === 'editor' &&
+                  (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0))
               ) {
                 pendingTarget.focus({ preventScroll: true })
               } else {
@@ -5049,6 +6445,14 @@
               savedFocus,
               surface === 'panel',
             )
+            if (!focusTarget) {
+              focusTarget = findFocusTargetWithFallback(
+                notices,
+                savedFocus.id,
+                savedFocus,
+                false,
+              )
+            }
             if (focusTarget && typeof focusTarget.focus === 'function') {
               focusTarget.focus({ preventScroll: true })
             }
@@ -5217,7 +6621,8 @@
         var DEMO_SNAPSHOT = {
           schemaVersion: 1,
           generatedAt: '2026-01-15T10:00:00Z',
-          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line'],
+          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'owner-approve'],
+          actions: { approve: true },
           factory: { enabled: true, templateCommit: 'abc123def456' },
           limits: {
             slots: 4,
@@ -5666,6 +7071,11 @@
             mergeEmpty.mergeLine = []
             return mergeEmpty
           }
+          if (state === 'approve-off') {
+            var approveOff = demoSnapshotClone()
+            approveOff.actions = { approve: false }
+            return approveOff
+          }
           return demoSnapshotClone()
         }
 
@@ -5854,6 +7264,102 @@
                 ],
                 threadsOmitted: 0,
                 unresolvedThreads: 1,
+              },
+            },
+          },
+          'ZZ-102': {
+            local: {
+              state: 'ok',
+              issue: 'ZZ-102',
+              factoryFilesOk: true,
+              prNumber: 43,
+              review: {
+                pr: 43,
+                stopped: false,
+                rounds: [
+                  {
+                    round: 1,
+                    verdict: 'approved',
+                    head: 'abcdef0123456789abcdef0123456789abcdef01',
+                    at: '2026-01-15T09:50:00Z',
+                    count: 1,
+                    blocking: 0,
+                    new: 1,
+                    repeated: 0,
+                  },
+                ],
+                roundsOmitted: 0,
+                findings: [
+                  {
+                    id: 'F1',
+                    blocking: false,
+                    status: 'open',
+                    text: 'Tidy the footer spacing',
+                    textShortened: false,
+                    answer: null,
+                    answerShortened: false,
+                    note: null,
+                    noteShortened: false,
+                    firstRound: 1,
+                    lastRound: 1,
+                  },
+                  {
+                    id: 'F2',
+                    blocking: false,
+                    status: 'closed',
+                    text: 'Keep the link label short',
+                    textShortened: false,
+                    answer: 'fixed - shortened the label',
+                    answerShortened: false,
+                    note: null,
+                    noteShortened: false,
+                    firstRound: 1,
+                    lastRound: 1,
+                  },
+                ],
+                findingsOmitted: 0,
+              },
+            },
+            remote: {
+              state: 'ok',
+              issue: 'ZZ-102',
+              forgeOk: true,
+              approval: { ready: true, reason: null, headMatches: true },
+              pullRequest: {
+                number: 43,
+                state: 'open',
+                headSha: 'abcdef0123456789abcdef0123456789abcdef01',
+                headShaShort: 'abcdef012345',
+              },
+              remote: {
+                pullRequest: {
+                  number: 43,
+                  state: 'open',
+                  headSha: 'abcdef0123456789abcdef0123456789abcdef01',
+                  headShaShort: 'abcdef012345',
+                },
+                diff: { files: 4, additions: 31, deletions: 9 },
+                checks: [
+                  { name: 'build', state: 'pass', at: '2026-01-15T09:30:00Z' },
+                  { name: 'unit', state: 'pass', at: '2026-01-15T09:32:00Z' },
+                ],
+                checksOmitted: 0,
+                checksSummary: 'passing',
+                threads: [
+                  {
+                    author: 'reviewer',
+                    authorIsBot: false,
+                    path: 'src/footer.js',
+                    line: 18,
+                    body: 'Please keep the footer link readable',
+                    bodyShortened: false,
+                    replyCount: 0,
+                    repliesOk: true,
+                  },
+                ],
+                threadsOmitted: 0,
+                unresolvedThreads: 2,
+                approval: { ready: true, reason: null, headMatches: true },
               },
             },
           },

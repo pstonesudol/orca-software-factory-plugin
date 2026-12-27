@@ -137,6 +137,7 @@ test('ticket detail shapes into exactly the allow-listed keys', () => {
       ],
       threadsOmitted: 1,
       unresolvedThreads: 2,
+      approval: { ready: false, reason: null, headMatches: true },
     },
     sources: [
       { name: 'factory-files', state: 'ok' },
@@ -197,14 +198,13 @@ test('unknown fields and hostile text never reach the page', () => {
     'rawLog',
     'url',
     'approvalLabel',
-    'approval',
-    'approvalLabel',
     'secret',
     'secretField',
     'whyMissed',
   ]) {
     assert.equal(keys.has(forbidden), false, `leaked key ${forbidden}`)
   }
+  assert.deepEqual(Object.keys(shaped.remote.approval).sort(), ['headMatches', 'ready', 'reason'])
 })
 
 test('sessions are capped at 20 and bad fields become null', () => {
