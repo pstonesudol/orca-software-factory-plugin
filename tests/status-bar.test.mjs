@@ -293,3 +293,130 @@ test('hostile payload stays within text and tooltip limits', () => {
   assert.ok(longReason.tooltip.length <= 256)
   assert.equal(longReason.text, 'Factory status unavailable')
 })
+
+test('the owner count comes from ownerNeeds when present, not from claims alone', () => {
+  const item = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        claims: [{ issue: 'ZZ-101', needsOwner: false }],
+        ownerNeeds: {
+          state: 'ok',
+          count: 3,
+          countKnown: true,
+          byIssue: {},
+          unlinked: [],
+          orphanIssues: [],
+        },
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(item.text, 'Factory 2/4, 3 need you')
+  assert.equal(item.tone, 'warning')
+  assert.equal(item.tooltip, `Software Factory status read at ${READ_AT}`)
+})
+
+test('an unreadable questions list says at least and explains in the tooltip', () => {
+  const item = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        limits: { slotsUsed: 9, slots: 10 },
+        claims: [
+          { issue: 'ZZ-101', needsOwner: true },
+          { issue: 'ZZ-102', needsOwner: true },
+        ],
+        ownerNeeds: {
+          state: 'unreadable',
+          count: 2,
+          countKnown: true,
+          byIssue: {},
+          unlinked: [],
+          orphanIssues: [],
+        },
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(item.text, 'Factory 9/10, at least 2 need you')
+  assert.equal(item.tone, 'warning')
+  assert.match(item.tooltip, /questions could not be read/i)
+
+  const one = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        ownerNeeds: {
+          state: 'unreadable',
+          count: 1,
+          countKnown: true,
+          byIssue: {},
+          unlinked: [],
+          orphanIssues: [],
+        },
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(one.text, 'Factory 2/4, at least 1 needs you')
+})
+
+test('an unsupported questions factory keeps the count wording and says so in the tooltip', () => {
+  const item = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        ownerNeeds: {
+          state: 'unsupported',
+          count: 1,
+          countKnown: true,
+          byIssue: {},
+          unlinked: [],
+          orphanIssues: [],
+        },
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(item.text, 'Factory 2/4, 1 needs you')
+  assert.equal(item.tone, 'warning')
+  assert.match(item.tooltip, /questions are not counted/i)
+})
+
+test('an unknown owner count keeps the incomplete wording and new long texts stay capped', () => {
+  const unknown = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        ownerNeeds: {
+          state: 'ok',
+          count: 0,
+          countKnown: false,
+          byIssue: {},
+          unlinked: [],
+          orphanIssues: [],
+        },
+      }),
+    }),
+    NOW,
+  )
+  assert.equal(unknown.text, 'Factory status incomplete')
+  assert.doesNotMatch(unknown.text, /\d/)
+
+  const capped = statusBarItemFor(
+    payload({
+      snapshot: snapshot({
+        limits: { slotsUsed: Number.MAX_SAFE_INTEGER, slots: Number.MAX_SAFE_INTEGER },
+        ownerNeeds: {
+          state: 'unreadable',
+          count: Number.MAX_SAFE_INTEGER,
+          countKnown: true,
+          byIssue: {},
+          unlinked: [],
+          orphanIssues: [],
+        },
+      }),
+      readAt: 'r'.repeat(1000),
+    }),
+    NOW,
+  )
+  assert.ok(capped.text.length <= 64)
+  assert.ok(capped.tooltip.length <= 256)
+  assert.equal(capped.text, 'Factory 9007199254740991/9007199254740991, at least 900719925474')
+})

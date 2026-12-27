@@ -54,9 +54,11 @@ const SWEEP_NAMES = [
   'score-summary-sweep',
 ]
 
-const FEATURE_NAMES = ['ticket-detail', 'ticket-detail-remote', 'merge-line']
+const FEATURE_NAMES = ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions']
 const MERGE_LINE_STATUSES = ['waiting', 'merging']
 const MERGE_LINE_MAX = 200
+const QUESTIONS_MAX = 100
+const BOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -230,6 +232,12 @@ export function smallInt(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null
 }
 
+export function botId(value) {
+  if (unsafeString(value)) return null
+  if (value.includes('..')) return null
+  return BOT_ID.test(value) ? value : null
+}
+
 export function enumOf(list) {
   const allowed = new Set(list)
   return (value) => {
@@ -343,6 +351,29 @@ function shapeMergeLine(raw) {
   return line
 }
 
+function shapeQuestions(raw) {
+  if (!Array.isArray(raw.questions)) return null
+  if (raw.questions.length > QUESTIONS_MAX) return null
+  const questions = []
+  for (const item of raw.questions) {
+    if (!isPlainObject(item)) return null
+    const id = botId(item.botId)
+    if (id === null) return null
+    if (!Number.isSafeInteger(item.number) || item.number < 1) return null
+    if (!Number.isSafeInteger(item.askCount) || item.askCount < 1) return null
+    questions.push({
+      botId: id,
+      number: item.number,
+      title: text(item.title, 200),
+      text: text(item.text, 500),
+      askCount: item.askCount,
+      issue: issueKey(item.issue),
+      since: isoTimestamp(item.since),
+    })
+  }
+  return questions
+}
+
 export function shapeStatus(raw) {
   if (!isPlainObject(raw) || raw.schemaVersion !== 1) return null
 
@@ -364,7 +395,7 @@ export function shapeStatus(raw) {
   const sweepName = enumOf(SWEEP_NAMES)
   const sweepStatus = enumOf(['ok', 'failed', 'running', 'skipped'])
   const recentType = enumOf(['worker_start', 'merged', 'action'])
-  const sourceName = enumOf(['factory-files', 'orca', 'linear', 'forge'])
+  const sourceName = enumOf(['factory-files', 'orca', 'orca-questions', 'linear', 'forge'])
   const sourceState = enumOf(['ok', 'failed', 'not-requested'])
 
   const factoryRaw = isPlainObject(raw.factory) ? raw.factory : {}
@@ -494,6 +525,7 @@ export function shapeStatus(raw) {
     generatedAt: isoTimestamp(raw.generatedAt),
     features,
     mergeLine: shapeMergeLine(raw),
+    questions: shapeQuestions(raw),
     factory,
     limits,
     repositories,

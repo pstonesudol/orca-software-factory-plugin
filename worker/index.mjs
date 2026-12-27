@@ -2,7 +2,10 @@
 // at a time and holds the last good snapshot in memory only.
 
 import { openTicketWorkspace } from './open-workspace.mjs'
+import { runOpenCard } from './open-card.mjs'
 import { runOpenTab } from './open-tab.mjs'
+import { ownerNeedsFor } from './owner-needs.mjs'
+import { botId as checkedBotId } from './shape.mjs'
 import { runTicketDetail } from './run-detail.mjs'
 import { runStatus } from './run-status.mjs'
 import { statusBarItemFor } from './status-bar.mjs'
@@ -41,7 +44,17 @@ let timerSet = false
 let shutdownActive = null
 
 function isCompleteSnapshot(snapshot) {
-  return LIST_FIELDS.every((key) => Array.isArray(snapshot[key]))
+  if (!LIST_FIELDS.every((key) => Array.isArray(snapshot[key]))) return false
+  return (
+    snapshot.questions === undefined ||
+    snapshot.questions === null ||
+    Array.isArray(snapshot.questions)
+  )
+}
+
+function withOwnerNeeds(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null
+  return { ...snapshot, ownerNeeds: ownerNeedsFor(snapshot) }
 }
 
 export default function activate(orca, deps = {}) {
@@ -66,13 +79,14 @@ export default function activate(orca, deps = {}) {
   }
 
   function buildPayload() {
+    const live = state.state === 'ok' ? titles.apply(state.shaped) : null
     return {
       state: state.state,
       reason: state.reason,
       readAt: state.readAt,
-      snapshot: state.state === 'ok' ? titles.apply(state.shaped) : null,
+      snapshot: live ? withOwnerNeeds(live) : null,
       lastGood: state.lastGood
-        ? { snapshot: titles.apply(state.lastGood.shaped), readAt: state.lastGood.readAt }
+        ? { snapshot: withOwnerNeeds(titles.apply(state.lastGood.shaped)), readAt: state.lastGood.readAt }
         : null,
     }
   }
@@ -629,6 +643,81 @@ export default function activate(orca, deps = {}) {
     return answer
   }
 
+  const CARD_STATES = [
+    'sent',
+    'refused',
+    'missing-command',
+    'timed-out',
+    'not-listed',
+    'unsupported',
+    'unavailable',
+  ]
+  const runCard = (input) =>
+    typeof deps.runCard === 'function' ? deps.runCard(input, deps) : runOpenCard(input, deps)
+  let cardInFlight = null
+
+  function logCardOpen(state) {
+    try {
+      orca.log(`card open ${state}`)
+    } catch {
+      // Logging must never break a card open request.
+    }
+  }
+
+  function openCardRequest(input) {
+    const keys = isPlainObject(input) ? Object.keys(input) : []
+    const valid =
+      isPlainObject(input) &&
+      keys.length === 2 &&
+      Object.prototype.hasOwnProperty.call(input, 'botId') &&
+      Object.prototype.hasOwnProperty.call(input, 'number') &&
+      checkedBotId(input.botId) !== null &&
+      Number.isSafeInteger(input.number) &&
+      input.number > 0
+    let immediate = null
+    if (!valid) {
+      immediate = 'unavailable'
+    } else {
+      const snapshot = snapshotForClaims()
+      if (!snapshot) {
+        immediate = 'unavailable'
+      } else if (!hasFeature(snapshot, 'questions')) {
+        immediate = 'unsupported'
+      } else {
+        const questions = Array.isArray(snapshot.questions) ? snapshot.questions : []
+        const row = questions.find(
+          (question) =>
+            question &&
+            question.botId === input.botId &&
+            question.number === input.number,
+        )
+        if (!row) immediate = 'not-listed'
+      }
+    }
+    if (immediate !== null) {
+      logCardOpen(immediate)
+      return Promise.resolve({ state: immediate })
+    }
+    if (cardInFlight) return cardInFlight
+    const request = { botId: input.botId, number: input.number }
+    cardInFlight = Promise.resolve()
+      .then(() => runCard(request))
+      .then((result) => {
+        const candidate = result && typeof result === 'object' ? result.state : null
+        const answer = CARD_STATES.includes(candidate) ? candidate : 'unavailable'
+        logCardOpen(answer)
+        return { state: answer }
+      })
+      .catch(() => {
+        logCardOpen('unavailable')
+        return { state: 'unavailable' }
+      })
+      .finally(() => {
+        cardInFlight = null
+      })
+    return cardInFlight
+  }
+
   const runTab = deps.runTab ?? runOpenTab
   let tabInFlight = null
   function openWideTab() {
@@ -661,6 +750,7 @@ export default function activate(orca, deps = {}) {
     return surface === 'editor' ? 'editor' : 'panel'
   })
   orca.panels.handle('tab.open', () => openWideTab())
+  orca.panels.handle('card.open', (input) => openCardRequest(input))
   orca.panels.handle('sessions.read', (input) => readSessions(input))
   orca.panels.handle('session.open', (input) => openSession(input))
   orca.panels.handle('review.read', (input) => readReview(input))
