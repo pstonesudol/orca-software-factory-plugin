@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -9,6 +9,7 @@ import { compareStatusExamples } from '../scripts/check-status-examples.mjs'
 
 const copyDir = fileURLToPath(new URL('../tests/fixtures/status-examples', import.meta.url))
 const scriptPath = fileURLToPath(new URL('../scripts/check-status-examples.mjs', import.meta.url))
+const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
 function tempFactory(t) {
   const root = mkdtempSync(join(tmpdir(), 'status-examples-'))
@@ -18,9 +19,9 @@ function tempFactory(t) {
   return { root, examplesDir }
 }
 
-function runCli(args) {
+function runCli(args, script = scriptPath) {
   try {
-    const stdout = execFileSync(process.execPath, [scriptPath, ...args], { encoding: 'utf8' })
+    const stdout = execFileSync(process.execPath, [script, ...args], { encoding: 'utf8' })
     return { status: 0, stdout, stderr: '' }
   } catch (error) {
     return {
@@ -101,4 +102,34 @@ test('the command exits 2 for a folder that does not exist', (t) => {
   const result = runCli([missing])
   assert.equal(result.status, 2)
   assert.ok(result.stderr.length > 0)
+})
+
+test('the command exits 2 for an existing folder without status examples', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'status-examples-empty-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const result = runCli([root])
+  assert.equal(result.status, 2)
+  assert.ok(result.stderr.length > 0)
+})
+
+test('the command works through a symlinked path to the repository', (t) => {
+  const { root, examplesDir } = tempFactory(t)
+  const linkParent = mkdtempSync(join(tmpdir(), 'status-examples-link-'))
+  t.after(() => rmSync(linkParent, { recursive: true, force: true }))
+  const link = join(linkParent, 'repo')
+  symlinkSync(repoRoot, link, 'dir')
+  const linkedScript = join(link, 'scripts', 'check-status-examples.mjs')
+
+  const noArg = runCli([], linkedScript)
+  assert.equal(noArg.status, 2)
+  assert.ok(noArg.stderr.length > 0)
+
+  const match = runCli([root], linkedScript)
+  assert.equal(match.status, 0)
+  assert.equal(match.stdout.trim(), 'Status examples match.')
+
+  unlinkSync(join(examplesDir, 'at-risk.json'))
+  const differ = runCli([root], linkedScript)
+  assert.equal(differ.status, 1)
+  assert.equal(differ.stdout, 'extra at-risk.json\n')
 })

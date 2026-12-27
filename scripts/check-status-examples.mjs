@@ -3,7 +3,7 @@
 // Compares docs/status-examples/ in the factory folder with tests/fixtures/status-examples/
 // byte for byte. Non-recursive; entries that are not regular files are ignored.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -50,7 +50,16 @@ function isDirectory(path) {
   }
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+function realPathOrNull(path) {
+  try {
+    return realpathSync(path)
+  } catch {
+    return null
+  }
+}
+
+const invokedPath = process.argv[1] ? realPathOrNull(process.argv[1]) : null
+const isMain = invokedPath !== null && invokedPath === realPathOrNull(fileURLToPath(import.meta.url))
 if (isMain) {
   const arg = process.argv[2]
   if (arg === undefined || arg.length === 0) {

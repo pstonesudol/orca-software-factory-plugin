@@ -134,8 +134,10 @@ test('every copied status example shapes and renders in the panel', async (t) =>
   for (const name of sampleNames) {
     await t.test(name, async () => {
       const raw = JSON.parse(readFileSync(new URL(name, copyDir), 'utf8'))
+      assert.ok(Array.isArray(raw.claims), `${name} has a claims array`)
       const shaped = shapeStatus(raw)
       assert.ok(shaped !== null, `${name} shapes into a snapshot`)
+      assert.equal(shaped.claims.length, raw.claims.length, `${name} keeps every raw claim`)
       assert.equal(typeof shaped.generatedAt, 'string')
       const { dom } = await renderSample(shaped)
 
