@@ -6150,6 +6150,66 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   )
 })
 
+test('boards with unreadable claims still render question notes and readable question cards', async () => {
+  const withQuestion = withOwnerQuestions(
+    baseSnapshot({
+      claims: null,
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [
+      questionRow({ number: 1, issue: null, title: 'Waiting question', text: 'Still waiting?' }),
+    ],
+  )
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(withQuestion), surface })
+    assert.match(page.dom.content.textContent, /Tickets unavailable/)
+    assert.match(page.dom.content.textContent, /Still waiting\?/)
+    assert.match(page.dom.content.textContent, /Waiting question/)
+    if (surface === 'panel') resizePanelWidth(page, 700)
+    const card = cardByKey(page.dom.content, 'Unknown')
+    assert.ok(card)
+    assert.ok(elements(card).some((node) => hasClass(node, 'question-open')))
+    const section = elements(page.dom.content).find((node) =>
+      hasClass(node, 'question-section'),
+    )
+    assert.ok(section)
+    assert.doesNotMatch(page.dom.content.textContent, /\bNo questions\b/i)
+    const columns = boardColumns(page.dom.content)
+    assert.deepEqual(
+      columns.map((column) => column.getAttribute('data-column')),
+      ['merging'],
+    )
+  }
+
+  for (const mergeLine of [null, []]) {
+    const unreadableQuestions = withOwnerQuestions(
+      baseSnapshot({
+        claims: null,
+        ownerQueue: [],
+        ...(mergeLine === null ? { mergeLine: null } : { mergeLine }),
+      }),
+      null,
+    )
+    for (const surface of ['panel', 'editor']) {
+      const page = await startPanel({ payload: okPayload(unreadableQuestions), surface })
+      if (surface === 'panel') resizePanelWidth(page, 700)
+      assert.match(page.dom.content.textContent, /Tickets unavailable/)
+      assert.match(page.dom.content.textContent, /Questions could not be read/)
+      assert.doesNotMatch(page.dom.content.textContent, /\bNo questions\b/i)
+      assert.doesNotMatch(page.dom.content.textContent, /\bNo tickets\b/)
+      const section = elements(page.dom.content).find((node) =>
+        hasClass(node, 'question-section'),
+      )
+      assert.ok(section)
+      if (surface === 'editor') {
+        assert.match(page.dom.content.textContent, /Tickets unavailable/)
+        if (mergeLine === null) assert.equal(boardIn(page.dom.content), undefined)
+      }
+    }
+  }
+})
+
 test('the side panel keeps its list words and shows no Needs the owner note', async () => {
   const snapshot = baseSnapshot({
     claims: [

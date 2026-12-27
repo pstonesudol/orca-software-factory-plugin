@@ -5904,6 +5904,48 @@
           if (changed && currentSnapshot !== null) renderCurrentSnapshot()
         }
 
+        function renderQuestionSectionUnavailable(target, model, prAllowedHosts, stale) {
+          if (!model || model.ownerNeedsPresent !== true) return
+          var questionTickets = []
+          ;(model.groups || []).forEach(function (group) {
+            if (!group || group.key !== 'needs-you') return
+            ;(group.tickets || []).forEach(function (ticket) {
+              if (ticket && Array.isArray(ticket.questions) && ticket.questions.length > 0) {
+                questionTickets.push(ticket)
+              }
+            })
+          })
+          if (
+            questionTickets.length === 0 &&
+            model.questionsState !== 'unreadable' &&
+            model.questionsState !== 'unsupported' &&
+            !(model.questionsHidden > 0)
+          ) {
+            return
+          }
+          var section = el('section', 'question-section group-needs-you')
+          section.setAttribute('data-question-section', '')
+          var headingRow = el('div', 'group-heading-row')
+          var heading = el('h2', 'group-heading tone-owner', 'Needs you')
+          heading.setAttribute('tabindex', '-1')
+          heading.setAttribute('data-focus-id', 'group-heading|needs-you')
+          heading.setAttribute('data-focus-heading', '')
+          headingRow.appendChild(heading)
+          section.appendChild(headingRow)
+          renderQuestionNotes(section, model)
+          if (questionTickets.length > 0) {
+            section.appendChild(
+              renderTicketList(
+                { key: 'needs-you', title: 'Needs you', tone: 'owner', tickets: questionTickets },
+                prAllowedHosts,
+                stale,
+                { board: true },
+              ),
+            )
+          }
+          target.appendChild(section)
+        }
+
         function renderBoardInto(target, model, prAllowedHosts, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
@@ -5916,6 +5958,7 @@
               )
               target.appendChild(ownerQueueUnavailableWithClaims)
             }
+            renderQuestionSectionUnavailable(target, model, prAllowedHosts, stale)
             if (!(model.mergeLine && model.mergeLine.readable === true)) {
               renderOwnerQueueUnshownNote(target, model)
               return null
