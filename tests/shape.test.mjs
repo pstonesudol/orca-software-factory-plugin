@@ -770,6 +770,84 @@ test('reviewText hides private roots after letters, digits, dots and network pat
   }
 })
 
+test('reviewText drops file and URL schemes glued to marker characters but keeps Dockerfile prose', () => {
+  const blocked = [
+    '-file:/data/secrets/key.pem',
+    '+file:/data/secrets/key.pem',
+    '-file://nas01/share/key.pem',
+    'log.file:/data/app.log',
+    '+https://internal.example/x',
+    '-https://internal.example/x',
+    '+http://internal.example/x',
+    '-http://internal.example/x',
+    '://nas01/share/secret.txt',
+  ]
+  for (const value of blocked) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  for (const value of ['Dockerfile: pin the base image', 'Dockerfile: copy the app']) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText hides every hidden kind directly after each marker character', () => {
+  const markers = [
+    '+',
+    '-',
+    '++',
+    '--',
+    '.',
+    '_',
+    '*',
+    '`',
+    '(',
+    '[',
+    '{',
+    '<',
+    '>',
+    '=',
+    ',',
+    ';',
+    ':',
+    '|',
+    '"',
+    "'",
+    '@',
+    '#',
+    '\\',
+  ]
+  const hidden = [
+    '/Users/alex/secret.txt',
+    '/home/alex/x',
+    '/private/tmp/x',
+    '/var/log/x',
+    '/tmp/x',
+    '/Volumes/Work/key.pem',
+    '/root/.ssh/id_rsa',
+    '/etc/passwd',
+    '/opt/x',
+    '/usr/local/x',
+    '/mnt/x',
+    '/srv/x',
+    '~/secret/file',
+    'file:/data/secrets/key.pem',
+    'http://internal.example/x',
+    'https://internal.example/x',
+    'C:\\Users\\x',
+    '\\\\nas01\\share\\key.pem',
+    '//nas01/share/secret.txt',
+  ]
+  for (const marker of markers) {
+    for (const example of hidden) {
+      // A dot before a non-Users root makes a relative path like ./home/x, which
+      // is kept like the other relative paths, so . + root is not expected null.
+      if (marker === '.' && example.startsWith('/') && !example.startsWith('/Users/')) continue
+      const value = marker + example
+      assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+    }
+  }
+})
+
 test('reviewText cleans and limits text like text()', () => {
   assert.equal(reviewText('line one\nline two', 200), 'line one line two')
   assert.equal(reviewText('line one\tline two', 200), 'line one line two')
