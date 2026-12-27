@@ -76,9 +76,9 @@ function hasUnsafePath(value) {
 
 const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\//
 const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9+.-])file:\//i
-const REVIEW_ROOT = /\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
+const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
 const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9:])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
-const REVIEW_WINDOWS_UNC = /\\{2,}[A-Za-z0-9._$-]{2,}\\+[A-Za-z0-9_$]/
+const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]{2,}\\+[A-Za-z0-9_$]/
 const OPENING = /^["'`(<{*]+/
 const API_ROUTE = /^\/api(?:\/[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
@@ -96,9 +96,12 @@ export function hasLocalRoot(value) {
   if (value.includes('/Users/')) return true
   if (REVIEW_NETWORK_PATH.test(value) || REVIEW_WINDOWS_UNC.test(value)) return true
   for (const token of value.split(/\s+/)) {
-    for (const match of token.matchAll(REVIEW_ROOT)) {
-      if (match[0].startsWith('//') || !continuesSafePath(token.slice(0, match.index))) return true
-    }
+    const matches = [...token.matchAll(REVIEW_ROOT)]
+    if (matches.length === 0) continue
+    if (matches.some((match) => match[0].startsWith('//'))) return true
+    // The longest prefix contains every shorter one, so the first and the last decide.
+    if (!continuesSafePath(token.slice(0, matches[0].index))) return true
+    if (!continuesSafePath(token.slice(0, matches[matches.length - 1].index))) return true
   }
   return false
 }
