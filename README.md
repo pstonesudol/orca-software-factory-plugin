@@ -5,10 +5,13 @@ A desktop-only Orca plugin that reads Software Factory by default and can start 
 ## Getting started
 
 - **What it needs**: Orca 1.4.248 or newer, and an installed Software Factory. The dashed `Factory not installed` box appears only when the status command is missing (`missing-command`) and there is no earlier snapshot; a timeout or unreadable answer shows a different message (see Freshness and dashboard states).
-- **Install**: `orca plugin install pstonesudol/orca-software-factory-plugin@v0.2.0`. Orca prints what the plugin may do and the command with `--approve <fingerprint>` to run again. Because the plugin now asks for `workspace:read` and `workspace:write` for the ticket Sessions section, Orca may ask the owner to approve the plugin again after an update.
-- **What is new in 0.2.0**:
-  - The ticket details show the code review: the verdict of the newest round, a line for every round with its finding counts, the findings, the unresolved review threads and the pull request checks.
-  - This version completes the first interactive step of the dashboard, with sessions, the code review and the merge line.
+- **Install**: `orca plugin install pstonesudol/orca-software-factory-plugin@v0.3.0`. Orca prints what the plugin may do and the command with `--approve <fingerprint>` to run again. Because the plugin now asks for `workspace:read` and `workspace:write` for the ticket Sessions section, Orca may ask the owner to approve the plugin again after an update.
+- **What is new in 0.3.0**:
+  - The owner can approve a ready ticket's merge from the ticket details, after a second confirmation press. This is the plugin's only write action to the factory.
+  - The Approve button shows only when the installed factory announces `owner-approve` in `features` and the factory policy switch `dashboard.actions.approve` is on; otherwise the Approve section gives one short reason.
+  - Review text that only looks like a file path now shows instead of being hidden.
+  - Smaller fixes to the merge line, and a ticket with a missing owner value now stays in the column of its step.
+- **Added after 0.3.0, not released yet**:
   - `Needs you` also shows the open questions of the factory's bots beside approvals, with one count for both and a button that asks Orca to open the card in Orca.
 - **Open it**: the status bar item and the `Show Software Factory status` command only toggle the right sidebar, where the panel lives (see Status bar item below); they cannot select this panel and close the sidebar if it is already open. To open the panel directly, run `orca plugin open pstonesudol.software-factory`, which shows the panel and opens the right sidebar if it is closed. The wide tab opens from the panel's own button, and the status bar count shows used slots and how many tickets and questions need you.
 - **Update**: `orca plugin update pstonesudol.software-factory`.
