@@ -12672,8 +12672,8 @@ test('a question on a merge line entry without a claim attaches to the merging e
   assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
 })
 
-test('a finished ticket with an open question keeps its own details, repository and links', async () => {
-  const snapshot = withOwnerQuestions(
+function finishedQuestionSnapshot(overrides = {}, questions = []) {
+  return withOwnerQuestions(
     baseSnapshot({
       claims: [
         claim({
@@ -12692,37 +12692,305 @@ test('a finished ticket with an open question keeps its own details, repository 
           },
         }),
       ],
+      ...overrides,
     }),
-    [questionRow({ number: 3, issue: 'AA-1', text: 'Still needed?' })],
+    questions.length > 0
+      ? questions
+      : [questionRow({ number: 3, issue: 'AA-1', text: 'Still needed?' })],
   )
-  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+}
+
+test('a finished ticket with an open question shows one question card in Needs you and keeps its own details', async () => {
+  const snapshot = finishedQuestionSnapshot()
   const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  const needsYou = model.groups.find((group) => group.key === 'needs-you')
+  assert.ok(needsYou)
+  assert.equal(needsYou.tickets.length, 1)
+  const questionCard = needsYou.tickets[0]
+  assert.equal(questionCard.key, 'AA-1')
+  assert.equal(questionCard.fromQuestionOnly, true)
+  assert.equal(questionCard.selectable, false)
+  assert.equal(questionCard.repository, 'alpha')
+  assert.equal(questionCard.questionCount, 1)
+  assert.deepEqual(questionCard.questions.map((item) => item.number), [3])
+  assert.deepEqual(questionCard.kinds, ['Question'])
   const done = model.groups.find((group) => group.key === 'done')
   assert.ok(done)
-  assert.equal(done.tickets.some((ticket) => ticket.key === 'AA-1'), true)
-  assert.equal(
-    model.groups
-      .filter((group) => group.key !== 'done')
-      .some((group) => group.tickets.some((ticket) => ticket.key === 'AA-1')),
-    false,
+  const finished = done.tickets.find((ticket) => ticket.key === 'AA-1')
+  assert.ok(finished)
+  assert.equal(finished.selectable, true)
+  assert.equal(finished.questions.length, 0)
+  assert.equal(finished.questionCount, 0)
+  const groupedQuestions = model.groups.flatMap((group) =>
+    group.tickets.flatMap((ticket) => ticket.questions || []),
   )
+  assert.deepEqual(groupedQuestions.map((item) => item.number), [3])
+  const needsYouColumn = model.columns.find((column) => column.key === 'needs-you')
+  assert.deepEqual(needsYouColumn.tickets.map((ticket) => ticket.key), ['AA-1'])
+  assert.equal(needsYouColumn.tickets[0].fromQuestionOnly, true)
+  const columnQuestions = model.columns.flatMap((column) =>
+    column.tickets.flatMap((ticket) => ticket.questions || []),
+  )
+  assert.deepEqual(columnQuestions.map((item) => item.number), [3])
 
-  const titleButton = titleButtonIn(panel.dom.content, 'AA-1')
-  assert.ok(titleButton)
-  titleButton.click()
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const needsSection = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(needsSection)
+  const listQuestionCards = cardsIn(needsSection).filter(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.equal(listQuestionCards.length, 1)
+  assert.match(listQuestionCards[0].textContent, /Still needed\?/)
+  assert.equal(
+    elements(listQuestionCards[0]).some(
+      (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+    ),
+    false,
+    'the question card is not selectable as the ticket',
+  )
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  const doneCard = cardsIn(doneDetails).find(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.ok(doneCard)
+  assert.doesNotMatch(doneCard.textContent, /Still needed\?/)
+  assert.equal((panel.dom.content.textContent.match(/Still needed\?/g) || []).length, 1)
+
+  const doneTitle = elements(doneCard).find(
+    (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+  )
+  assert.ok(doneTitle)
+  doneTitle.click()
   await flush()
   const details = detailsIn(panel.dom.content)
   assert.ok(details)
   assert.match(details.textContent, /Finished ticket/)
   assert.match(details.textContent, /AA-1, alpha/)
-  assert.match(details.textContent, /Still needed\?/)
   const labels = elements(details)
     .filter((node) => hasClass(node, 'link'))
     .map((node) => node.textContent)
   assert.equal(labels.includes('Open ticket'), true)
   assert.equal(labels.includes('Open pull request #42'), true)
+  assert.doesNotMatch(details.textContent, /Still needed\?/)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  const reopenedDone = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(reopenedDone)
+  assert.equal(reopenedDone.open, true)
+  assert.equal(activeFocusId(panel), 'title|AA-1')
+
+  const boardPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(boardPanel, 700)
+  const boardNeeds = boardColumns(boardPanel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(boardNeeds)
+  assert.equal(cardsIn(boardNeeds).length, 1)
+  assert.match(boardNeeds.textContent, /Still needed\?/)
+  assert.equal((boardPanel.dom.content.textContent.match(/Still needed\?/g) || []).length, 1)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const wideNeeds = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(wideNeeds)
+  assert.equal(cardsIn(wideNeeds).length, 1)
+  assert.match(wideNeeds.textContent, /Still needed\?/)
+  assert.equal((wide.dom.content.textContent.match(/Still needed\?/g) || []).length, 1)
+})
+
+test('a question on a finished ticket in the owner queue appears once and is not only in a collapsed group', async () => {
+  const snapshot = finishedQuestionSnapshot(
+    {
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: 'AA-1',
+          title: 'Finished ticket queued',
+          since: '2026-02-01T11:00:00Z',
+          url: null,
+        },
+      ],
+    },
+    [questionRow({ number: 4, issue: 'AA-1', text: 'Queued finished question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  const groupQuestions = model.groups.flatMap((group) =>
+    group.tickets.flatMap((ticket) => ticket.questions || []),
+  )
+  assert.deepEqual(groupQuestions.map((item) => item.number), [4])
+  const needsYou = model.groups.find((group) => group.key === 'needs-you')
+  assert.ok(needsYou)
+  const questionCard = needsYou.tickets.find(
+    (ticket) => ticket.key === 'AA-1' && ticket.fromQuestionOnly === true,
+  )
+  assert.ok(questionCard)
+  assert.equal(questionCard.selectable, false)
+  assert.equal(questionCard.questionCount, 1)
+  const columnQuestions = model.columns.flatMap((column) =>
+    column.tickets.flatMap((ticket) => ticket.questions || []),
+  )
+  assert.deepEqual(columnQuestions.map((item) => item.number), [4])
+  const needsYouColumn = model.columns.find((column) => column.key === 'needs-you')
+  assert.equal(
+    needsYouColumn.tickets.some(
+      (ticket) => ticket.key === 'AA-1' && ticket.fromQuestionOnly === true,
+    ),
+    true,
+  )
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const listNeeds = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(listNeeds)
+  assert.match(listNeeds.textContent, /Queued finished question\?/)
+  assert.equal((panel.dom.content.textContent.match(/Queued finished question\?/g) || []).length, 1)
+  assert.equal(
+    elements(panel.dom.content).find(
+      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+    ),
+    undefined,
+  )
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const wideNeeds = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(wideNeeds)
+  assert.match(wideNeeds.textContent, /Queued finished question\?/)
+  assert.equal((wide.dom.content.textContent.match(/Queued finished question\?/g) || []).length, 1)
+})
+
+test('a question on a finished ticket in the merge line appears once and is not only in a collapsed group', async () => {
+  const snapshot = finishedQuestionSnapshot(
+    {
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 42,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    },
+    [questionRow({ number: 5, issue: 'AA-1', text: 'Merge line finished question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  const groupQuestions = model.groups.flatMap((group) =>
+    group.tickets.flatMap((ticket) => ticket.questions || []),
+  )
+  assert.deepEqual(groupQuestions.map((item) => item.number), [5])
+  const needsYou = model.groups.find((group) => group.key === 'needs-you')
+  assert.ok(needsYou)
+  const questionCard = needsYou.tickets.find(
+    (ticket) => ticket.key === 'AA-1' && ticket.fromQuestionOnly === true,
+  )
+  assert.ok(questionCard)
+  assert.equal(questionCard.selectable, false)
+  const columnQuestions = model.columns.flatMap((column) =>
+    column.tickets.flatMap((ticket) => ticket.questions || []),
+  )
+  assert.deepEqual(columnQuestions.map((item) => item.number), [5])
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const listNeeds = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(listNeeds)
+  assert.match(listNeeds.textContent, /Merge line finished question\?/)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.doesNotMatch(doneDetails.textContent, /Merge line finished question\?/)
+  const lineCard = mergeLineCards(mergeLineSection(panel.dom.content)).find(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.ok(lineCard)
+  assert.doesNotMatch(lineCard.textContent, /Merge line finished question\?/)
+  assert.equal(
+    (panel.dom.content.textContent.match(/Merge line finished question\?/g) || []).length,
+    1,
+  )
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const wideNeeds = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(wideNeeds)
+  assert.match(wideNeeds.textContent, /Merge line finished question\?/)
+  const wideMerging = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(wideMerging)
+  assert.doesNotMatch(wideMerging.textContent, /Merge line finished question\?/)
+  assert.equal(
+    (wide.dom.content.textContent.match(/Merge line finished question\?/g) || []).length,
+    1,
+  )
+})
+
+test('the Needs you note, status bar number and visible cards agree for a finished ticket and one question', async () => {
   const now = Date.parse('2026-02-01T12:00:00Z')
-  assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
+  const snapshot = finishedQuestionSnapshot()
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  const statusText = statusBarItemFor(okPayload(snapshot), now).text
+  assert.equal(statusText, 'Factory 2/4, 1 needs you')
+  const statusMatch = statusText.match(/(\d+) needs you/)
+  assert.ok(statusMatch)
+
+  const list = await startPanel({ payload: okPayload(snapshot), now, surface: 'panel' })
+  const listNote = elements(list.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
+  assert.ok(listNote)
+  assert.equal(listNote.textContent, '1 tickets and questions need you')
+  assert.match(listNote.textContent, new RegExp(`^${Number(statusMatch[1])} tickets and questions need you$`))
+  const listNeeds = elements(list.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(listNeeds)
+  assert.equal(cardsIn(listNeeds).length, 1)
+  assert.match(listNeeds.textContent, /Still needed\?/)
+  const listBadge = elements(listNeeds).find((node) => hasClass(node, 'count-badge'))
+  assert.equal(listBadge.textContent, '1')
+
+  const boardPanel = await startPanel({ payload: okPayload(snapshot), now, surface: 'panel' })
+  resizePanelWidth(boardPanel, 700)
+  const boardNeeds = boardColumns(boardPanel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(boardNeeds)
+  assert.equal(cardsIn(boardNeeds).length, 1)
+  assert.match(boardNeeds.textContent, /Still needed\?/)
+  const boardNote = elements(boardPanel.dom.content).find((node) =>
+    hasClass(node, 'owner-needs-count'),
+  )
+  assert.ok(boardNote)
+  assert.equal(boardNote.textContent, '1 tickets and questions need you')
+  assert.equal(Number(statusMatch[1]), cardsIn(boardNeeds).length)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), now, surface: 'editor' })
+  const wideNeeds = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(wideNeeds)
+  assert.equal(cardsIn(wideNeeds).length, 1)
+  assert.match(wideNeeds.textContent, /Still needed\?/)
+  const wideNote = elements(wide.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
+  assert.equal(wideNote.textContent, '1 tickets and questions need you')
+  assert.equal(Number(statusMatch[1]), cardsIn(wideNeeds).length)
 })
 
 function approveSnapshot(overrides = {}) {

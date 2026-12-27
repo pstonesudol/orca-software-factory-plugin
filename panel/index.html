@@ -1942,10 +1942,18 @@
             }
           }
           var activeClaimIssues = {}
+          var finishedClaimIssues = {}
+          var finishedClaimRepositories = {}
           var attachedQuestionIssues = {}
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object' || !vmIsText(claim.issue)) return
-            if (groupForClaim(claim) === 'done') return
+            if (groupForClaim(claim) === 'done') {
+              finishedClaimIssues[claim.issue] = true
+              finishedClaimRepositories[claim.issue] = vmIsText(claim.repository)
+                ? claim.repository
+                : ''
+              return
+            }
             activeClaimIssues[claim.issue] = true
           })
 
@@ -2007,9 +2015,9 @@
             var claimQuestions =
               claimIssue && questionsByIssue[claimIssue] ? questionsByIssue[claimIssue].slice() : []
             var baseGroupKey = groupForClaim(claim)
-            var openQuestions =
-              baseGroupKey === 'done' ? [] : claimQuestions
-            if (claimIssue && questionsByIssue[claimIssue]) {
+            var isDoneClaim = baseGroupKey === 'done'
+            var openQuestions = isDoneClaim ? [] : claimQuestions
+            if (!isDoneClaim && claimIssue && questionsByIssue[claimIssue]) {
               attachedQuestionIssues[claimIssue] = true
             }
             var groupKey = openQuestions.length > 0 ? 'needs-you' : baseGroupKey
@@ -2034,8 +2042,8 @@
               ownerCounted:
                 claim.needsOwner === true ||
                 (baseGroupKey !== 'done' && openQuestions.length > 0),
-              questions: claimQuestions,
-              questionCount: claimQuestions.length,
+              questions: openQuestions,
+              questionCount: openQuestions.length,
               fromQuestionOnly: false,
               baseApproval: baseGroupKey === 'needs-you' || claim.needsOwner === true,
               approvalWorthy: claim.status === 'needs-you-approve-merge',
@@ -2310,8 +2318,10 @@
               if (!claimTickets[issue] && filter) questionsHidden += rows.length
               return
             }
+            var finished = finishedClaimIssues[issue] === true
+            var questionRepository = finished ? (finishedClaimRepositories[issue] || '') : ''
             activeBeforeFilter += 1
-            if (filter) {
+            if (filter && (!finished || questionRepository !== filter)) {
               questionsHidden += rows.length
               return
             }
@@ -2322,7 +2332,7 @@
               titleLabel:
                 firstQuestion && vmIsText(firstQuestion.title) ? firstQuestion.title : issue,
               titleMuted: !(firstQuestion && vmIsText(firstQuestion.title)),
-              repository: '',
+              repository: questionRepository,
               stage: null,
               step: null,
               stageStep: null,
@@ -2337,7 +2347,7 @@
               prNumber: null,
               prUrl: null,
               fromOwnerQueue: false,
-              selectable: true,
+              selectable: !finished,
               kind: null,
               ownerAction: null,
               skipped: [],
@@ -2452,6 +2462,7 @@
           })
           function matchMergeEntry(ticket) {
             if (!mergeLineReadable) return -1
+            if (ticket && ticket.fromQuestionOnly === true) return -1
             for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
               var entry = mergeEntries[lineIndex]
               if (!vmIsText(entry.key) || ticket.key !== entry.key) continue
