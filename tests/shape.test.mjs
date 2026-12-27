@@ -648,6 +648,45 @@ test('reviewText drops local paths attached to a flag or a diff marker but keeps
   }
 })
 
+test('reviewText hides absolute paths under known roots but keeps relative paths and routes', () => {
+  const hide = [
+    'clang -I/Users/alex/include',
+    'cc -L/home/dev/lib',
+    '+/Users/alex/secret.txt',
+    '-/var/log/app.log',
+    'see /etc/passwd',
+    'key in /opt/secrets/k.pem',
+    '/Volumes/Work/client/key.pem',
+    '/root/.ssh/id_rsa',
+    '"/Users/a"',
+    '--prefix=/Users/a',
+    '(/tmp/x)',
+    'at:/private/tmp/x',
+    '/var/log/a',
+  ]
+  for (const value of hide) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const keep = [
+    'Rename src/home/page.tsx to index.tsx',
+    'app/private/layout.tsx is not tested',
+    'src/var/names.ts shadows',
+    'docs/tmp/notes.md is stale',
+    'The bug is in /api/users',
+    'GET /api/users/{id} returns 500',
+    'Add a test for the /home/ route',
+    '/api/users returns 500 on an empty id',
+    'The save / delete paths are not tested',
+    'test / unit (pull_request)',
+    'my-lib/home/x.ts',
+    './home/x',
+    '../private/x',
+  ]
+  for (const value of keep) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+})
+
 test('reviewText cleans and limits text like text()', () => {
   assert.equal(reviewText('line one\nline two', 200), 'line one line two')
   assert.equal(reviewText('line one\tline two', 200), 'line one line two')
