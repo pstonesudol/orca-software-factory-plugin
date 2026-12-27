@@ -57,6 +57,17 @@ function loadSessions() {
 
 const sessionsKit = loadSessions()
 
+function loadReview() {
+  const region = scriptSource.match(/\/\/ BEGIN REVIEW([\s\S]*?)\/\/ END REVIEW/)
+  assert.ok(region, 'review markers are present')
+  const factory = new Function(
+    `${region[1]}\nreturn { REVIEW_AMBIGUOUS_MESSAGE, reviewedCommitState, reviewShortHead, reviewVerdictInfo, reviewChecksSummaryInfo, reviewCheckStateWord, reviewCountText, reviewRoundLine, reviewNewestRound, reviewReviewedHead, reviewLocalMessage }`,
+  )
+  return factory()
+}
+
+const reviewKit = loadReview()
+
 function flush() {
   return new Promise((resolve) => setImmediate(resolve))
 }
@@ -162,6 +173,8 @@ async function startPanel(options = {}) {
   const tabRequests = []
   const sessionsRequests = []
   const sessionOpenRequests = []
+  const reviewRequests = []
+  const reviewRemoteRequests = []
   function sessionReply(behavior, args, fallback) {
     if (typeof behavior === 'function') return behavior(args)
     if (Array.isArray(behavior)) {
@@ -245,6 +258,31 @@ async function startPanel(options = {}) {
                 requestOptions,
               )
             }
+            if (method === 'review.read') {
+              reviewRequests.push({ method, args, options: requestOptions })
+              return withRequestTimeout(
+                sessionReply(options.reviewRead, args, {
+                  state: 'ok',
+                  issue: args && args.issue,
+                  review: null,
+                  factoryFilesOk: true,
+                  prNumber: null,
+                }),
+                requestOptions,
+              )
+            }
+            if (method === 'review.remote.read') {
+              reviewRemoteRequests.push({ method, args, options: requestOptions })
+              return withRequestTimeout(
+                sessionReply(options.reviewRemoteRead, args, {
+                  state: 'no-pull-request',
+                  issue: args && args.issue,
+                  remote: null,
+                  forgeOk: false,
+                }),
+                requestOptions,
+              )
+            }
             const next = payloads.length > 1 ? payloads.shift() : payloads[0]
             if (next === 'PENDING') return new Promise(function () {})
             if (next instanceof Error) return Promise.reject(next)
@@ -305,6 +343,8 @@ async function startPanel(options = {}) {
     tabRequests,
     sessionsRequests,
     sessionOpenRequests,
+    reviewRequests,
+    reviewRemoteRequests,
     windowListeners,
     resizeObservers,
     window: windowObject,
@@ -1500,7 +1540,8 @@ test('every status has a word, and mint and alert tones stay on owner and proble
   for (const block of alertSelectors) {
     assert.ok(
       block.selector.includes('.tone-alert') ||
-        block.selector.includes(".status[data-state='error']"),
+        block.selector.includes(".status[data-state='error']") ||
+        block.selector.includes(".review-word[data-state='danger']"),
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
@@ -9150,4 +9191,829 @@ test('demo merge-line states show the update hint, unreadable and empty messages
     ),
     true,
   )
+})
+
+function reviewSectionText(content) {
+  const section = elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
+  )
+  return section ? section.textContent : ''
+}
+
+function sampleReviewData(overrides = {}) {
+  return {
+    pr: 42,
+    stopped: false,
+    rounds: [
+      {
+        round: 1,
+        verdict: 'changes-requested',
+        head: 'abc1234def56',
+        at: '2026-02-01T11:20:00Z',
+        count: 2,
+        blocking: 1,
+        new: 2,
+        repeated: 0,
+      },
+      {
+        round: 2,
+        verdict: 'approved',
+        head: '0123456789abcdef0123456789abcdef01234567',
+        at: '2026-02-01T11:50:00Z',
+        count: 2,
+        blocking: 0,
+        new: 0,
+        repeated: 2,
+      },
+    ],
+    roundsOmitted: 0,
+    findings: [
+      {
+        id: 'F2',
+        blocking: false,
+        status: 'open',
+        text: 'Rename the helper to match the ticket',
+        textShortened: false,
+        answer: null,
+        answerShortened: false,
+        note: null,
+        noteShortened: false,
+        firstRound: 2,
+        lastRound: 2,
+      },
+      {
+        id: 'F1',
+        blocking: true,
+        status: 'closed',
+        text: 'Add a test for an empty cart',
+        textShortened: false,
+        answer: 'fixed - added an empty cart test',
+        answerShortened: false,
+        note: 'Verified in round 2',
+        noteShortened: false,
+        firstRound: 1,
+        lastRound: 1,
+      },
+    ],
+    findingsOmitted: 0,
+    ...overrides,
+  }
+}
+
+function sampleRemoteData(overrides = {}) {
+  return {
+    pullRequest: {
+      number: 42,
+      state: 'open',
+      headSha: '0123456789abcdef0123456789abcdef01234567',
+      headShaShort: '0123456789ab',
+    },
+    diff: { files: 3, additions: 42, deletions: 7 },
+    checks: [
+      { name: 'build', state: 'pass', at: '2026-02-01T11:30:00Z' },
+      { name: 'unit', state: 'fail', at: '2026-02-01T11:32:00Z' },
+    ],
+    checksOmitted: 0,
+    checksSummary: 'failing',
+    threads: [
+      {
+        author: 'reviewer',
+        authorIsBot: false,
+        path: 'bin/example.sh',
+        line: 12,
+        body: 'Please add a test for this branch',
+        bodyShortened: false,
+        replyCount: 1,
+        repliesOk: true,
+      },
+    ],
+    threadsOmitted: 0,
+    unresolvedThreads: 1,
+    ...overrides,
+  }
+}
+
+function sampleReviewAnswer(issue, overrides = {}) {
+  return {
+    state: 'ok',
+    issue,
+    review: Object.prototype.hasOwnProperty.call(overrides, 'review')
+      ? overrides.review
+      : sampleReviewData(),
+    factoryFilesOk: overrides.factoryFilesOk ?? true,
+    prNumber: overrides.prNumber ?? 42,
+    ...(overrides.state ? { state: overrides.state } : {}),
+  }
+}
+
+function sampleRemoteAnswer(issue, overrides = {}) {
+  return {
+    state: 'ok',
+    issue,
+    remote: Object.prototype.hasOwnProperty.call(overrides, 'remote')
+      ? overrides.remote
+      : sampleRemoteData(),
+    forgeOk: overrides.forgeOk ?? true,
+    ...(overrides.state ? { state: overrides.state } : {}),
+  }
+}
+
+test('review pure helpers word the verdict, checks summary, rounds and commit state', () => {
+  assert.equal(reviewKit.reviewedCommitState('abc1234', 'ABC1234'), 'same')
+  assert.equal(
+    reviewKit.reviewedCommitState('abc1234', 'abc1234def56abcdef0123456789abcdef01234567'),
+    'same',
+  )
+  assert.equal(
+    reviewKit.reviewedCommitState('ABCDEF012345', 'abcdef0123456789abcdef'),
+    'same',
+  )
+  assert.equal(reviewKit.reviewedCommitState('abc1234', 'def5678'), 'moved')
+  assert.equal(reviewKit.reviewedCommitState(null, 'abc1234'), 'unknown')
+  assert.equal(reviewKit.reviewedCommitState('abc1234', null), 'unknown')
+  assert.equal(reviewKit.reviewedCommitState('', 'abc1234'), 'unknown')
+  assert.equal(reviewKit.reviewedCommitState(42, 'abc1234'), 'unknown')
+  assert.equal(reviewKit.reviewShortHead('0123456789abcdef'), '0123456789ab')
+  assert.equal(reviewKit.reviewShortHead(null), null)
+  assert.deepEqual(reviewKit.reviewVerdictInfo('approved'), { word: 'Approved', state: 'ok' })
+  assert.deepEqual(reviewKit.reviewVerdictInfo('changes-requested'), {
+    word: 'Changes requested',
+    state: 'danger',
+  })
+  assert.deepEqual(reviewKit.reviewVerdictInfo('other'), { word: 'Verdict unknown', state: 'warn' })
+  assert.deepEqual(reviewKit.reviewChecksSummaryInfo('passing'), { word: 'Passing', state: 'ok' })
+  assert.deepEqual(reviewKit.reviewChecksSummaryInfo('failing'), { word: 'Failing', state: 'danger' })
+  assert.deepEqual(reviewKit.reviewChecksSummaryInfo('pending'), { word: 'Pending', state: 'warn' })
+  assert.deepEqual(reviewKit.reviewChecksSummaryInfo('none'), { word: 'No checks', state: null })
+  assert.equal(reviewKit.reviewChecksSummaryInfo('other'), null)
+  assert.equal(reviewKit.reviewCheckStateWord('pass'), 'Pass')
+  assert.equal(reviewKit.reviewCheckStateWord('fail'), 'Fail')
+  assert.equal(reviewKit.reviewCheckStateWord('pending'), 'Pending')
+  assert.equal(reviewKit.reviewCheckStateWord('other'), 'Other')
+  assert.equal(reviewKit.reviewCheckStateWord(null), 'State unknown')
+  assert.match(reviewKit.reviewRoundLine(sampleReviewData().rounds[1]), /Round 2: Approved/)
+  assert.match(reviewKit.reviewRoundLine(sampleReviewData().rounds[1]), /commit 0123456789ab/)
+  assert.equal(reviewKit.reviewLocalMessage({ state: 'reading' }), 'Reading the review...')
+  assert.equal(reviewKit.reviewLocalMessage({ state: 'unsupported' }), 'Update the factory to use this')
+  assert.equal(reviewKit.reviewLocalMessage({ state: 'no-claim' }), 'No review recorded')
+  assert.equal(
+    reviewKit.reviewLocalMessage({ state: 'ambiguous' }),
+    'Sessions could not be read because the ticket was found in more than one repository.',
+  )
+  for (const state of ['read-failed', 'timed-out', 'busy', 'unavailable', 'failed']) {
+    assert.equal(reviewKit.reviewLocalMessage({ state }), 'The review could not be read')
+  }
+  assert.equal(
+    reviewKit.reviewLocalMessage({ state: 'ok', review: null, factoryFilesOk: true }),
+    'No review yet',
+  )
+  assert.equal(
+    reviewKit.reviewLocalMessage({ state: 'ok', review: null, factoryFilesOk: false }),
+    'The review could not be read',
+  )
+  assert.equal(
+    reviewKit.reviewLocalMessage({ state: 'ok', review: sampleReviewData(), factoryFilesOk: true }),
+    null,
+  )
+})
+
+test('reviews are read on details open in two separate requests with the page timeouts', async () => {
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: 'PENDING',
+    reviewRemoteRead: 'PENDING',
+  })
+  assert.equal(panel.reviewRequests.length, 0)
+  assert.equal(panel.reviewRemoteRequests.length, 0)
+  assert.equal(reviewSectionText(panel.dom.content), '')
+
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(panel.reviewRequests.length, 1)
+  assert.equal(panel.reviewRemoteRequests.length, 1)
+  assert.deepEqual(panel.reviewRequests[0].args, { issue: 'AA-1' })
+  assert.deepEqual(panel.reviewRemoteRequests[0].args, { issue: 'AA-1' })
+  assert.deepEqual(Object.keys(panel.reviewRequests[0].args), ['issue'])
+  assert.deepEqual(Object.keys(panel.reviewRemoteRequests[0].args), ['issue'])
+  assert.equal(panel.reviewRequests[0].options.timeoutMs, 60000)
+  assert.equal(panel.reviewRemoteRequests[0].options.timeoutMs, 90000)
+  const text = reviewSectionText(panel.dom.content)
+  assert.match(text, /Review/)
+  assert.match(text, /Reading the review\.\.\./)
+  assert.match(text, /Reading from GitHub/)
+
+  panel.dom.refresh.click()
+  await flush(3)
+  assert.equal(panel.reviewRequests.length, 1)
+  assert.equal(panel.reviewRemoteRequests.length, 1)
+
+  backButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(reviewSectionText(panel.dom.content), '')
+  titleButtonIn(panel.dom.content, 'AA-2').click()
+  await flush(3)
+  assert.equal(panel.reviewRequests.length, 2)
+  assert.equal(panel.reviewRemoteRequests.length, 2)
+  assert.deepEqual(panel.reviewRequests[1].args, { issue: 'AA-2' })
+  assert.deepEqual(panel.reviewRemoteRequests[1].args, { issue: 'AA-2' })
+})
+
+test('the local review renders at once without waiting for GitHub and GitHub never delays it', async () => {
+  const snapshot = workspaceSnapshot()
+  const pendingRemote = deferred()
+  const localFirst = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead() {
+      return pendingRemote.promise
+    },
+  })
+  titleButtonIn(localFirst.dom.content, 'AA-1').click()
+  await flush(3)
+  let text = reviewSectionText(localFirst.dom.content)
+  assert.match(text, /Verdict: Approved/)
+  assert.match(text, /Changes requested/)
+  assert.match(text, /Rename the helper to match the ticket/)
+  assert.match(text, /Reading from GitHub/)
+  pendingRemote.resolve(sampleRemoteAnswer('AA-1'))
+  await flush(3)
+  text = reviewSectionText(localFirst.dom.content)
+  assert.match(text, /Open comments: 1/)
+  assert.match(text, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(text, /Failing/)
+
+  const pendingLocal = deferred()
+  const remoteFirst = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead() {
+      return pendingLocal.promise
+    },
+    reviewRemoteRead: sampleRemoteAnswer('AA-1'),
+  })
+  titleButtonIn(remoteFirst.dom.content, 'AA-1').click()
+  await flush(3)
+  text = reviewSectionText(remoteFirst.dom.content)
+  assert.match(text, /Reading the review\.\.\./)
+  assert.match(text, /Open comments: 1/)
+  assert.match(text, /Checks: Failing/)
+  pendingLocal.resolve(sampleReviewAnswer('AA-1'))
+  await flush(3)
+  text = reviewSectionText(remoteFirst.dom.content)
+  assert.match(text, /Verdict: Approved/)
+  assert.match(text, /Open comments: 1/)
+})
+
+test('the Review section renders in the side panel and wide tab above Sessions with local parts before GitHub parts', async () => {
+  for (const surface of ['panel', 'editor']) {
+    const panel = await startPanel({
+      payload: okPayload(workspaceSnapshot()),
+      surface,
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleRemoteAnswer('AA-1'),
+      sessionsRead: sampleSessionsAnswer('AA-1'),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    const details = detailsIn(panel.dom.content)
+    const reviewSection = elements(details).find(
+      (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
+    )
+    const sessionsSection = elements(details).find(
+      (node) => node.tagName === 'SECTION' && hasClass(node, 'sessions'),
+    )
+    assert.ok(reviewSection, `${surface} shows the Review section`)
+    assert.ok(sessionsSection, `${surface} shows the Sessions section`)
+    const indexReview = details.childNodes.indexOf(reviewSection)
+    const indexSessions = details.childNodes.indexOf(sessionsSection)
+    assert.ok(indexReview !== -1 && indexSessions !== -1 && indexReview < indexSessions, `${surface} places Review above Sessions`)
+    const text = reviewSection.textContent
+    const localIndex = text.indexOf('Verdict: Approved')
+    const findingsIndex = text.indexOf('Rename the helper')
+    const remoteIndex = text.indexOf('Open comments')
+    assert.ok(localIndex !== -1 && findingsIndex !== -1 && remoteIndex !== -1)
+    assert.ok(localIndex < remoteIndex && findingsIndex < remoteIndex, `${surface} shows local parts before GitHub parts`)
+    assert.ok(text.indexOf('Rounds') < remoteIndex)
+    assert.ok(text.indexOf('Findings') < remoteIndex)
+  }
+})
+
+test('the Review section shows every local state word, omitted counts, shortened markers and the stopped line', async () => {
+  const snapshot = workspaceSnapshot()
+
+  async function renderWith(options) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      ...options,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return panel
+  }
+
+  const noReview = await renderWith({
+    reviewRead: sampleReviewAnswer('AA-1', { review: null, factoryFilesOk: true }),
+  })
+  assert.match(reviewSectionText(noReview.dom.content), /No review yet/)
+
+  const failedFiles = await renderWith({
+    reviewRead: sampleReviewAnswer('AA-1', { review: null, factoryFilesOk: false }),
+  })
+  assert.match(reviewSectionText(failedFiles.dom.content), /The review could not be read/)
+  assert.doesNotMatch(reviewSectionText(failedFiles.dom.content), /No review yet/)
+
+  const noFindings = await renderWith({
+    reviewRead: sampleReviewAnswer('AA-1', {
+      review: sampleReviewData({ findings: [], findingsOmitted: 0 }),
+    }),
+  })
+  assert.match(reviewSectionText(noFindings.dom.content), /No findings/)
+
+  const longText = 'a'.repeat(2000)
+  const shortened = await renderWith({
+    reviewRead: sampleReviewAnswer('AA-1', {
+      review: sampleReviewData({
+        stopped: true,
+        roundsOmitted: 2,
+        findingsOmitted: 3,
+        findings: [
+          {
+            id: 'F9',
+            blocking: true,
+            status: 'open',
+            text: null,
+            textShortened: false,
+            answer: null,
+            answerShortened: false,
+            note: null,
+            noteShortened: false,
+            firstRound: 1,
+            lastRound: 1,
+          },
+          {
+            id: 'F10',
+            blocking: false,
+            status: 'open',
+            text: longText,
+            textShortened: true,
+            answer: longText,
+            answerShortened: true,
+            note: longText,
+            noteShortened: true,
+            firstRound: 1,
+            lastRound: 1,
+          },
+        ],
+      }),
+    }),
+  })
+  const shortenedText = reviewSectionText(shortened.dom.content)
+  assert.match(shortenedText, /This finding text could not be shown/)
+  assert.match(shortenedText, /The review stopped at the round limit/)
+  assert.match(shortenedText, /2 older rounds are not shown/)
+  assert.match(shortenedText, /3 findings are not shown/)
+  assert.ok((shortenedText.match(/Shortened/g) || []).length >= 3)
+
+  const unsupported = await renderWith({
+    reviewRead: { state: 'unsupported' },
+    reviewRemoteRead: 'PENDING',
+  })
+  const unsupportedText = reviewSectionText(unsupported.dom.content)
+  assert.match(unsupportedText, /Update the factory to use this/)
+  assert.doesNotMatch(unsupportedText, /Reading from GitHub|Verdict|Open comments/)
+  assert.doesNotMatch(unsupportedText, /could not be read/)
+
+  const noClaim = await renderWith({ reviewRead: { state: 'no-claim', issue: 'AA-1' } })
+  assert.match(reviewSectionText(noClaim.dom.content), /No review recorded/)
+
+  const ambiguous = await renderWith({ reviewRead: { state: 'ambiguous', issue: 'AA-1' } })
+  assert.match(
+    reviewSectionText(ambiguous.dom.content),
+    /Sessions could not be read because the ticket was found in more than one repository\./,
+  )
+
+  for (const state of ['read-failed', 'timed-out', 'busy', 'unavailable']) {
+    const failed = await renderWith({ reviewRead: { state, issue: 'AA-1' } })
+    assert.match(reviewSectionText(failed.dom.content), /The review could not be read/)
+    assert.doesNotMatch(reviewSectionText(failed.dom.content), /No review yet/)
+  }
+})
+
+test('the Review section shows every GitHub state word and never claims no comments for an unreadable part', async () => {
+  const snapshot = workspaceSnapshot()
+
+  async function renderWith(options) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1'),
+      ...options,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return panel
+  }
+
+  const pending = await renderWith({ reviewRemoteRead: 'PENDING' })
+  assert.match(reviewSectionText(pending.dom.content), /Reading from GitHub/)
+  assert.match(reviewSectionText(pending.dom.content), /Verdict: Approved/)
+
+  const unsupported = await renderWith({ reviewRemoteRead: { state: 'unsupported' } })
+  const unsupportedText = reviewSectionText(unsupported.dom.content)
+  assert.match(unsupportedText, /Verdict: Approved/)
+  assert.match(unsupportedText, /Update the factory to use this/)
+  assert.match(unsupportedText, /Findings/)
+  assert.doesNotMatch(unsupportedText, /Open comments|Checks|Size of the change/)
+
+  const noPr = await renderWith({
+    reviewRemoteRead: { state: 'no-pull-request', issue: 'AA-1', remote: null, forgeOk: false },
+  })
+  const noPrText = reviewSectionText(noPr.dom.content)
+  assert.match(noPrText, /No pull request yet/)
+  assert.doesNotMatch(noPrText, /Open comments|Checks|Size of the change|No open comments/)
+
+  for (const state of ['read-failed', 'timed-out', 'busy', 'unavailable']) {
+    const failed = await renderWith({
+      reviewRemoteRead: { state, issue: 'AA-1', remote: null, forgeOk: false },
+    })
+    const text = reviewSectionText(failed.dom.content)
+    assert.match(text, /Verdict: Approved/)
+    assert.match(text, /Open comments: could not read/)
+    assert.match(text, /Checks: could not read/)
+    assert.match(text, /Size of the change: could not read/)
+    assert.doesNotMatch(text, /No open comments|No checks/)
+    assert.doesNotMatch(text, /no comments/i)
+  }
+
+  const nullParts = await renderWith({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: {
+        pullRequest: null,
+        diff: null,
+        checks: null,
+        checksOmitted: null,
+        checksSummary: null,
+        threads: null,
+        threadsOmitted: null,
+        unresolvedThreads: null,
+      },
+    }),
+  })
+  const nullText = reviewSectionText(nullParts.dom.content)
+  assert.match(nullText, /Open comments: could not read/)
+  assert.match(nullText, /Checks: could not read/)
+  assert.match(nullText, /Size of the change: could not read/)
+  assert.doesNotMatch(nullText, /No open comments|No checks/)
+  assert.doesNotMatch(nullText, /no comments/i)
+
+  const empty = await renderWith({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({
+        threads: [],
+        unresolvedThreads: 0,
+        checks: [],
+        checksSummary: 'none',
+        threadsOmitted: 0,
+        checksOmitted: 0,
+      }),
+    }),
+  })
+  const emptyText = reviewSectionText(empty.dom.content)
+  assert.match(emptyText, /No open comments/)
+  assert.match(emptyText, /No checks/)
+  assert.match(emptyText, /Size of the change: 3 files, 42 additions, 7 deletions/)
+
+  const pendingChecks = await renderWith({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({ checksSummary: 'pending' }),
+    }),
+  })
+  assert.match(reviewSectionText(pendingChecks.dom.content), /Checks: Pending/)
+  const passingChecks = await renderWith({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({ checksSummary: 'passing' }),
+    }),
+  })
+  const passingText = reviewSectionText(passingChecks.dom.content)
+  assert.match(passingText, /Checks: Passing/)
+  assert.match(passingText, /build, Pass/)
+  assert.match(passingText, /unit, Fail/)
+
+  const listed = await renderWith({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({
+        unresolvedThreads: 5,
+        threadsOmitted: 4,
+        checksOmitted: 2,
+        threads: [
+          {
+            author: 'reviewer-bot',
+            authorIsBot: true,
+            path: 'src/app.js',
+            line: 7,
+            body: 'Please cover this branch',
+            bodyShortened: true,
+            replyCount: 2,
+            repliesOk: false,
+          },
+        ],
+      }),
+    }),
+  })
+  const listedText = reviewSectionText(listed.dom.content)
+  assert.match(listedText, /Open comments: 5/)
+  assert.match(listedText, /reviewer-bot, bot, src\/app\.js:7, 2 replies/)
+  assert.match(listedText, /Please cover this branch/)
+  assert.match(listedText, /Shortened/)
+  assert.match(listedText, /4 open comments are not shown/)
+  assert.match(listedText, /2 checks are not shown/)
+  assert.match(listedText, /Some replies could not be read/)
+})
+
+test('the Review section shows the reviewed commit and the moved or unknown commit words', async () => {
+  const snapshot = workspaceSnapshot()
+
+  async function reviewTextFor(review, remote) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1', { review }),
+      reviewRemoteRead: sampleRemoteAnswer('AA-1', { remote }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return reviewSectionText(panel.dom.content)
+  }
+
+  const sameText = await reviewTextFor(sampleReviewData(), sampleRemoteData())
+  assert.match(sameText, /Reviewed commit: 0123456789ab/)
+  assert.doesNotMatch(sameText, /The pull request has changed since this review/)
+  assert.doesNotMatch(sameText, /Could not check whether/)
+
+  const movedText = await reviewTextFor(
+    sampleReviewData(),
+    sampleRemoteData({
+      pullRequest: {
+        number: 42,
+        state: 'open',
+        headSha: 'ffffffffffffffffffffffffffffffffffffffff',
+        headShaShort: 'ffffffffffff',
+      },
+    }),
+  )
+  assert.match(movedText, /The pull request has changed since this review/)
+
+  const shortHeadText = await reviewTextFor(
+    sampleReviewData({
+      rounds: [
+        {
+          round: 1,
+          verdict: 'approved',
+          head: 'ABC1234',
+          at: '2026-02-01T11:20:00Z',
+          count: 0,
+          blocking: 0,
+          new: 0,
+          repeated: 0,
+        },
+      ],
+    }),
+    sampleRemoteData({
+      pullRequest: {
+        number: 42,
+        state: 'open',
+        headSha: 'abc1234def56',
+        headShaShort: 'abc1234def56',
+      },
+    }),
+  )
+  assert.match(shortHeadText, /Reviewed commit: ABC1234/)
+  assert.doesNotMatch(shortHeadText, /The pull request has changed since this review/)
+  assert.doesNotMatch(shortHeadText, /Could not check whether/)
+
+  const unknownText = await reviewTextFor(
+    sampleReviewData({
+      rounds: [
+        {
+          round: 1,
+          verdict: 'approved',
+          head: null,
+          at: '2026-02-01T11:20:00Z',
+          count: 0,
+          blocking: 0,
+          new: 0,
+          repeated: 0,
+        },
+      ],
+    }),
+    sampleRemoteData(),
+  )
+  assert.match(unknownText, /Reviewed commit: unknown/)
+  assert.match(unknownText, /Could not check whether the pull request has changed since this review/)
+  assert.doesNotMatch(unknownText, /The pull request has changed since this review/)
+
+  const remoteUnknown = await reviewTextFor(sampleReviewData(), sampleRemoteData({ pullRequest: null }))
+  assert.match(remoteUnknown, /Could not check whether the pull request has changed since this review/)
+  assert.doesNotMatch(remoteUnknown, /The pull request has changed since this review/)
+})
+
+test('hostile review text and GitHub text render as inert text nodes only', async () => {
+  const hostile = '<b onclick=alert(1)>bold</b> <script>alert(1)</script> [link](https://example.invalid/x)'
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: sampleReviewAnswer('AA-1', {
+      review: sampleReviewData({
+        findings: [
+          {
+            id: 'F1',
+            blocking: true,
+            status: 'open',
+            text: hostile,
+            textShortened: false,
+            answer: 'not fixed - <i>waiting</i>',
+            answerShortened: false,
+            note: '[note](https://example.invalid/note)',
+            noteShortened: false,
+            firstRound: 1,
+            lastRound: 1,
+          },
+        ],
+      }),
+    }),
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({
+        threads: [
+          {
+            author: '<u onclick=alert(1)>author</u>',
+            authorIsBot: false,
+            path: 'src/<i>app</i>.js',
+            line: 7,
+            body: hostile,
+            bodyShortened: false,
+            replyCount: 0,
+            repliesOk: true,
+          },
+        ],
+        checks: [{ name: '<b onclick=alert(1)>check</b>', state: 'pass', at: null }],
+      }),
+    }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const section = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
+  )
+  assert.ok(section)
+  const text = section.textContent
+  assert.ok(text.includes(hostile))
+  assert.ok(text.includes('not fixed - <i>waiting</i>'))
+  assert.ok(text.includes('[note](https://example.invalid/note)'))
+  assert.ok(text.includes('<u onclick=alert(1)>author</u>'))
+  assert.ok(text.includes('src/<i>app</i>.js'))
+  assert.ok(text.includes('<b onclick=alert(1)>check</b>'))
+  const nodes = elements(section)
+  for (const node of nodes) {
+    assert.equal(['A', 'IMG', 'SCRIPT', 'IFRAME', 'LINK', 'B', 'I', 'U'].includes(node.tagName), false, `unexpected element ${node.tagName}`)
+    for (const attr of ['href', 'src', 'onclick', 'onerror', 'onmouseover']) {
+      assert.equal(node.hasAttribute(attr), false, `unexpected attribute ${attr}`)
+    }
+  }
+  const scriptNodes = walk(section).filter((node) => node.nodeType === 3 && /<script>/.test(node.textContent))
+  assert.ok(scriptNodes.length >= 1, 'script text stays a text node')
+  assert.equal(panel.reviewRequests.length, 1)
+  assert.equal(panel.reviewRemoteRequests.length, 1)
+})
+
+test('the review section mutes with stale data like Sessions', async () => {
+  const snapshot = workspaceSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleRemoteAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.match(reviewSectionText(panel.dom.content), /Verdict: Approved/)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
+  panel.handlers['status.changed']({
+    state: 'timed-out',
+    reason: 'sample-timeout',
+    readAt: '2026-02-01T12:05:00Z',
+    snapshot: null,
+    lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+  })
+  await flush(3)
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  const section = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
+  )
+  assert.ok(section)
+  assert.equal(elements(section).some((node) => hasClass(node, 'review-facts') && hasClass(node, 'muted')), true)
+  assert.equal(elements(section).some((node) => hasClass(node, 'review-finding') && hasClass(node, 'muted')), true)
+  assert.match(section.textContent, /Verdict: Approved/)
+})
+
+test('a late review answer for another ticket is discarded and changing ticket starts fresh reads', async () => {
+  const snapshot = workspaceSnapshot()
+  const pendingLocal = {}
+  const pendingRemote = {}
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead(args) {
+      const entry = deferred()
+      pendingLocal[args.issue] = entry
+      return entry.promise
+    },
+    reviewRemoteRead(args) {
+      const entry = deferred()
+      pendingRemote[args.issue] = entry
+      return entry.promise
+    },
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  backButtonIn(panel.dom.content).click()
+  titleButtonIn(panel.dom.content, 'AA-2').click()
+  await flush(3)
+  assert.equal(panel.reviewRequests.length, 2)
+  assert.equal(panel.reviewRemoteRequests.length, 2)
+  pendingLocal['AA-1'].resolve(sampleReviewAnswer('AA-1'))
+  pendingRemote['AA-1'].resolve(sampleRemoteAnswer('AA-1'))
+  await flush(3)
+  let text = reviewSectionText(panel.dom.content)
+  assert.doesNotMatch(text, /Verdict: Approved|Open comments: 1/)
+  assert.match(text, /Reading the review\.\.\./)
+  assert.match(text, /Reading from GitHub/)
+  pendingLocal['AA-2'].resolve(sampleReviewAnswer('AA-1'))
+  pendingRemote['AA-2'].resolve(sampleRemoteAnswer('AA-1'))
+  await flush(3)
+  text = reviewSectionText(panel.dom.content)
+  assert.doesNotMatch(text, /Verdict: Approved|Open comments: 1/)
+  assert.match(text, /Reading the review\.\.\./)
+
+  backButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(reviewSectionText(panel.dom.content), '')
+})
+
+test('the new demo review states render with inert text and the update messages', async () => {
+  const base = '?demo=1&open=ZZ-101'
+  async function demoFor(extra) {
+    const panel = await startPanel({
+      noOrca: true,
+      location: { protocol: 'https:', search: `${base}${extra ? `&state=${extra}` : ''}` },
+    })
+    await flush(3)
+    return panel
+  }
+
+  const standard = await demoFor('')
+  const standardText = reviewSectionText(standard.dom.content)
+  assert.match(standardText, /Verdict: Approved/)
+  assert.match(standardText, /Open comments: 1/)
+  assert.match(standardText, /Checks: Passing/)
+  assert.match(standardText, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(standardText, /Reviewed commit: 0123456789ab/)
+
+  const none = await demoFor('review-none')
+  assert.match(reviewSectionText(none.dom.content), /No review yet/)
+
+  const failed = await demoFor('review-failed')
+  assert.match(reviewSectionText(failed.dom.content), /The review could not be read/)
+
+  const unsupported = await demoFor('review-unsupported')
+  const unsupportedText = reviewSectionText(unsupported.dom.content)
+  assert.match(unsupportedText, /Update the factory to use this/)
+  assert.doesNotMatch(unsupportedText, /Verdict: Approved|Open comments/)
+
+  const remoteFailed = await demoFor('review-remote-failed')
+  const remoteFailedText = reviewSectionText(remoteFailed.dom.content)
+  assert.match(remoteFailedText, /Verdict: Approved/)
+  assert.match(remoteFailedText, /Open comments: could not read/)
+  assert.match(remoteFailedText, /Checks: could not read/)
+  assert.match(remoteFailedText, /Size of the change: could not read/)
+  assert.doesNotMatch(remoteFailedText, /No open comments|no comments/i)
+
+  const moved = await demoFor('review-moved')
+  assert.match(reviewSectionText(moved.dom.content), /The pull request has changed since this review/)
+
+  const hostile = await demoFor('review-hostile')
+  const hostileSection = elements(hostile.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
+  )
+  assert.ok(hostileSection)
+  const hostileText = hostileSection.textContent
+  assert.ok(hostileText.includes('<b onclick=alert(1)>bold</b>'))
+  assert.ok(hostileText.includes('<script>alert(1)</script>'))
+  assert.ok(hostileText.includes('[link](https://example.invalid/x)'))
+  assert.ok(hostileText.includes('Shortened'))
+  assert.match(hostileText, /The review stopped at the round limit/)
+  assert.match(hostileText, /2 older rounds are not shown/)
+  assert.match(hostileText, /3 findings are not shown/)
+  for (const node of elements(hostileSection)) {
+    assert.equal(['A', 'IMG', 'SCRIPT', 'IFRAME', 'LINK', 'B', 'I', 'U'].includes(node.tagName), false, `unexpected element ${node.tagName}`)
+    for (const attr of ['href', 'src', 'onclick', 'onerror', 'onmouseover']) {
+      assert.equal(node.hasAttribute(attr), false, `unexpected attribute ${attr}`)
+    }
+  }
 })

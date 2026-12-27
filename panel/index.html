@@ -801,6 +801,107 @@
       body.stale-data .sessions .sessions-note {
         color: var(--sf-muted);
       }
+      .review {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+        color: var(--sf-text);
+      }
+      .review-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .review-subtitle {
+        margin: 4px 0 0;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .review-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+      }
+      .review-entry {
+        min-width: 0;
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        overflow-wrap: anywhere;
+      }
+      .review-finding,
+      .review-facts {
+        color: var(--sf-card-text);
+        font-size: 11px;
+        line-height: 1.35;
+      }
+      .review-finding.muted,
+      .review-facts.muted {
+        color: var(--sf-card-muted);
+      }
+      .review-entry-note,
+      .review-shortened {
+        margin-top: 2px;
+        color: var(--sf-card-muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .review-message,
+      .review-note,
+      .review-line {
+        margin-top: 3px;
+        color: var(--sf-muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .review-verdict {
+        margin-top: 3px;
+        color: var(--sf-text);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .review-word[data-state='ok'] {
+        color: var(--sf-ok);
+      }
+      .review-word[data-state='warn'] {
+        color: var(--sf-warn);
+      }
+      .review-word[data-state='danger'] {
+        color: var(--sf-danger);
+      }
+      .review-warning {
+        margin-top: 3px;
+        color: var(--sf-warn);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      body.stale-data .review .review-title,
+      body.stale-data .review .review-subtitle,
+      body.stale-data .review .review-verdict,
+      body.stale-data .review .review-line,
+      body.stale-data .review .review-message,
+      body.stale-data .review .review-note,
+      body.stale-data .review .review-warning,
+      body.stale-data .review .review-word {
+        color: var(--sf-muted);
+      }
+      body.stale-data .review .review-entry .review-finding,
+      body.stale-data .review .review-entry .review-facts,
+      body.stale-data .review .review-entry .review-entry-note,
+      body.stale-data .review .review-entry .review-shortened {
+        color: var(--sf-card-muted);
+      }
       .meta,
       .role-line {
         font-size: 11px;
@@ -2396,6 +2497,661 @@
         }
         // END SESSIONS
 
+        // BEGIN REVIEW
+        var REVIEW_AMBIGUOUS_MESSAGE =
+          'Sessions could not be read because the ticket was found in more than one repository.'
+
+        function reviewIsObject(value) {
+          return value !== null && typeof value === 'object' && !Array.isArray(value)
+        }
+
+        function reviewIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        function reviewedCommitState(reviewedHead, headSha) {
+          if (!reviewIsText(reviewedHead) || !reviewIsText(headSha)) return 'unknown'
+          var first = reviewedHead.toLowerCase()
+          var second = headSha.toLowerCase()
+          if (first === second) return 'same'
+          if (first.length < second.length) {
+            return second.slice(0, first.length) === first ? 'same' : 'moved'
+          }
+          if (second.length < first.length) {
+            return first.slice(0, second.length) === second ? 'same' : 'moved'
+          }
+          return 'moved'
+        }
+
+        function reviewShortHead(value) {
+          return reviewIsText(value) ? value.slice(0, 12) : null
+        }
+
+        function reviewVerdictInfo(verdict) {
+          if (verdict === 'approved') return { word: 'Approved', state: 'ok' }
+          if (verdict === 'changes-requested') return { word: 'Changes requested', state: 'danger' }
+          return { word: 'Verdict unknown', state: 'warn' }
+        }
+
+        function reviewChecksSummaryInfo(summary) {
+          if (summary === 'passing') return { word: 'Passing', state: 'ok' }
+          if (summary === 'failing') return { word: 'Failing', state: 'danger' }
+          if (summary === 'pending') return { word: 'Pending', state: 'warn' }
+          if (summary === 'none') return { word: 'No checks', state: null }
+          return null
+        }
+
+        function reviewCheckStateWord(state) {
+          if (state === 'pass') return 'Pass'
+          if (state === 'fail') return 'Fail'
+          if (state === 'pending') return 'Pending'
+          if (state === 'other') return 'Other'
+          return 'State unknown'
+        }
+
+        function reviewCountText(value) {
+          return typeof value === 'number' && isFinite(value) ? String(value) : 'unknown'
+        }
+
+        function reviewRoundLine(round) {
+          var item = reviewIsObject(round) ? round : {}
+          var verdict = reviewVerdictInfo(item.verdict).word
+          var parts = [
+            'Round ' + reviewCountText(item.round) + ': ' + verdict,
+            reviewIsText(item.at) ? item.at : 'time unknown',
+            reviewCountText(item.count) + ' findings',
+            reviewCountText(item.blocking) + ' blocking',
+            reviewCountText(item.new) + ' new',
+            reviewCountText(item.repeated) + ' repeated',
+          ]
+          if (reviewIsText(item.head)) parts.push('commit ' + reviewShortHead(item.head))
+          return parts.join(', ')
+        }
+
+        function reviewNewestRound(review) {
+          if (!reviewIsObject(review) || !Array.isArray(review.rounds)) return null
+          if (review.rounds.length === 0) return null
+          var last = review.rounds[review.rounds.length - 1]
+          return reviewIsObject(last) ? last : null
+        }
+
+        function reviewReviewedHead(review) {
+          var newest = reviewNewestRound(review)
+          return newest && reviewIsText(newest.head) ? newest.head : null
+        }
+
+        function reviewLocalMessage(answer) {
+          var item = reviewIsObject(answer) ? answer : {}
+          var state = item.state
+          if (state === 'reading' || state === 'idle') return 'Reading the review...'
+          if (state === 'unsupported') return 'Update the factory to use this'
+          if (state === 'no-claim') return 'No review recorded'
+          if (state === 'ambiguous') return REVIEW_AMBIGUOUS_MESSAGE
+          if (state === 'ok') {
+            if (!reviewIsObject(item.review)) {
+              return item.factoryFilesOk === false
+                ? 'The review could not be read'
+                : 'No review yet'
+            }
+            return null
+          }
+          return 'The review could not be read'
+        }
+
+        function reviewWordLine(prefix, info) {
+          var line = el('p', 'review-verdict', prefix)
+          var word = el('span', 'review-word', info.word)
+          if (info.state) word.setAttribute('data-state', info.state)
+          line.appendChild(word)
+          return line
+        }
+
+        function reviewShortenedLine() {
+          return el('p', 'review-shortened', 'Shortened')
+        }
+
+        function renderReviewLocal(section, answer, stale) {
+          var message = reviewLocalMessage(answer)
+          if (message !== null) {
+            section.appendChild(el('p', 'review-message', message))
+            return
+          }
+          var review = answer.review
+          var rounds = Array.isArray(review.rounds) ? review.rounds : []
+          var findings = Array.isArray(review.findings) ? review.findings : []
+          var newest = reviewNewestRound(review)
+          var verdictInfo = reviewVerdictInfo(newest ? newest.verdict : null)
+
+          section.appendChild(el('h4', 'review-subtitle', 'Verdict'))
+          section.appendChild(reviewWordLine('Verdict: ', verdictInfo))
+
+          section.appendChild(el('h4', 'review-subtitle', 'Rounds'))
+          if (rounds.length === 0) {
+            section.appendChild(el('p', 'review-message', 'No rounds recorded'))
+          } else {
+            var roundList = el('ul', 'review-list')
+            rounds.forEach(function (round) {
+              if (!reviewIsObject(round)) return
+              var item = el('li', 'review-entry')
+              item.appendChild(
+                el('p', 'review-facts' + (stale ? ' muted' : ''), reviewRoundLine(round)),
+              )
+              roundList.appendChild(item)
+            })
+            section.appendChild(roundList)
+          }
+          if (review.stopped === true) {
+            section.appendChild(
+              el('p', 'review-note', 'The review stopped at the round limit'),
+            )
+          }
+          if (typeof review.roundsOmitted === 'number' && review.roundsOmitted > 0) {
+            section.appendChild(
+              el(
+                'p',
+                'review-note',
+                String(review.roundsOmitted) + ' older rounds are not shown',
+              ),
+            )
+          }
+
+          section.appendChild(el('h4', 'review-subtitle', 'Findings'))
+          if (findings.length === 0) {
+            section.appendChild(el('p', 'review-message', 'No findings'))
+          } else {
+            var findingList = el('ul', 'review-list')
+            findings.forEach(function (finding) {
+              if (!reviewIsObject(finding)) return
+              var entry = el('li', 'review-entry')
+              if (isText(finding.text)) {
+                entry.appendChild(
+                  el('p', 'review-finding' + (stale ? ' muted' : ''), finding.text),
+                )
+                if (finding.textShortened === true) entry.appendChild(reviewShortenedLine())
+              } else {
+                entry.appendChild(
+                  el(
+                    'p',
+                    'review-finding' + (stale ? ' muted' : ''),
+                    'This finding text could not be shown',
+                  ),
+                )
+              }
+              var facts = []
+              if (finding.blocking === true) facts.push('Blocking')
+              else if (finding.blocking === false) facts.push('Not blocking')
+              else facts.push('Blocking unknown')
+              if (finding.status === 'open') facts.push('Open')
+              else if (finding.status === 'closed') facts.push('Closed')
+              else facts.push('Status unknown')
+              if (typeof finding.firstRound === 'number' || typeof finding.lastRound === 'number') {
+                facts.push(
+                  'rounds ' +
+                    reviewCountText(finding.firstRound) +
+                    ' to ' +
+                    reviewCountText(finding.lastRound),
+                )
+              }
+              entry.appendChild(
+                el('p', 'review-facts' + (stale ? ' muted' : ''), facts.join(', ')),
+              )
+              if (isText(finding.answer)) {
+                entry.appendChild(
+                  el('p', 'review-entry-note', 'Answer: ' + finding.answer),
+                )
+                if (finding.answerShortened === true) entry.appendChild(reviewShortenedLine())
+              }
+              if (isText(finding.note)) {
+                entry.appendChild(el('p', 'review-entry-note', 'Note: ' + finding.note))
+                if (finding.noteShortened === true) entry.appendChild(reviewShortenedLine())
+              }
+              findingList.appendChild(entry)
+            })
+            section.appendChild(findingList)
+          }
+          if (typeof review.findingsOmitted === 'number' && review.findingsOmitted > 0) {
+            section.appendChild(
+              el('p', 'review-note', String(review.findingsOmitted) + ' findings are not shown'),
+            )
+          }
+        }
+
+        function renderReviewComments(section, remote, stale) {
+          section.appendChild(el('h4', 'review-subtitle', 'Open comments'))
+          if (!reviewIsObject(remote) || !Array.isArray(remote.threads)) {
+            section.appendChild(el('p', 'review-message', 'Open comments: could not read'))
+            return
+          }
+          var threads = remote.threads
+          if (threads.length === 0) {
+            section.appendChild(el('p', 'review-message', 'No open comments'))
+            return
+          }
+          var count =
+            typeof remote.unresolvedThreads === 'number'
+              ? remote.unresolvedThreads
+              : threads.length
+          section.appendChild(el('p', 'review-note', 'Open comments: ' + count))
+          var list = el('ul', 'review-list')
+          threads.forEach(function (thread) {
+            if (!reviewIsObject(thread)) return
+            var entry = el('li', 'review-entry')
+            var facts = []
+            facts.push(isText(thread.author) ? thread.author : 'Unknown author')
+            if (thread.authorIsBot === true) facts.push('bot')
+            if (isText(thread.path)) {
+              var where = thread.path
+              if (typeof thread.line === 'number') where += ':' + String(thread.line)
+              facts.push(where)
+            } else if (typeof thread.line === 'number') {
+              facts.push('line ' + String(thread.line))
+            }
+            if (typeof thread.replyCount === 'number' && thread.replyCount > 0) {
+              facts.push(
+                String(thread.replyCount) +
+                  (thread.replyCount === 1 ? ' reply' : ' replies'),
+              )
+            }
+            entry.appendChild(
+              el('p', 'review-facts' + (stale ? ' muted' : ''), facts.join(', ')),
+            )
+            if (isText(thread.body)) {
+              entry.appendChild(
+                el('p', 'review-finding' + (stale ? ' muted' : ''), thread.body),
+              )
+              if (thread.bodyShortened === true) entry.appendChild(reviewShortenedLine())
+            } else {
+              entry.appendChild(
+                el(
+                  'p',
+                  'review-finding' + (stale ? ' muted' : ''),
+                  'This comment text could not be shown',
+                ),
+              )
+            }
+            if (thread.repliesOk === false) {
+              entry.appendChild(
+                el('p', 'review-entry-note', 'Some replies could not be read'),
+              )
+            }
+            list.appendChild(entry)
+          })
+          section.appendChild(list)
+          if (typeof remote.threadsOmitted === 'number' && remote.threadsOmitted > 0) {
+            section.appendChild(
+              el(
+                'p',
+                'review-note',
+                String(remote.threadsOmitted) + ' open comments are not shown',
+              ),
+            )
+          }
+        }
+
+        function renderReviewChecks(section, remote, stale) {
+          section.appendChild(el('h4', 'review-subtitle', 'Checks'))
+          if (
+            !reviewIsObject(remote) ||
+            !Array.isArray(remote.checks) ||
+            !isText(remote.checksSummary)
+          ) {
+            section.appendChild(el('p', 'review-message', 'Checks: could not read'))
+            return
+          }
+          var summary = reviewChecksSummaryInfo(remote.checksSummary)
+          if (summary === null) {
+            section.appendChild(el('p', 'review-message', 'Checks: could not read'))
+            return
+          }
+          if (summary.state === null) {
+            section.appendChild(el('p', 'review-message', summary.word))
+          } else {
+            section.appendChild(reviewWordLine('Checks: ', summary))
+          }
+          if (remote.checks.length > 0) {
+            var list = el('ul', 'review-list')
+            remote.checks.forEach(function (check) {
+              if (!reviewIsObject(check)) return
+              var entry = el('li', 'review-entry')
+              var parts = []
+              parts.push(isText(check.name) ? check.name : 'Unnamed check')
+              parts.push(reviewCheckStateWord(check.state))
+              if (isText(check.at)) parts.push(check.at)
+              entry.appendChild(
+                el('p', 'review-facts' + (stale ? ' muted' : ''), parts.join(', ')),
+              )
+              list.appendChild(entry)
+            })
+            section.appendChild(list)
+          }
+          if (typeof remote.checksOmitted === 'number' && remote.checksOmitted > 0) {
+            section.appendChild(
+              el('p', 'review-note', String(remote.checksOmitted) + ' checks are not shown'),
+            )
+          }
+        }
+
+        function renderReviewSize(section, remote) {
+          section.appendChild(el('h4', 'review-subtitle', 'Size of the change'))
+          if (!reviewIsObject(remote) || !reviewIsObject(remote.diff)) {
+            section.appendChild(el('p', 'review-message', 'Size of the change: could not read'))
+            return
+          }
+          var diff = remote.diff
+          section.appendChild(
+            el(
+              'p',
+              'review-line',
+              'Size of the change: ' +
+                reviewCountText(diff.files) +
+                ' files, ' +
+                reviewCountText(diff.additions) +
+                ' additions, ' +
+                reviewCountText(diff.deletions) +
+                ' deletions',
+            ),
+          )
+        }
+
+        function renderReviewedCommit(section, review, remote) {
+          if (!reviewIsObject(review)) return
+          var reviewedHead = reviewReviewedHead(review)
+          section.appendChild(el('h4', 'review-subtitle', 'Reviewed commit'))
+          section.appendChild(
+            el(
+              'p',
+              'review-line',
+              'Reviewed commit: ' + (isText(reviewedHead) ? reviewShortHead(reviewedHead) : 'unknown'),
+            ),
+          )
+          var currentHead =
+            reviewIsObject(remote) &&
+            reviewIsObject(remote.pullRequest) &&
+            isText(remote.pullRequest.headSha)
+              ? remote.pullRequest.headSha
+              : null
+          var commitState = reviewedCommitState(reviewedHead, currentHead)
+          if (commitState === 'moved') {
+            var warning = el(
+              'p',
+              'review-warning',
+              'The pull request has changed since this review',
+            )
+            warning.setAttribute('data-state', 'warn')
+            section.appendChild(warning)
+          } else if (commitState === 'unknown') {
+            section.appendChild(
+              el(
+                'p',
+                'review-message',
+                'Could not check whether the pull request has changed since this review',
+              ),
+            )
+          }
+        }
+
+        function renderReviewRemote(section, answer, localAnswer, stale) {
+          var item = reviewIsObject(answer) ? answer : {}
+          var state = item.state
+          if (state === 'reading' || state === 'idle') {
+            section.appendChild(el('p', 'review-message', 'Reading from GitHub'))
+            return
+          }
+          if (state === 'unsupported') {
+            section.appendChild(el('p', 'review-message', 'Update the factory to use this'))
+            return
+          }
+          if (state === 'no-pull-request') {
+            section.appendChild(el('p', 'review-message', 'No pull request yet'))
+            return
+          }
+          var remote = state === 'ok' && reviewIsObject(item.remote) ? item.remote : null
+          renderReviewComments(section, remote, stale)
+          renderReviewChecks(section, remote, stale)
+          renderReviewSize(section, remote)
+          if (reviewIsObject(localAnswer) && localAnswer.state === 'ok') {
+            renderReviewedCommit(section, localAnswer.review, remote)
+          }
+        }
+
+        function reviewLocalAnswer() {
+          if (reviewStatus === 'reading' || reviewStatus === 'idle') return { state: 'reading' }
+          if (reviewStatus === 'ok') {
+            return {
+              state: 'ok',
+              review: reviewData && reviewIsObject(reviewData.review) ? reviewData.review : null,
+              factoryFilesOk: reviewData ? reviewData.factoryFilesOk !== false : true,
+              prNumber: reviewData ? reviewData.prNumber : null,
+            }
+          }
+          if (reviewStatus === 'failed') return { state: 'read-failed' }
+          return { state: reviewStatus }
+        }
+
+        function reviewRemoteAnswerData() {
+          if (remoteStatus === 'reading' || remoteStatus === 'idle') return { state: 'reading' }
+          if (remoteStatus === 'ok') {
+            return {
+              state: 'ok',
+              remote: remoteData && reviewIsObject(remoteData.remote) ? remoteData.remote : null,
+              forgeOk: remoteData ? remoteData.forgeOk !== false : true,
+            }
+          }
+          if (remoteStatus === 'failed') return { state: 'read-failed' }
+          return { state: remoteStatus }
+        }
+
+        function renderReview(ticket, snapshot) {
+          var section = el('section', 'review')
+          section.setAttribute('data-review', ticket.key)
+          section.appendChild(el('h3', 'review-title', 'Review'))
+          var stale = currentFreshness !== null && currentFreshness.stale === true
+          if (currentOptions && currentOptions.demo === true) {
+            var demoAnswers = demoReviewsFor(ticket.key, currentOptions.demoState)
+            renderReviewLocal(section, demoAnswers.local, stale)
+            if (
+              demoAnswers.local.state !== 'unsupported' &&
+              demoAnswers.local.state !== 'no-claim' &&
+              demoAnswers.local.state !== 'ambiguous'
+            ) {
+              renderReviewRemote(section, demoAnswers.remote, demoAnswers.local, stale)
+            }
+            return section
+          }
+          var localAnswer = reviewLocalAnswer()
+          renderReviewLocal(section, localAnswer, stale)
+          if (
+            localAnswer.state !== 'unsupported' &&
+            localAnswer.state !== 'no-claim' &&
+            localAnswer.state !== 'ambiguous'
+          ) {
+            renderReviewRemote(section, reviewRemoteAnswerData(), localAnswer, stale)
+          }
+          return section
+        }
+
+        function refreshReviewView() {
+          if (renderingSnapshot) return
+          if (currentSnapshot === null) return
+          if (!isText(selectedKey)) return
+          if (reviewKey !== selectedKey) return
+          renderCurrentSnapshot()
+        }
+
+        function discardReview() {
+          reviewToken += 1
+          remoteToken += 1
+          reviewKey = null
+          reviewStatus = 'idle'
+          reviewData = null
+          remoteStatus = 'idle'
+          remoteData = null
+        }
+
+        function discardTicketReads() {
+          discardSessions()
+          discardReview()
+        }
+
+        function requestReviewLocal(key, token) {
+          function finish(failed) {
+            if (token !== reviewToken || reviewKey !== key) return
+            reviewStatus = failed
+            reviewData = null
+            refreshReviewView()
+          }
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request('review.read', { issue: key }, { timeoutMs: 60000 })
+          } catch (error) {
+            finish('failed')
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (token !== reviewToken || reviewKey !== key) return
+              if (!reviewIsObject(result) || !isText(result.state)) {
+                finish('failed')
+                return
+              }
+              if (isText(result.issue) && result.issue !== key) return
+              if (result.state === 'unsupported') {
+                reviewStatus = 'unsupported'
+                reviewData = null
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'no-claim') {
+                reviewStatus = 'no-claim'
+                reviewData = null
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'ambiguous') {
+                reviewStatus = 'ambiguous'
+                reviewData = null
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'ok') {
+                reviewStatus = 'ok'
+                reviewData = {
+                  review: reviewIsObject(result.review) ? result.review : null,
+                  factoryFilesOk: result.factoryFilesOk !== false,
+                  prNumber:
+                    typeof result.prNumber === 'number' && isFinite(result.prNumber)
+                      ? result.prNumber
+                      : null,
+                }
+                refreshReviewView()
+                return
+              }
+              finish('failed')
+            })
+            .catch(function () {
+              finish('failed')
+            })
+        }
+
+        function requestReviewRemote(key, token) {
+          function finish(failed) {
+            if (token !== remoteToken || reviewKey !== key) return
+            remoteStatus = failed
+            remoteData = null
+            refreshReviewView()
+          }
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request(
+              'review.remote.read',
+              { issue: key },
+              { timeoutMs: 90000 },
+            )
+          } catch (error) {
+            finish('failed')
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (token !== remoteToken || reviewKey !== key) return
+              if (!reviewIsObject(result) || !isText(result.state)) {
+                finish('failed')
+                return
+              }
+              if (isText(result.issue) && result.issue !== key) return
+              if (result.state === 'unsupported') {
+                remoteStatus = 'unsupported'
+                remoteData = null
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'no-pull-request') {
+                remoteStatus = 'no-pull-request'
+                remoteData = null
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'ok') {
+                remoteStatus = 'ok'
+                remoteData = {
+                  remote: reviewIsObject(result.remote) ? result.remote : null,
+                  forgeOk: result.forgeOk !== false,
+                }
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'no-claim') {
+                remoteStatus = 'no-claim'
+                remoteData = null
+                refreshReviewView()
+                return
+              }
+              if (result.state === 'ambiguous') {
+                remoteStatus = 'ambiguous'
+                remoteData = null
+                refreshReviewView()
+                return
+              }
+              finish('failed')
+            })
+            .catch(function () {
+              finish('failed')
+            })
+        }
+
+        function updateReviewForTicket(key) {
+          if (reviewKey === key) return
+          reviewToken += 1
+          remoteToken += 1
+          reviewKey = key
+          reviewData = null
+          remoteData = null
+          if (currentOptions && currentOptions.demo === true) {
+            reviewStatus = 'ok'
+            remoteStatus = 'ok'
+            return
+          }
+          reviewStatus = 'reading'
+          remoteStatus = 'reading'
+          requestReviewLocal(key, reviewToken)
+          requestReviewRemote(key, remoteToken)
+        }
+        // END REVIEW
+
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
           pr: ['github.com', 'gitlab.com'],
@@ -2509,6 +3265,13 @@
         var sessionsOpenBusy = null
         var sessionsOpenResults = {}
         var sessionsOpenTicket = null
+        var reviewKey = null
+        var reviewToken = 0
+        var reviewStatus = 'idle'
+        var reviewData = null
+        var remoteToken = 0
+        var remoteStatus = 'idle'
+        var remoteData = null
         var renderingSnapshot = false
 
         function nowMs() {
@@ -3656,6 +4419,8 @@
             info.appendChild(el('p', null, 'Branch ' + textOr(ticket.branch, 'Not recorded')))
             container.appendChild(info)
           }
+          updateReviewForTicket(ticket.key)
+          container.appendChild(renderReview(ticket, snapshot))
           updateSessionsForTicket(ticket.key)
           container.appendChild(renderSessions(ticket, snapshot))
           return container
@@ -3663,7 +4428,7 @@
 
         function chooseTicket(key, focusId, focusInfo) {
           if (!isText(key)) return
-          if (selectedKey !== key) discardSessions()
+          if (selectedKey !== key) discardTicketReads()
           selectedKey = key
           selectedFocusId = isText(focusId) ? focusId : 'title|' + key
           selectedFocusInfo =
@@ -3679,7 +4444,7 @@
           var key = selectedKey
           var focusId = selectedFocusId
           var focusInfo = selectedFocusInfo
-          if (selectedKey !== null) discardSessions()
+          if (selectedKey !== null) discardTicketReads()
           selectedKey = null
           selectedFocusId = null
           selectedFocusInfo = null
@@ -3954,7 +4719,7 @@
 
           var selectedTicket = findModelTicket(model, selectedKey)
           if (!selectedTicket) {
-            if (selectedKey !== null) discardSessions()
+            if (selectedKey !== null) discardTicketReads()
             selectedKey = null
             selectedFocusId = null
             selectedFocusInfo = null
@@ -4178,7 +4943,7 @@
         var DEMO_SNAPSHOT = {
           schemaVersion: 1,
           generatedAt: '2026-01-15T10:00:00Z',
-          features: ['ticket-detail', 'merge-line'],
+          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line'],
           factory: { enabled: true, templateCommit: 'abc123def456' },
           limits: {
             slots: 4,
@@ -4718,6 +5483,275 @@
             historyState: 'complete',
             sessions: [],
           }
+        }
+        var DEMO_REVIEWS = {
+          'ZZ-101': {
+            local: {
+              state: 'ok',
+              issue: 'ZZ-101',
+              factoryFilesOk: true,
+              prNumber: 42,
+              review: {
+                pr: 42,
+                stopped: false,
+                rounds: [
+                  {
+                    round: 1,
+                    verdict: 'changes-requested',
+                    head: 'abc1234def56',
+                    at: '2026-01-15T09:20:00Z',
+                    count: 2,
+                    blocking: 1,
+                    new: 2,
+                    repeated: 0,
+                  },
+                  {
+                    round: 2,
+                    verdict: 'approved',
+                    head: '0123456789abcdef0123456789abcdef01234567',
+                    at: '2026-01-15T09:50:00Z',
+                    count: 2,
+                    blocking: 0,
+                    new: 0,
+                    repeated: 2,
+                  },
+                ],
+                roundsOmitted: 0,
+                findings: [
+                  {
+                    id: 'F2',
+                    blocking: false,
+                    status: 'open',
+                    text: 'Rename the helper to match the ticket wording',
+                    textShortened: false,
+                    answer: null,
+                    answerShortened: false,
+                    note: null,
+                    noteShortened: false,
+                    firstRound: 2,
+                    lastRound: 2,
+                  },
+                  {
+                    id: 'F1',
+                    blocking: true,
+                    status: 'closed',
+                    text: 'Add a test for an empty cart',
+                    textShortened: false,
+                    answer: 'fixed - added an empty cart test',
+                    answerShortened: false,
+                    note: 'Verified in round 2',
+                    noteShortened: false,
+                    firstRound: 1,
+                    lastRound: 1,
+                  },
+                ],
+                findingsOmitted: 0,
+              },
+            },
+            remote: {
+              state: 'ok',
+              issue: 'ZZ-101',
+              forgeOk: true,
+              remote: {
+                pullRequest: {
+                  number: 42,
+                  state: 'open',
+                  headSha: '0123456789abcdef0123456789abcdef01234567',
+                  headShaShort: '0123456789ab',
+                },
+                diff: { files: 3, additions: 42, deletions: 7 },
+                checks: [
+                  { name: 'build', state: 'pass', at: '2026-01-15T09:30:00Z' },
+                  { name: 'unit', state: 'pass', at: '2026-01-15T09:32:00Z' },
+                ],
+                checksOmitted: 0,
+                checksSummary: 'passing',
+                threads: [
+                  {
+                    author: 'reviewer',
+                    authorIsBot: false,
+                    path: 'bin/example.sh',
+                    line: 12,
+                    body: 'Please add a test for this branch',
+                    bodyShortened: false,
+                    replyCount: 1,
+                    repliesOk: true,
+                  },
+                ],
+                threadsOmitted: 0,
+                unresolvedThreads: 1,
+              },
+            },
+          },
+          'ZZ-103': {
+            local: {
+              state: 'ok',
+              issue: 'ZZ-103',
+              factoryFilesOk: true,
+              prNumber: null,
+              review: null,
+            },
+            remote: {
+              state: 'no-pull-request',
+              issue: 'ZZ-103',
+              remote: null,
+              forgeOk: false,
+            },
+          },
+        }
+
+        function demoReviewClone(value) {
+          return JSON.parse(JSON.stringify(value))
+        }
+
+        function demoBaseReview(key) {
+          if (Object.prototype.hasOwnProperty.call(DEMO_REVIEWS, key)) {
+            return demoReviewClone(DEMO_REVIEWS[key])
+          }
+          return {
+            local: {
+              state: 'ok',
+              issue: key,
+              factoryFilesOk: true,
+              prNumber: null,
+              review: null,
+            },
+            remote: {
+              state: 'no-pull-request',
+              issue: key,
+              remote: null,
+              forgeOk: false,
+            },
+          }
+        }
+
+        function demoHostileReview(key) {
+          var line = '<b onclick=alert(1)>bold</b> <script>alert(1)<\/script> [link](https://example.invalid/x)'
+          return {
+            local: {
+              state: 'ok',
+              issue: key,
+              factoryFilesOk: true,
+              prNumber: 42,
+              review: {
+                pr: 42,
+                stopped: true,
+                rounds: [
+                  {
+                    round: 1,
+                    verdict: 'changes-requested',
+                    head: 'abc1234def56',
+                    at: '2026-01-15T09:20:00Z',
+                    count: 1,
+                    blocking: 1,
+                    new: 1,
+                    repeated: 0,
+                  },
+                ],
+                roundsOmitted: 2,
+                findings: [
+                  {
+                    id: 'F1',
+                    blocking: true,
+                    status: 'open',
+                    text: '<u onmouseover=alert(1)>underlined</u> ' + line,
+                    textShortened: true,
+                    answer: 'not fixed - <i>waiting</i>',
+                    answerShortened: true,
+                    note: '[note](https://example.invalid/note)',
+                    noteShortened: true,
+                    firstRound: 1,
+                    lastRound: 1,
+                  },
+                ],
+                findingsOmitted: 3,
+              },
+            },
+            remote: {
+              state: 'ok',
+              issue: key,
+              forgeOk: true,
+              remote: {
+                pullRequest: {
+                  number: 42,
+                  state: 'open',
+                  headSha: '0123456789abcdef0123456789abcdef01234567',
+                  headShaShort: '0123456789ab',
+                },
+                diff: { files: 1, additions: 2, deletions: 3 },
+                checks: [
+                  {
+                    name: '<b>check</b> [docs](https://example.invalid/check)',
+                    state: 'pass',
+                    at: '2026-01-15T09:30:00Z',
+                  },
+                ],
+                checksOmitted: 0,
+                checksSummary: 'passing',
+                threads: [
+                  {
+                    author: '<b>reviewer</b>',
+                    authorIsBot: true,
+                    path: 'src/<i>app</i>.js',
+                    line: 7,
+                    body: line,
+                    bodyShortened: true,
+                    replyCount: 0,
+                    repliesOk: true,
+                  },
+                ],
+                threadsOmitted: 0,
+                unresolvedThreads: 1,
+              },
+            },
+          }
+        }
+
+        function demoReviewsFor(key, demoState) {
+          var base = demoBaseReview(key)
+          if (demoState === 'review-unsupported') {
+            return {
+              local: { state: 'unsupported', issue: key, review: null, factoryFilesOk: false, prNumber: null },
+              remote: { state: 'unsupported', issue: key, remote: null, forgeOk: false },
+            }
+          }
+          if (demoState === 'review-none') {
+            base.local.review = null
+            base.local.factoryFilesOk = true
+            return base
+          }
+          if (demoState === 'review-failed') {
+            base.local.review = null
+            base.local.factoryFilesOk = false
+            return base
+          }
+          if (demoState === 'review-remote-failed') {
+            base.remote = {
+              state: 'read-failed',
+              issue: key,
+              remote: null,
+              forgeOk: false,
+            }
+            return base
+          }
+          if (demoState === 'review-moved') {
+            if (!base.local.review) base = demoBaseReview('ZZ-101')
+            base.local.issue = key
+            base.remote.issue = key
+            base.remote.state = 'ok'
+            base.remote.remote = base.remote.remote || {}
+            base.remote.remote.pullRequest = {
+              number: 42,
+              state: 'open',
+              headSha: 'ffffffffffffffffffffffffffffffffffffffff',
+              headShaShort: 'ffffffffffff',
+            }
+            return base
+          }
+          if (demoState === 'review-hostile') {
+            return demoHostileReview(key)
+          }
+          return base
         }
         // END DEMO DATA
 
