@@ -3,9 +3,10 @@
 // so URLs, thread ids, approval labels, paths and message text cannot reach
 // the panel. Review prose (finding text, answer, note, comment bodies and
 // check names) goes through reviewText, which keeps ordinary prose and drops
-// real local paths, URLs with a scheme and Windows paths; authors, finding ids
-// and thread paths keep the status shaper's stricter text helper and the
-// contract's own limits.
+// real local paths (including flag-attached, diff-marker and JSON escaped
+// forms), URLs with a scheme and Windows paths; authors, finding ids and thread
+// paths keep the status shaper's stricter text helper and the contract's own
+// limits.
 
 import { enumOf, isoTimestamp, reviewText, smallInt, text } from './shape.mjs'
 
