@@ -657,7 +657,7 @@ test('reviewText drops local paths attached to a flag or a diff marker but keeps
   for (const value of kept) {
     assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
   }
-  for (const drive of ['C:\\work', 'path C:\\work\\secret.txt']) {
+  for (const drive of ['C:\\work', 'path C:\\work\\secret.txt', 'clang -IC:\\work\\private\\include fails']) {
     assert.equal(reviewText(drive, 200), null, `expected drive drop for ${JSON.stringify(drive)}`)
   }
 })

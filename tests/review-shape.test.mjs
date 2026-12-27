@@ -659,6 +659,7 @@ test('review prose drops flag, diff marker, extra root, forward-slash drive and 
     '/Volumes/Work/client/key.pem',
     '/root/.ssh/id_rsa',
     'D:/work/secret.txt',
+    'clang -IC:\\work\\private\\include fails',
     '\\/Users\\/alex',
     '//Users/alex/secret.txt',
     '++/Users/alex/secret.txt',

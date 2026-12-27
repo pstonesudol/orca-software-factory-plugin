@@ -82,7 +82,8 @@ const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9_$]/
 const OPENING = /^["'`(<{*]+/
 const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
-const REVIEW_WINDOWS_DRIVE = /(^|[^A-Za-z])[A-Za-z]:[\\/]/
+const REVIEW_WINDOWS_DRIVE =
+  /(^|[^A-Za-z])[A-Za-z]:[\\/]|(?:^|[^A-Za-z0-9])-+[A-Za-z][A-Za-z0-9._-]*:[\\/]/
 
 // Anything that is not clearly a relative path or an /api route counts as a local path.
 function continuesSafePath(prefix) {
