@@ -715,7 +715,7 @@ test('reviewText hides absolute paths under known roots but keeps relative paths
   for (const value of keep) {
     assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
   }
-  const uncHide = ['\\\\server\\share\\x', 'see \\\\nas01\\work$']
+  const uncHide = ['\\\\server\\share\\x', 'see \\\\nas01\\work$', 'Log saved at \\\\a\\work$\\build.log']
   for (const value of uncHide) {
     assert.equal(reviewText(value, 200), null, `expected UNC drop for ${JSON.stringify(value)}`)
   }
