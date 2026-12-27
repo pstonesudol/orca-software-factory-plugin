@@ -56,7 +56,7 @@ function tokenBlock(source, startText) {
 function declarations(block) {
   const result = {}
   for (const declaration of block.split(';')) {
-    const match = declaration.match(/--([a-z-]+)\s*:\s*([^;]+)$/)
+    const match = declaration.match(/--([a-z0-9-]+)\s*:\s*([^;]+)$/)
     if (match) result['--' + match[1]] = match[2].trim()
   }
   return result
