@@ -97,7 +97,7 @@ The three distinct states are `Factory not installed` (state `missing-command`, 
 | `tests/status-bar.test.mjs` | Node tests for the status bar wording, tone, clamping and stale or missing states. |
 | `tests/status-bar-worker.test.mjs` | Node tests for the worker timer refresh and `deactivate` cleanup. |
 | `tests/status-bar-kit.test.mjs` | Plugin test kit tests for the status bar host call, skipped when `orca/testing` cannot resolve. |
-| `tests/theme.test.mjs` | Node tests that every `--sf-*` token reads an `--orca-` token with a fallback, that no text uses `--orca-primary`, and that every text and background pair the page uses reaches 4.5 to 1 in Orca default light and dark and Tokyo Night light and dark. |
+| `tests/theme.test.mjs` | Node tests that every `--sf-*` token reads an `--orca-` token with a fallback, that no text uses `--orca-primary`, that every text and background pair the page uses reaches 4.5 to 1 in Orca default light and dark and Tokyo Night light and dark, and that no `--sf-*` token goes unread except the one documented `--sf-mono` exception. |
 | `tests/fixtures/themes.json` | Four recorded token sets for those contrast tests (Orca default light and dark, Tokyo Night light and dark), each with a comment naming where its values came from; the comments note that the Orca default card, accent and destructive values were not checked against the installed app. |
 | `tests/fixtures/status-sample.json` | Invented version 1 status payload with hostile values the shaper must drop. |
 | `tests/fixtures/ticket-detail-sample.json` | Invented version 1 ticket detail payload with hostile review, remote and source values the detail shaper must drop. |
