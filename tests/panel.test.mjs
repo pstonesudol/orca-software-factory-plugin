@@ -5,7 +5,7 @@ import { DETAIL_TIMEOUT_MS } from '../worker/run-detail.mjs'
 import { CLOSE_FALLBACK_MS, KILL_GRACE_MS } from '../worker/run-status.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
 import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
-import { createPanelDocument, walk } from './fake-dom.mjs'
+import { FakeNode, createPanelDocument, walk } from './fake-dom.mjs'
 
 const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
 
@@ -9807,4 +9807,277 @@ test('panel board wrapper style and width constants are defined', () => {
   assert.match(scriptSource, /var BOARD_DROP_WIDTH_PX = 680\b/)
   assert.doesNotMatch(styleSource, /@media[^{]*700/)
   assert.doesNotMatch(scriptSource, /clientWidth|window\.innerWidth|matchMedia/)
+})
+
+async function withScrollSpy(callback) {
+  const calls = []
+  const hadOwn = Object.prototype.hasOwnProperty.call(FakeNode.prototype, 'scrollIntoView')
+  const original = FakeNode.prototype.scrollIntoView
+  FakeNode.prototype.scrollIntoView = function (options) {
+    calls.push({ node: this, options })
+    this._scrollIntoViewOptions = options
+  }
+  try {
+    await callback(calls)
+  } finally {
+    if (hadOwn) FakeNode.prototype.scrollIntoView = original
+    else delete FakeNode.prototype.scrollIntoView
+  }
+}
+
+test('a side panel view switch keeps list and board scroll apart and scrolls only the focused card into view', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'N-1',
+        title: 'Owner ticket',
+        stage: 'dev',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+      claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' }),
+    ],
+  })
+  await withScrollSpy(async (calls) => {
+    const panel = await startPanel({
+      payloads: [
+        okPayload(snapshot),
+        okPayload(snapshot),
+        okPayload(snapshot),
+        okPayload(snapshot),
+        okPayload(snapshot),
+      ],
+      surface: 'panel',
+      headerHeight: 48,
+    })
+    panel.dom.document.documentElement.scrollTop = 240
+    const listTitle = focusById(panel.dom.content, 'title|AA-1')
+    listTitle.focus()
+    resizePanelWidth(panel, 700)
+    assert.ok(boardIn(panel.dom.content))
+    const boardTitle = focusById(panel.dom.content, 'title|AA-1')
+    assert.equal(panel.dom.document.activeElement, boardTitle)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].node, boardTitle)
+    assert.equal(calls[0].options.block, 'nearest')
+    assert.equal(calls[0].options.inline, 'nearest')
+    assert.notEqual(calls[0].options.behavior, 'smooth')
+    assert.equal(
+      panel.dom.document.documentElement.scrollTop,
+      0,
+      'the list vertical position is not applied to the board',
+    )
+    assert.equal(
+      panel.dom.document.documentElement.style.getPropertyValue('--sf-header-height'),
+      '56px',
+      'the sticky header offset is active for scrollIntoView',
+    )
+
+    const board = boardIn(panel.dom.content)
+    board.scrollLeft = 180
+    panel.dom.document.documentElement.scrollTop = 90
+    resizePanelWidth(panel, 679)
+    assert.equal(boardIn(panel.dom.content), undefined)
+    const listTitleAgain = focusById(panel.dom.content, 'title|AA-1')
+    assert.equal(panel.dom.document.activeElement, listTitleAgain)
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].node, listTitleAgain)
+    assert.equal(calls[1].options.block, 'nearest')
+    assert.equal(calls[1].options.inline, 'nearest')
+    assert.equal(
+      panel.dom.document.documentElement.scrollTop,
+      240,
+      'the list returns to its own vertical position',
+    )
+
+    panel.dom.document.documentElement.scrollTop = 300
+    resizePanelWidth(panel, 700)
+    const boardAgain = boardIn(panel.dom.content)
+    assert.ok(boardAgain)
+    assert.equal(boardAgain.scrollLeft, 180, 'the board keeps its own sideways position')
+    assert.equal(
+      panel.dom.document.documentElement.scrollTop,
+      90,
+      'the board keeps its own vertical position',
+    )
+
+    const callsBeforeBoardRefresh = calls.length
+    boardAgain.scrollLeft = 60
+    panel.dom.document.documentElement.scrollTop = 70
+    panel.dom.refresh.click()
+    await flush()
+    const refreshedBoard = boardIn(panel.dom.content)
+    assert.ok(refreshedBoard)
+    assert.equal(refreshedBoard.scrollLeft, 60)
+    assert.equal(panel.dom.document.documentElement.scrollTop, 70)
+    assert.equal(calls.length, callsBeforeBoardRefresh, 'Refresh does not scroll a focused card')
+
+    const listPanel = await startPanel({
+      payloads: [okPayload(snapshot), okPayload(snapshot)],
+      surface: 'panel',
+    })
+    listPanel.dom.document.documentElement.scrollTop = 150
+    const callsBeforeListRefresh = calls.length
+    listPanel.dom.refresh.click()
+    await flush()
+    assert.equal(listPanel.dom.document.documentElement.scrollTop, 150)
+    assert.equal(calls.length, callsBeforeListRefresh, 'Refresh keeps the list position as today')
+
+    const bodyPanel = await startPanel({
+      payload: okPayload(snapshot),
+      surface: 'panel',
+    })
+    bodyPanel.dom.document.documentElement.scrollTop = 210
+    bodyPanel.dom.document.body.focus()
+    const callsBeforeBodySwitch = calls.length
+    resizePanelWidth(bodyPanel, 700)
+    assert.equal(bodyPanel.dom.document.activeElement, bodyPanel.dom.document.body)
+    assert.equal(calls.length, callsBeforeBodySwitch, 'nothing focused in the view means no scroll')
+  })
+})
+
+test('a done summary and a list without headings fall back to a heading, the Done summary or an existing control', async () => {
+  const mixed = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' }),
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(mixed), surface: 'panel' })
+  const summary = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SUMMARY' && node.getAttribute('data-focus-id') === 'summary|done',
+  )
+  assert.ok(summary)
+  summary.focus()
+  resizePanelWidth(panel, 700)
+  assert.equal(
+    panel.dom.document.activeElement,
+    focusById(panel.dom.content, 'column-heading|planning'),
+    'a focused Done summary moves to the first board column heading',
+  )
+
+  const doneOnly = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const narrow = await startPanel({ payload: okPayload(doneOnly), surface: 'panel' })
+  resizePanelWidth(narrow, 700)
+  const columnHeading = focusById(narrow.dom.content, 'column-heading|planning')
+  assert.ok(columnHeading)
+  columnHeading.focus()
+  resizePanelWidth(narrow, 679)
+  const doneSummary = elements(narrow.dom.content).find(
+    (node) => node.tagName === 'SUMMARY' && node.getAttribute('data-focus-id') === 'summary|done',
+  )
+  assert.ok(doneSummary)
+  assert.equal(
+    elements(narrow.dom.content).filter((node) => node.getAttribute('data-focus-heading') !== null).length,
+    0,
+  )
+  assert.equal(narrow.dom.document.activeElement, doneSummary)
+
+  const idle = baseSnapshot({ claims: [], ownerQueue: [] })
+  const idlePanel = await startPanel({ payload: okPayload(idle), surface: 'panel' })
+  resizePanelWidth(idlePanel, 700)
+  const idleHeading = focusById(idlePanel.dom.content, 'column-heading|planning')
+  assert.ok(idleHeading)
+  idleHeading.focus()
+  resizePanelWidth(idlePanel, 679)
+  assert.equal(
+    elements(idlePanel.dom.content).filter((node) => node.getAttribute('data-focus-heading') !== null).length,
+    0,
+  )
+  assert.equal(idlePanel.dom.document.activeElement, idlePanel.dom.select)
+  assert.notEqual(idlePanel.dom.document.activeElement, idlePanel.dom.document.body)
+
+  const noRepositories = baseSnapshot({ claims: [], ownerQueue: [], repositories: [] })
+  const noRepositoryPanel = await startPanel({
+    payload: okPayload(noRepositories),
+    surface: 'panel',
+  })
+  resizePanelWidth(noRepositoryPanel, 700)
+  const noRepositoryHeading = focusById(noRepositoryPanel.dom.content, 'column-heading|planning')
+  assert.ok(noRepositoryHeading)
+  noRepositoryHeading.focus()
+  resizePanelWidth(noRepositoryPanel, 679)
+  const activeAfterNoGroups = noRepositoryPanel.dom.document.activeElement
+  assert.ok(activeAfterNoGroups)
+  assert.notEqual(activeAfterNoGroups, noRepositoryPanel.dom.document.body)
+  assert.equal(activeAfterNoGroups.getAttribute('data-focus-id'), 'wide-tab-button')
+})
+
+test('a wide tab card that leaves the snapshot on refresh does not move focus to a heading', async () => {
+  const first = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: 'Leaving ticket', stage: 'dev', status: 'working' })],
+  })
+  const second = baseSnapshot({
+    claims: [claim({ issue: 'BB-1', title: 'Remaining ticket', stage: 'qa', status: 'working' })],
+  })
+  const wide = await startPanel({
+    payloads: [okPayload(first), okPayload(second)],
+    surface: 'editor',
+  })
+  const card = focusById(wide.dom.content, 'title|AA-1')
+  assert.ok(card)
+  card.focus()
+  wide.dom.refresh.click()
+  await flush()
+  assert.equal(focusById(wide.dom.content, 'title|AA-1'), undefined)
+  const wideHeading = elements(wide.dom.content).find(
+    (node) => node.getAttribute('data-focus-heading') !== null,
+  )
+  assert.ok(wideHeading)
+  assert.notEqual(wide.dom.document.activeElement, wideHeading)
+  assert.equal(elements(wide.dom.content).includes(wide.dom.document.activeElement), false)
+
+  const panel = await startPanel({
+    payloads: [okPayload(first), okPayload(second)],
+    surface: 'panel',
+  })
+  const panelCard = focusById(panel.dom.content, 'title|AA-1')
+  assert.ok(panelCard)
+  panelCard.focus()
+  panel.dom.refresh.click()
+  await flush()
+  const panelHeading = elements(panel.dom.content).find(
+    (node) => node.getAttribute('data-focus-heading') !== null,
+  )
+  assert.ok(panelHeading)
+  assert.equal(panel.dom.document.activeElement, panelHeading)
+  assert.equal(panelHeading.getAttribute('data-focus-id'), 'group-heading|working')
+})
+
+test('README names the side panel list view and board view for owner queue entries and the merge line', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(readme, /the side panel still shows the merge line and any readable owner queue entries/)
+  assert.doesNotMatch(
+    readme,
+    /The side panel lists an owner queue entry without a claim under Needs you\./,
+  )
+  assert.doesNotMatch(readme, /the side panel stays a list/)
+  assert.match(
+    readme,
+    /the side panel list view still shows the merge line and any readable owner queue entries, while the side panel board view draws only the `Merging` column and names any readable owner queue entries it does not show/,
+  )
+  assert.match(
+    readme,
+    /The side panel list view lists an owner queue entry without a claim under Needs you\. On the board, in the wide tab and in the side panel board view, an owner queue entry without a claim stays in Other/,
+  )
+  assert.match(readme, /the grouped list in the side panel list view stays as it is/)
+  assert.match(readme, /as the side panel list view line does/)
 })

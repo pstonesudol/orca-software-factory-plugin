@@ -2501,6 +2501,7 @@
         var savedOpenGroups = {}
         var savedBoardScrollLeft = null
         var savedBoardScrollTop = null
+        var savedListScrollTop = null
         var pendingFocus = null
         var pendingFocusInfo = null
         var tabBusy = false
@@ -3796,6 +3797,15 @@
               pr: '',
             }
           }
+          if (focusId.indexOf('summary|') === 0) {
+            return {
+              id: focusId,
+              kind: 'summary',
+              key: focusId.slice('summary|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
           return null
         }
 
@@ -3944,12 +3954,68 @@
           return null
         }
 
-        function findFocusTargetWithFallback(root, focusId, capturedInfo) {
+        function doneSummaryFocusTarget(root) {
+          if (!root) return null
+          if (
+            root.nodeType === 1 &&
+            root.tagName === 'SUMMARY' &&
+            typeof root.getAttribute === 'function' &&
+            root.getAttribute('data-focus-id') === 'summary|done'
+          ) {
+            return root
+          }
+          var children = root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var found = doneSummaryFocusTarget(children[index])
+            if (found) return found
+          }
+          return null
+        }
+
+        function firstControlFocusTarget(root) {
+          if (!root) return null
+          if (
+            root.nodeType === 1 &&
+            (root.tagName === 'BUTTON' ||
+              root.tagName === 'SELECT' ||
+              root.tagName === 'SUMMARY' ||
+              root.tagName === 'A') &&
+            root.disabled !== true &&
+            root.hidden !== true &&
+            typeof root.focus === 'function'
+          ) {
+            return root
+          }
+          var children = root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var found = firstControlFocusTarget(children[index])
+            if (found) return found
+          }
+          return null
+        }
+
+        function firstExistingControlFocusTarget(root) {
+          if (
+            repoFilterSelect &&
+            typeof repoFilterSelect.focus === 'function' &&
+            repoFilterSelect.disabled !== true &&
+            !(filterRow && filterRow.hidden)
+          ) {
+            return repoFilterSelect
+          }
+          var inContent = firstControlFocusTarget(root)
+          if (inContent) return inContent
+          if (refreshButton && refreshButton.disabled !== true) return refreshButton
+          return null
+        }
+
+        function findFocusTargetWithFallback(root, focusId, capturedInfo, allowHeadingFallback) {
           if (!isText(focusId)) return null
           var exact = findFocusTarget(root, focusId)
           if (exact) return exact
           var cardFallback = findFocusFallback(root, focusId, capturedInfo)
           if (cardFallback) return cardFallback
+          if (!allowHeadingFallback) return null
           var info =
             capturedInfo && capturedInfo.id === focusId
               ? capturedInfo
@@ -3957,11 +4023,16 @@
           if (
             info &&
             (info.kind === 'heading' ||
+              info.kind === 'summary' ||
               info.kind === 'title' ||
               info.kind === 'ticket' ||
               info.kind === 'pr')
           ) {
-            return firstHeadingFocusTarget(root)
+            var headingTarget = firstHeadingFocusTarget(root)
+            if (headingTarget) return headingTarget
+            var summaryTarget = doneSummaryFocusTarget(root)
+            if (summaryTarget) return summaryTarget
+            return firstExistingControlFocusTarget(root)
           }
           return null
         }
@@ -4009,6 +4080,24 @@
           return open
         }
 
+        function isNodeInside(node, root) {
+          var current = node
+          while (current) {
+            if (current === root) return true
+            current = current.parentNode
+          }
+          return false
+        }
+
+        function bringFocusIntoView(node) {
+          if (!node || typeof node.scrollIntoView !== 'function') return
+          try {
+            node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+          } catch (error) {
+            // A stub or older engine without scroll options keeps the current scroll.
+          }
+        }
+
         function renderSnapshotWithFreshness(snapshot, freshness) {
           renderingSnapshot = true
           try {
@@ -4020,20 +4109,36 @@
 
         function renderSnapshotBody(snapshot, freshness) {
           var savedFocus = focusedLinkInfo()
+          var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var detailsViewShown = containsClass(content, 'details-view')
+          var previousPanelView = null
+          if (surface === 'panel' && !detailsViewShown) {
+            previousPanelView = findByClass(content, 'panel-board') ? 'board' : 'list'
+          }
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
             savedOpenGroups = Object.assign({}, savedOpenGroups, openGroups)
             openGroups = savedOpenGroups
             var currentBoard = findByClass(content, 'board')
-            if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
-              savedBoardScrollLeft = currentBoard.scrollLeft
-            }
             var docRoot = document.documentElement
-            if (docRoot && typeof docRoot.scrollTop === 'number') {
-              savedBoardScrollTop = docRoot.scrollTop
+            if (surface === 'editor' || previousPanelView === 'board') {
+              if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
+                savedBoardScrollLeft = currentBoard.scrollLeft
+              }
+              if (docRoot && typeof docRoot.scrollTop === 'number') {
+                savedBoardScrollTop = docRoot.scrollTop
+              }
+            } else if (previousPanelView === 'list') {
+              if (docRoot && typeof docRoot.scrollTop === 'number') {
+                savedListScrollTop = docRoot.scrollTop
+              }
             }
           }
+          var panelViewSwitched =
+            surface === 'panel' &&
+            previousPanelView !== null &&
+            !detailsViewShown &&
+            panelViewMode() !== previousPanelView
           currentSnapshot = snapshot
           currentFreshness = freshness
           tabMessageNode = null
@@ -4053,7 +4158,6 @@
             selectedFocusId = null
             selectedFocusInfo = null
           }
-          var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var stale = freshness.stale === true
 
           if (surface === 'panel') {
@@ -4073,12 +4177,24 @@
               if (panelBoardNode && savedBoardScrollLeft !== null) {
                 panelBoardNode.scrollLeft = savedBoardScrollLeft
               }
-              if (savedBoardScrollTop !== null) {
-                var panelBoardRoot = document.documentElement
-                if (panelBoardRoot) panelBoardRoot.scrollTop = savedBoardScrollTop
+              var panelBoardRoot = document.documentElement
+              if (panelBoardRoot && typeof panelBoardRoot.scrollTop === 'number') {
+                if (savedBoardScrollTop !== null) {
+                  panelBoardRoot.scrollTop = savedBoardScrollTop
+                } else if (previousPanelView === 'list') {
+                  panelBoardRoot.scrollTop = 0
+                }
               }
             } else {
               renderListInto(content, model, prAllowedHosts, openGroups, stale)
+              var panelListRoot = document.documentElement
+              if (panelListRoot && typeof panelListRoot.scrollTop === 'number') {
+                if (savedListScrollTop !== null) {
+                  panelListRoot.scrollTop = savedListScrollTop
+                } else if (previousPanelView === 'board') {
+                  panelListRoot.scrollTop = 0
+                }
+              }
             }
             renderFooter(freshness)
           } else {
@@ -4114,7 +4230,12 @@
             var requestedInfo = pendingFocusInfo
             pendingFocus = null
             pendingFocusInfo = null
-            var pendingTarget = findFocusTargetWithFallback(content, requested, requestedInfo)
+            var pendingTarget = findFocusTargetWithFallback(
+              content,
+              requested,
+              requestedInfo,
+              surface === 'panel',
+            )
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
               if (
                 surface === 'editor' &&
@@ -4128,9 +4249,20 @@
             }
           }
           if (!focused && savedFocus) {
-            var focusTarget = findFocusTargetWithFallback(content, savedFocus.id, savedFocus)
+            var focusTarget = findFocusTargetWithFallback(
+              content,
+              savedFocus.id,
+              savedFocus,
+              surface === 'panel',
+            )
             if (focusTarget && typeof focusTarget.focus === 'function') {
               focusTarget.focus({ preventScroll: true })
+            }
+          }
+          if (panelViewSwitched) {
+            var activeAfterSwitch = document.activeElement
+            if (activeAfterSwitch && isNodeInside(activeAfterSwitch, content)) {
+              bringFocusIntoView(activeAfterSwitch)
             }
           }
         }
