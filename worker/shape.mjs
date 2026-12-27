@@ -78,7 +78,7 @@ const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9])[A-Za-z][A-Za-z0-9+.-]*:\/\//
 const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9])file:\//i
 const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
 const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
-const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9_$]/
+const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9._$-]/
 const OPENING = /^["'`(<{*]+/
 const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/

@@ -667,6 +667,7 @@ test('review prose drops flag, diff marker, extra root, forward-slash drive and 
     '_/Users/alex/secret.txt_',
     '/users/alex/secret.txt',
     'see \\\\nas01\\work$',
+    'read \\\\nas01\\.private\\key.txt',
   ]
   for (const value of blocked) {
     const review = shapeReview({
