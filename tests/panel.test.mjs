@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { DETAIL_TIMEOUT_MS } from '../worker/run-detail.mjs'
+import { DETAIL_TIMEOUT_MS, REMOTE_DETAIL_TIMEOUT_MS } from '../worker/run-detail.mjs'
 import { CLOSE_FALLBACK_MS, KILL_GRACE_MS } from '../worker/run-status.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
 import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
@@ -9427,7 +9427,11 @@ test('reviews are read on details open in two separate requests with the page ti
   assert.deepEqual(Object.keys(panel.reviewRequests[0].args), ['issue'])
   assert.deepEqual(Object.keys(panel.reviewRemoteRequests[0].args), ['issue'])
   assert.equal(panel.reviewRequests[0].options.timeoutMs, 60000)
-  assert.equal(panel.reviewRemoteRequests[0].options.timeoutMs, 90000)
+  const longestQueuedRemote = (REMOTE_DETAIL_TIMEOUT_MS + KILL_GRACE_MS + CLOSE_FALLBACK_MS) * 2
+  assert.ok(
+    panel.reviewRemoteRequests[0].options.timeoutMs > longestQueuedRemote,
+    `review.remote.read deadline ${panel.reviewRemoteRequests[0].options.timeoutMs} covers ${longestQueuedRemote}`,
+  )
   const text = reviewSectionText(panel.dom.content)
   assert.match(text, /Review/)
   assert.match(text, /Reading the review\.\.\./)
@@ -9843,6 +9847,152 @@ test('the Review section shows the reviewed commit and the moved or unknown comm
   const remoteUnknown = await reviewTextFor(sampleReviewData(), sampleRemoteData({ pullRequest: null }))
   assert.match(remoteUnknown, /Could not check whether the pull request has changed since this review/)
   assert.doesNotMatch(remoteUnknown, /The pull request has changed since this review/)
+})
+
+test('the Review section shows the reviewed commit in every GitHub state and says it could not check only after the read is no longer running', async () => {
+  const snapshot = workspaceSnapshot()
+  async function textFor(options) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1'),
+      ...options,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return reviewSectionText(panel.dom.content)
+  }
+  const sentence = 'Could not check whether the pull request has changed since this review'
+  const countSentence = (text) => text.split(sentence).length - 1
+
+  const pending = await textFor({ reviewRemoteRead: 'PENDING' })
+  assert.match(pending, /Reviewed commit: 0123456789ab/)
+  assert.equal(countSentence(pending), 0)
+  assert.ok(pending.indexOf('Verdict: Approved') < pending.indexOf('Reviewed commit:'))
+  assert.ok(pending.indexOf('Findings') < pending.indexOf('Reviewed commit:'))
+  assert.ok(pending.indexOf('Reviewed commit:') < pending.indexOf('Reading from GitHub'))
+
+  const unsupported = await textFor({ reviewRemoteRead: { state: 'unsupported' } })
+  assert.match(unsupported, /Reviewed commit: 0123456789ab/)
+  assert.equal(countSentence(unsupported), 1)
+  assert.match(unsupported, /Update the factory to use this/)
+  assert.ok(
+    unsupported.indexOf('Reviewed commit:') <
+      unsupported.indexOf('Update the factory to use this'),
+  )
+
+  const noPr = await textFor({
+    reviewRemoteRead: { state: 'no-pull-request', issue: 'AA-1', remote: null, forgeOk: false },
+  })
+  assert.match(noPr, /Reviewed commit: 0123456789ab/)
+  assert.match(noPr, /No pull request yet/)
+  assert.equal(countSentence(noPr), 1)
+  assert.ok(noPr.indexOf('Reviewed commit:') < noPr.indexOf('No pull request yet'))
+
+  for (const state of ['read-failed', 'timed-out', 'busy', 'unavailable']) {
+    const failed = await textFor({
+      reviewRemoteRead: { state, issue: 'AA-1', remote: null, forgeOk: false },
+    })
+    assert.match(failed, /Reviewed commit: 0123456789ab/)
+    assert.equal(countSentence(failed), 1)
+    assert.ok(failed.indexOf('Reviewed commit:') < failed.indexOf('Open comments: could not read'))
+  }
+
+  const unknownRemote = await textFor({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({ pullRequest: null }),
+    }),
+  })
+  assert.match(unknownRemote, /Reviewed commit: 0123456789ab/)
+  assert.equal(countSentence(unknownRemote), 1)
+  assert.ok(unknownRemote.indexOf('Reviewed commit:') < unknownRemote.indexOf('Open comments'))
+
+  const same = await textFor({ reviewRemoteRead: sampleRemoteAnswer('AA-1') })
+  assert.equal(countSentence(same), 0)
+  assert.doesNotMatch(same, /The pull request has changed since this review/)
+})
+
+test('the Review section says malformed local lists could not be read and keeps the checks when the summary is unreadable', async () => {
+  const snapshot = workspaceSnapshot()
+  async function textFor(options) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleRemoteAnswer('AA-1'),
+      ...options,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return reviewSectionText(panel.dom.content)
+  }
+
+  const malformedLocal = await textFor({
+    reviewRead: sampleReviewAnswer('AA-1', {
+      review: sampleReviewData({ rounds: null, findings: null }),
+    }),
+  })
+  assert.match(malformedLocal, /Rounds: could not read/)
+  assert.match(malformedLocal, /Findings: could not read/)
+  assert.doesNotMatch(malformedLocal, /No rounds recorded|No findings/)
+
+  const nullSummary = await textFor({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({ checksSummary: null }),
+    }),
+  })
+  assert.match(nullSummary, /Overall checks result: could not read/)
+  assert.match(nullSummary, /build, Pass/)
+  assert.match(nullSummary, /unit, Fail/)
+  assert.doesNotMatch(nullSummary, /Checks: could not read/)
+  assert.doesNotMatch(nullSummary, /No checks/)
+
+  const badSummary = await textFor({
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({ checksSummary: 'other' }),
+    }),
+  })
+  assert.match(badSummary, /Overall checks result: could not read/)
+  assert.match(badSummary, /build, Pass/)
+})
+
+test('the review.remote.read deadline covers a queued remote read and a waiting read is not shown as failed', async (t) => {
+  const longestRemoteRead = REMOTE_DETAIL_TIMEOUT_MS + KILL_GRACE_MS + CLOSE_FALLBACK_MS
+  const longestQueuedRemote = longestRemoteRead * 2
+  const snapshot = workspaceSnapshot()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = deferred()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead() {
+      return pending.promise
+    },
+    enforceRequestTimeout: true,
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const timeoutMs = panel.reviewRemoteRequests[0].options.timeoutMs
+  assert.ok(
+    timeoutMs > longestQueuedRemote,
+    `review.remote.read deadline ${timeoutMs} covers ${longestQueuedRemote}`,
+  )
+  t.mock.timers.tick(longestQueuedRemote)
+  await flush(3)
+  const waitingText = reviewSectionText(panel.dom.content)
+  assert.match(waitingText, /Reading from GitHub/)
+  assert.doesNotMatch(
+    waitingText,
+    /Open comments: could not read|Checks: could not read|Size of the change: could not read/,
+  )
+  assert.match(waitingText, /Reviewed commit: 0123456789ab/)
+  assert.doesNotMatch(waitingText, /Could not check whether/)
+
+  pending.resolve(sampleRemoteAnswer('AA-1'))
+  await flush(3)
+  const resolvedText = reviewSectionText(panel.dom.content)
+  assert.match(resolvedText, /Open comments: 1/)
+  assert.match(resolvedText, /Checks: Failing/)
+  assert.match(resolvedText, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.doesNotMatch(resolvedText, /Reading from GitHub/)
 })
 
 test('hostile review text and GitHub text render as inert text nodes only', async () => {

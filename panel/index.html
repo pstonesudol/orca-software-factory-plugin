@@ -2621,8 +2621,8 @@
             return
           }
           var review = answer.review
-          var rounds = Array.isArray(review.rounds) ? review.rounds : []
-          var findings = Array.isArray(review.findings) ? review.findings : []
+          var rounds = Array.isArray(review.rounds) ? review.rounds : null
+          var findings = Array.isArray(review.findings) ? review.findings : null
           var newest = reviewNewestRound(review)
           var verdictInfo = reviewVerdictInfo(newest ? newest.verdict : null)
 
@@ -2630,7 +2630,9 @@
           section.appendChild(reviewWordLine('Verdict: ', verdictInfo))
 
           section.appendChild(el('h4', 'review-subtitle', 'Rounds'))
-          if (rounds.length === 0) {
+          if (rounds === null) {
+            section.appendChild(el('p', 'review-message', 'Rounds: could not read'))
+          } else if (rounds.length === 0) {
             section.appendChild(el('p', 'review-message', 'No rounds recorded'))
           } else {
             var roundList = el('ul', 'review-list')
@@ -2660,7 +2662,9 @@
           }
 
           section.appendChild(el('h4', 'review-subtitle', 'Findings'))
-          if (findings.length === 0) {
+          if (findings === null) {
+            section.appendChild(el('p', 'review-message', 'Findings: could not read'))
+          } else if (findings.length === 0) {
             section.appendChild(el('p', 'review-message', 'No findings'))
           } else {
             var findingList = el('ul', 'review-list')
@@ -2794,20 +2798,16 @@
 
         function renderReviewChecks(section, remote, stale) {
           section.appendChild(el('h4', 'review-subtitle', 'Checks'))
-          if (
-            !reviewIsObject(remote) ||
-            !Array.isArray(remote.checks) ||
-            !isText(remote.checksSummary)
-          ) {
+          if (!reviewIsObject(remote) || !Array.isArray(remote.checks)) {
             section.appendChild(el('p', 'review-message', 'Checks: could not read'))
             return
           }
           var summary = reviewChecksSummaryInfo(remote.checksSummary)
           if (summary === null) {
-            section.appendChild(el('p', 'review-message', 'Checks: could not read'))
-            return
-          }
-          if (summary.state === null) {
+            section.appendChild(
+              el('p', 'review-message', 'Overall checks result: could not read'),
+            )
+          } else if (summary.state === null) {
             section.appendChild(el('p', 'review-message', summary.word))
           } else {
             section.appendChild(reviewWordLine('Checks: ', summary))
@@ -2857,7 +2857,7 @@
           )
         }
 
-        function renderReviewedCommit(section, review, remote) {
+        function renderReviewedCommit(section, review, remoteAnswer) {
           if (!reviewIsObject(review)) return
           var reviewedHead = reviewReviewedHead(review)
           section.appendChild(el('h4', 'review-subtitle', 'Reviewed commit'))
@@ -2868,12 +2868,16 @@
               'Reviewed commit: ' + (isText(reviewedHead) ? reviewShortHead(reviewedHead) : 'unknown'),
             ),
           )
-          var currentHead =
-            reviewIsObject(remote) &&
-            reviewIsObject(remote.pullRequest) &&
-            isText(remote.pullRequest.headSha)
-              ? remote.pullRequest.headSha
-              : null
+          var answer = reviewIsObject(remoteAnswer) ? remoteAnswer : {}
+          if (answer.state === 'reading' || answer.state === 'idle') return
+          var currentHead = null
+          if (answer.state === 'ok' && reviewIsObject(answer.remote)) {
+            var remote = answer.remote
+            currentHead =
+              reviewIsObject(remote.pullRequest) && isText(remote.pullRequest.headSha)
+                ? remote.pullRequest.headSha
+                : null
+          }
           var commitState = reviewedCommitState(reviewedHead, currentHead)
           if (commitState === 'moved') {
             var warning = el(
@@ -2913,9 +2917,6 @@
           renderReviewComments(section, remote, stale)
           renderReviewChecks(section, remote, stale)
           renderReviewSize(section, remote)
-          if (reviewIsObject(localAnswer) && localAnswer.state === 'ok') {
-            renderReviewedCommit(section, localAnswer.review, remote)
-          }
         }
 
         function reviewLocalAnswer() {
@@ -2958,18 +2959,25 @@
               demoAnswers.local.state !== 'no-claim' &&
               demoAnswers.local.state !== 'ambiguous'
             ) {
+              renderReviewedCommit(
+                section,
+                demoAnswers.local.review,
+                demoAnswers.remote,
+              )
               renderReviewRemote(section, demoAnswers.remote, demoAnswers.local, stale)
             }
             return section
           }
           var localAnswer = reviewLocalAnswer()
           renderReviewLocal(section, localAnswer, stale)
+          var remoteAnswer = reviewRemoteAnswerData()
           if (
             localAnswer.state !== 'unsupported' &&
             localAnswer.state !== 'no-claim' &&
             localAnswer.state !== 'ambiguous'
           ) {
-            renderReviewRemote(section, reviewRemoteAnswerData(), localAnswer, stale)
+            renderReviewedCommit(section, localAnswer.review, remoteAnswer)
+            renderReviewRemote(section, remoteAnswer, localAnswer, stale)
           }
           return section
         }
@@ -3083,7 +3091,7 @@
             request = window.orca.plugin.request(
               'review.remote.read',
               { issue: key },
-              { timeoutMs: 90000 },
+              { timeoutMs: 150000 },
             )
           } catch (error) {
             finish('failed')
