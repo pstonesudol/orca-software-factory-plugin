@@ -3784,6 +3784,18 @@
               pr: '',
             }
           }
+          var headingPrefixes = ['column-heading|', 'group-heading|']
+          for (var headingIndex = 0; headingIndex < headingPrefixes.length; headingIndex += 1) {
+            var headingPrefix = headingPrefixes[headingIndex]
+            if (focusId.indexOf(headingPrefix) !== 0) continue
+            return {
+              id: focusId,
+              kind: 'heading',
+              key: focusId.slice(headingPrefix.length),
+              repository: '',
+              pr: '',
+            }
+          }
           return null
         }
 
@@ -3944,7 +3956,10 @@
               : focusInfoFromFocusId(focusId)
           if (
             info &&
-            (info.kind === 'title' || info.kind === 'ticket' || info.kind === 'pr')
+            (info.kind === 'heading' ||
+              info.kind === 'title' ||
+              info.kind === 'ticket' ||
+              info.kind === 'pr')
           ) {
             return firstHeadingFocusTarget(root)
           }

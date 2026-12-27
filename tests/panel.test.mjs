@@ -9532,6 +9532,119 @@ test('focus follows a ticket across a switch and falls back to the first heading
   assert.equal(active.getAttribute('data-focus-id'), 'merge-title|DONE-1|alpha|12')
 })
 
+test('a heading focus moves to the first heading of the other view, and Refresh keeps the same heading', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'N-1',
+        title: 'Owner ticket',
+        stage: 'dev',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+      claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' }),
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const firstHeading = (content) =>
+    elements(content).find((node) => node.getAttribute('data-focus-heading') !== null)
+  const doneGroup = (content) =>
+    elements(content).find(
+      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+    )
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const doneDetails = doneGroup(panel.dom.content)
+  assert.ok(doneDetails)
+  doneDetails.open = true
+  const doneTitle = focusById(panel.dom.content, 'title|DONE-1')
+  assert.ok(doneTitle)
+  doneTitle.focus()
+  assert.equal(panel.dom.document.activeElement, doneTitle)
+
+  resizePanelWidth(panel, 800)
+  const boardFirst = firstHeading(panel.dom.content)
+  assert.ok(boardFirst)
+  assert.equal(boardFirst.getAttribute('data-focus-id'), 'column-heading|planning')
+  assert.equal(panel.dom.document.activeElement, boardFirst)
+
+  resizePanelWidth(panel, 600)
+  const listFirst = firstHeading(panel.dom.content)
+  assert.ok(listFirst)
+  assert.equal(listFirst.getAttribute('data-focus-id'), 'group-heading|needs-you')
+  assert.equal(panel.dom.document.activeElement, listFirst)
+  const doneAfterNarrow = doneGroup(panel.dom.content)
+  assert.ok(doneAfterNarrow)
+  assert.equal(doneAfterNarrow.open, true)
+
+  const reverse = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const listHeading = focusById(reverse.dom.content, 'group-heading|working')
+  assert.ok(listHeading)
+  listHeading.focus()
+  resizePanelWidth(reverse, 800)
+  const boardFirstReverse = firstHeading(reverse.dom.content)
+  assert.ok(boardFirstReverse)
+  assert.equal(boardFirstReverse.getAttribute('data-focus-id'), 'column-heading|planning')
+  assert.equal(reverse.dom.document.activeElement, boardFirstReverse)
+
+  const laterBoardHeading = focusById(reverse.dom.content, 'column-heading|merging')
+  assert.ok(laterBoardHeading)
+  laterBoardHeading.focus()
+  resizePanelWidth(reverse, 600)
+  const listFirstReverse = firstHeading(reverse.dom.content)
+  assert.ok(listFirstReverse)
+  assert.equal(listFirstReverse.getAttribute('data-focus-id'), 'group-heading|needs-you')
+  assert.equal(reverse.dom.document.activeElement, listFirstReverse)
+
+  const refreshed = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+  })
+  const workingHeading = focusById(refreshed.dom.content, 'group-heading|working')
+  assert.ok(workingHeading)
+  workingHeading.focus()
+  refreshed.dom.refresh.click()
+  await flush()
+  const workingAfterRefresh = focusById(refreshed.dom.content, 'group-heading|working')
+  assert.ok(workingAfterRefresh)
+  assert.notEqual(workingAfterRefresh, workingHeading)
+  assert.equal(refreshed.dom.document.activeElement, workingAfterRefresh)
+
+  resizePanelWidth(refreshed, 800)
+  const mergingHeading = focusById(refreshed.dom.content, 'column-heading|merging')
+  assert.ok(mergingHeading)
+  mergingHeading.focus()
+  refreshed.dom.refresh.click()
+  await flush()
+  const mergingAfterRefresh = focusById(refreshed.dom.content, 'column-heading|merging')
+  assert.ok(mergingAfterRefresh)
+  assert.notEqual(mergingAfterRefresh, mergingHeading)
+  assert.equal(refreshed.dom.document.activeElement, mergingAfterRefresh)
+
+  const bodyPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  bodyPanel.dom.document.body.focus()
+  assert.equal(bodyPanel.dom.document.activeElement, bodyPanel.dom.document.body)
+  resizePanelWidth(bodyPanel, 800)
+  assert.equal(bodyPanel.dom.document.activeElement, bodyPanel.dom.document.body)
+  resizePanelWidth(bodyPanel, 600)
+  assert.equal(bodyPanel.dom.document.activeElement, bodyPanel.dom.document.body)
+
+  const wideTabButton = focusById(bodyPanel.dom.content, 'wide-tab-button')
+  assert.ok(wideTabButton)
+  wideTabButton.focus()
+  resizePanelWidth(bodyPanel, 800)
+  const wideTabButtonOnBoard = focusById(bodyPanel.dom.content, 'wide-tab-button')
+  assert.ok(wideTabButtonOnBoard)
+  assert.equal(bodyPanel.dom.document.activeElement, wideTabButtonOnBoard)
+})
+
 test('a switch between list and board is silent in both live regions', async () => {
   const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })] })
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
