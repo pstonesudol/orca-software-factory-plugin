@@ -8528,6 +8528,200 @@ test('an owner queue entry without a claim that is in the merge line appears onc
   ])
 })
 
+test('a claimless owner queue entry matching a unique line entry keeps its owner wording under the matching repository filter', async () => {
+  const queueItem = {
+    type: 'approve-merge',
+    issue: 'Q-FILTER',
+    title: 'Filtered owner queue ticket',
+    since: null,
+    url: 'https://linear.app/example/issue/Q-FILTER',
+  }
+  const snapshot = mergeLineSnapshot({
+    claims: [],
+    ownerQueue: [queueItem],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'Q-FILTER',
+        repository: 'alpha',
+        pr: 42,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const alphaModel = viewModel.buildViewModel(snapshot, 'alpha')
+  assert.equal(alphaModel.ownerQueueHidden, 0)
+  assert.equal(alphaModel.mergeLine.hiddenByFilter, 0)
+  assert.equal(alphaModel.activeBeforeFilter, 1)
+  assert.equal(alphaModel.activeAfterFilter, 1)
+  const queueGroup = alphaModel.groups.find((group) => group.key === 'needs-you')
+  assert.deepEqual(queueGroup.tickets.map((ticket) => ticket.key), ['Q-FILTER'])
+  const merging = alphaModel.columns.find((column) => column.key === 'merging')
+  assert.equal(merging.tickets.length, 1)
+  assert.equal(merging.tickets[0].fromOwnerQueue, true)
+  assert.equal(merging.tickets[0].word, 'Approve the merge')
+  assert.equal(merging.tickets[0].needsOwner, true)
+  assert.equal(merging.tickets[0].ownerCounted, false)
+  assert.equal(merging.tickets[0].inMergeLine, true)
+  assert.equal(merging.tickets[0].place, 1)
+  assert.equal(merging.tickets[0].repository, 'alpha')
+  assert.equal(merging.tickets[0].prNumber, 42)
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  wide.dom.select.value = 'alpha'
+  wide.dom.select.dispatchEvent('change')
+  const mergingColumn = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  const card = cardByKey(mergingColumn, 'Q-FILTER')
+  assert.ok(card)
+  assert.match(card.textContent, /Filtered owner queue ticket/)
+  assert.match(card.textContent, /Place 1 of 1/)
+  const words = elements(card)
+    .filter((node) => hasClass(node, 'status-word'))
+    .map((node) => [
+      node.textContent,
+      hasClass(node, 'tone-owner'),
+      hasClass(node, 'owner-note'),
+    ])
+  assert.deepEqual(words, [
+    ['Merging now', false, false],
+    ['Approve the merge', true, false],
+    ['Needs the owner', true, true],
+  ])
+  assert.doesNotMatch(wide.dom.content.textContent, /owner queue item is hidden by the repository filter/)
+
+  const betaModel = viewModel.buildViewModel(snapshot, 'beta')
+  assert.equal(betaModel.ownerQueueHidden, 1)
+  assert.equal(betaModel.mergeLine.hiddenByFilter, 1)
+  assert.equal(betaModel.activeBeforeFilter, 1)
+  assert.equal(betaModel.activeAfterFilter, 0)
+  const betaMerging = betaModel.columns.find((column) => column.key === 'merging')
+  assert.equal(betaMerging.tickets.length, 0)
+})
+
+test('board renders readable merge line cards when claims are unavailable and keeps the warning', async () => {
+  const snapshot = mergeLineSnapshot({ claims: null, ownerQueue: [] })
+  const page = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.match(page.dom.content.textContent, /Tickets unavailable/)
+  assert.ok(boardIn(page.dom.content))
+  const merging = boardColumns(page.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(merging)
+  const card = cardByKey(merging, 'AA-1')
+  assert.ok(card)
+  assert.match(card.textContent, /Place 1 of 2/)
+  assert.match(card.textContent, /Merging now/)
+  assert.match(card.textContent, /PR #10/)
+  assert.equal(
+    elements(merging).find((node) => hasClass(node, 'count-badge')).textContent,
+    '3',
+  )
+
+  const unreadable = mergeLineSnapshot({ claims: null, ownerQueue: [], mergeLine: null })
+  const unreadablePage = await startPanel({
+    payload: okPayload(unreadable),
+    surface: 'editor',
+  })
+  assert.match(unreadablePage.dom.content.textContent, /Tickets unavailable/)
+  assert.equal(boardIn(unreadablePage.dom.content), undefined)
+})
+
+test('board merge line card uses the entry PR number when the matched claim names another and focus moves between them', async () => {
+  const baseClaim = {
+    issue: 'ENG-105',
+    repository: 'alpha',
+    title: 'Different PR numbers',
+    issueUrl: 'https://linear.app/example/issue/ENG-105',
+    stage: 'dev',
+    status: 'working',
+    pr: {
+      number: 10,
+      url: 'https://github.com/example-org/alpha/pull/10',
+      state: 'open',
+      checks: 'passing',
+    },
+  }
+  const out = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [claim(baseClaim)],
+    mergeLine: [],
+  })
+  const inLine = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [claim(baseClaim)],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'ENG-105',
+        repository: 'alpha',
+        pr: 11,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const model = viewModel.buildViewModel(inLine, '')
+  const merging = model.columns.find((column) => column.key === 'merging')
+  assert.equal(merging.tickets.length, 1)
+  assert.equal(merging.tickets[0].prNumber, 11)
+  assert.equal(merging.tickets[0].prUrl, null)
+  assert.equal(merging.tickets[0].mergePr, 11)
+  assert.equal(model.mergeLine.entries[0].prNumber, 11)
+  assert.equal(model.mergeLine.entries[0].prUrl, null)
+
+  const wide = await startPanel({ payload: okPayload(inLine), surface: 'editor' })
+  const mergingColumn = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  const card = cardByKey(mergingColumn, 'ENG-105')
+  assert.ok(card)
+  assert.match(card.textContent, /PR #11/)
+  assert.doesNotMatch(card.textContent, /PR #10/)
+  assert.equal(
+    elements(card).some(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #11',
+    ),
+    false,
+  )
+  assert.ok(
+    elements(card).some(
+      (node) => node.tagName === 'SPAN' && hasClass(node, 'muted') && node.textContent === 'PR #11',
+    ),
+  )
+
+  const listPrFocus = 'PR #10|https://github.com/example-org/alpha/pull/10'
+  const mergeTitleFocus = 'merge-title|ENG-105|alpha|11'
+
+  const enteringTitle = await startPanel({
+    payloads: [okPayload(out), okPayload(inLine)],
+    surface: 'editor',
+  })
+  focusById(enteringTitle.dom.content, 'title|ENG-105').focus()
+  enteringTitle.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(enteringTitle), mergeTitleFocus)
+
+  const leavingTitle = await startPanel({
+    payloads: [okPayload(inLine), okPayload(out)],
+    surface: 'editor',
+  })
+  focusById(leavingTitle.dom.content, mergeTitleFocus).focus()
+  leavingTitle.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(leavingTitle), 'title|ENG-105')
+
+  const enteringPr = await startPanel({
+    payloads: [okPayload(out), okPayload(inLine)],
+    surface: 'editor',
+  })
+  focusById(enteringPr.dom.content, listPrFocus).focus()
+  enteringPr.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(enteringPr), mergeTitleFocus)
+  assert.equal(focusById(enteringPr.dom.content, 'merge-pr|ENG-105|alpha|11'), undefined)
+})
+
 test('demo merge-line states show the update hint, unreadable and empty messages and two repository groups by default', async () => {
   const unsupported = await startPanel({
     noOrca: true,

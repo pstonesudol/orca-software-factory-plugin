@@ -1582,93 +1582,6 @@
             }
           })
 
-          var queuedKeys = {}
-          var ownerQueueHidden = 0
-          ownerQueue.forEach(function (item) {
-            if (!item || typeof item !== 'object') return
-            var issue = vmTextOr(item.issue, null)
-            if (issue && queuedKeys[issue]) return
-            var claimTicket = issue && claimTickets[issue] ? claimTickets[issue] : null
-            if (claimTicket) {
-              if (issue) queuedKeys[issue] = true
-              if (claimTicket.group !== 'needs-you') {
-                var previousBucket = buckets[claimTicket.group]
-                var previousIndex = previousBucket.indexOf(claimTicket)
-                if (previousIndex !== -1) previousBucket.splice(previousIndex, 1)
-                claimTicket.group = 'needs-you'
-                claimTicket.needsOwner = true
-                claimTicket.word = queueWord(item.type)
-                buckets['needs-you'].push(claimTicket)
-              }
-              return
-            }
-            if (issue && claimIssueKeys[issue]) {
-              if (filter) {
-                queuedKeys[issue] = true
-                ownerQueueHidden += 1
-              }
-              return
-            }
-            if (filter) {
-              if (issue) queuedKeys[issue] = true
-              ownerQueueHidden += 1
-              return
-            }
-            if (issue) queuedKeys[issue] = true
-            var queueKey = issue || 'Unknown'
-            buckets['needs-you'].push({
-              key: queueKey,
-              title: vmIsText(item.title) ? item.title : null,
-              titleLabel: vmIsText(item.title) ? item.title : queueKey,
-              titleMuted: !vmIsText(item.title),
-              repository: '',
-              stage: null,
-              step: null,
-              group: 'needs-you',
-              status: vmIsText(item.type) ? item.type : null,
-              word: queueWord(item.type),
-              claimWord: null,
-              roleLine: 'No one is working on it',
-              needsOwner: true,
-              ownerCounted: false,
-              issueUrl: vmIsText(item.url) ? item.url : null,
-              prNumber: null,
-              prUrl: null,
-              fromOwnerQueue: true,
-              selectable: vmIsText(item.issue),
-              kind: null,
-              ownerAction: null,
-              skipped: [],
-              startedAt: null,
-              stageStartedAt: null,
-              waitingSince: null,
-              reviewApproved: false,
-              workspaceName: null,
-              branch: null,
-              workerRole: null,
-              hasWorker: false,
-            })
-          })
-
-          var groups = []
-          GROUP_DEFS.forEach(function (def) {
-            var tickets = buckets[def.key]
-            if (tickets.length === 0) return
-            groups.push({
-              key: def.key,
-              title: def.title,
-              tone: def.tone,
-              collapsed: def.key === 'done',
-              tickets: tickets,
-            })
-          })
-
-          var activeAfterFilter = 0
-          GROUP_DEFS.forEach(function (def) {
-            if (def.key === 'done') return
-            activeAfterFilter += buckets[def.key].length
-          })
-
           var mergeLineFeatures = Array.isArray(snap.features) ? snap.features : []
           var mergeLineSupported =
             mergeLineFeatures.indexOf('merge-line') !== -1 || Array.isArray(snap.mergeLine)
@@ -1782,6 +1695,104 @@
             hiddenByFilter: mergeHiddenByFilter,
           }
 
+          function queueEntryMatchesLineIssue(issue) {
+            if (!mergeLineReadable || !vmIsText(issue)) return false
+            if (rawMergeIssueCounts[issue] !== 1) return false
+            for (var lineIndex = 0; lineIndex < mergeEntries.length; lineIndex += 1) {
+              if (mergeEntries[lineIndex].key === issue && !shownEntryClaims[lineIndex]) {
+                return true
+              }
+            }
+            return false
+          }
+
+          var queuedKeys = {}
+          var ownerQueueHidden = 0
+          ownerQueue.forEach(function (item) {
+            if (!item || typeof item !== 'object') return
+            var issue = vmTextOr(item.issue, null)
+            if (issue && queuedKeys[issue]) return
+            var claimTicket = issue && claimTickets[issue] ? claimTickets[issue] : null
+            if (claimTicket) {
+              if (issue) queuedKeys[issue] = true
+              if (claimTicket.group !== 'needs-you') {
+                var previousBucket = buckets[claimTicket.group]
+                var previousIndex = previousBucket.indexOf(claimTicket)
+                if (previousIndex !== -1) previousBucket.splice(previousIndex, 1)
+                claimTicket.group = 'needs-you'
+                claimTicket.needsOwner = true
+                claimTicket.word = queueWord(item.type)
+                buckets['needs-you'].push(claimTicket)
+              }
+              return
+            }
+            if (issue && claimIssueKeys[issue]) {
+              if (filter) {
+                queuedKeys[issue] = true
+                ownerQueueHidden += 1
+              }
+              return
+            }
+            if (filter && !queueEntryMatchesLineIssue(issue)) {
+              if (issue) queuedKeys[issue] = true
+              ownerQueueHidden += 1
+              return
+            }
+            if (issue) queuedKeys[issue] = true
+            var queueKey = issue || 'Unknown'
+            buckets['needs-you'].push({
+              key: queueKey,
+              title: vmIsText(item.title) ? item.title : null,
+              titleLabel: vmIsText(item.title) ? item.title : queueKey,
+              titleMuted: !vmIsText(item.title),
+              repository: '',
+              stage: null,
+              step: null,
+              group: 'needs-you',
+              status: vmIsText(item.type) ? item.type : null,
+              word: queueWord(item.type),
+              claimWord: null,
+              roleLine: 'No one is working on it',
+              needsOwner: true,
+              ownerCounted: false,
+              issueUrl: vmIsText(item.url) ? item.url : null,
+              prNumber: null,
+              prUrl: null,
+              fromOwnerQueue: true,
+              selectable: vmIsText(item.issue),
+              kind: null,
+              ownerAction: null,
+              skipped: [],
+              startedAt: null,
+              stageStartedAt: null,
+              waitingSince: null,
+              reviewApproved: false,
+              workspaceName: null,
+              branch: null,
+              workerRole: null,
+              hasWorker: false,
+            })
+          })
+
+          var groups = []
+          GROUP_DEFS.forEach(function (def) {
+            var tickets = buckets[def.key]
+            if (tickets.length === 0) return
+            groups.push({
+              key: def.key,
+              title: def.title,
+              tone: def.tone,
+              collapsed: def.key === 'done',
+              tickets: tickets,
+            })
+          })
+
+          var activeAfterFilter = 0
+          GROUP_DEFS.forEach(function (def) {
+            if (def.key === 'done') return
+            activeAfterFilter += buckets[def.key].length
+          })
+
           var columnBuckets = {}
           COLUMN_DEFS.forEach(function (def) {
             columnBuckets[def.key] = []
@@ -1847,10 +1858,7 @@
               if (matchedClaim.group === 'done') activeAfterFilter += 1
               return
             }
-            if (matchedQueue) {
-              if (filter) activeAfterFilter += 1
-              return
-            }
+            if (matchedQueue) return
             activeAfterFilter += 1
           })
           if (mergeLineReadable) {
@@ -1860,14 +1868,14 @@
               var card = null
               if (matchedClaim) {
                 card = cloneBoardTicket(matchedClaim)
-                if (card.prNumber === null || card.prNumber === undefined) {
+                if (entry.prNumber !== null && entry.prNumber !== undefined) {
                   card.prNumber = entry.prNumber
                 }
                 card.prUrl = entry.prUrl
               } else if (matchedQueue) {
                 card = cloneBoardTicket(matchedQueue)
                 card.repository = entry.repository === null ? '' : entry.repository
-                if (card.prNumber === null || card.prNumber === undefined) {
+                if (entry.prNumber !== null && entry.prNumber !== undefined) {
                   card.prNumber = entry.prNumber
                 }
                 if (!vmIsText(card.prUrl) && vmIsText(entry.prUrl)) {
@@ -3074,9 +3082,8 @@
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
             target.appendChild(unavailable)
-            return null
-          }
-          if (model.ownerQueueReadable === false) {
+            if (!(model.mergeLine && model.mergeLine.readable === true)) return null
+          } else if (model.ownerQueueReadable === false) {
             var ownerQueueUnavailable = el('div', 'state-message')
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
@@ -3786,14 +3793,16 @@
             ) {
               return
             }
-            if (isText(requested.pr) && isText(pr) && pr !== requested.pr) return
+            var prMatch = !(isText(requested.pr) && isText(pr) && pr !== requested.pr)
             candidates.push({
               card: card,
               index: cardIndex,
               merge: card.getAttribute('data-focus-card') === 'merge' ? 1 : 0,
+              prMatch: prMatch,
             })
           })
           candidates.sort(function (first, second) {
+            if (first.prMatch !== second.prMatch) return first.prMatch ? -1 : 1
             if (first.merge !== second.merge) return first.merge - second.merge
             return first.index - second.index
           })
