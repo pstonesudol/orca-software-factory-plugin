@@ -5917,7 +5917,7 @@ test('every claim status and owner queue combination keeps its board column, sta
   const cases = []
   let index = 0
   for (const row of statusRows) {
-    for (const needsOwner of [false, true]) {
+    for (const needsOwner of [false, null, true]) {
       for (const queueType of queueVariants) {
         index += 1
         const key = 'C-' + String(index).padStart(2, '0')
@@ -6013,6 +6013,101 @@ test('every claim status and owner queue combination keeps its board column, sta
     }
   }
   assert.equal(rendered.size, cases.filter((item) => item.expectedColumn !== null).length)
+})
+
+test('a claim with a missing needsOwner value sits in the column of its stage and keeps its owner word', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'NO-OWNER',
+        title: 'Invented missing owner ticket',
+        stage: 'dev',
+        status: 'needs-you-gave-up',
+        needsOwner: null,
+      }),
+    ],
+    ownerQueue: [],
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const building = model.columns.find((column) => column.key === 'building')
+  assert.deepEqual(building.tickets.map((ticket) => ticket.key), ['NO-OWNER'])
+  assert.equal(building.tickets[0].word, 'Stopped, needs you')
+  const needsYou = model.columns.find((column) => column.key === 'needs-you')
+  assert.equal(needsYou.count, 0)
+  const panelNeedsYou = model.groups.find((group) => group.key === 'needs-you')
+  assert.equal(panelNeedsYou.tickets.some((ticket) => ticket.key === 'NO-OWNER'), true)
+  assert.equal(viewModel.stepForClaim(snapshot.claims[0]), 'You')
+
+  const statusText = statusBarItemFor(okPayload(snapshot), now).text
+  assert.equal(statusText, 'Factory status incomplete')
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  const renderedBuilding = columns.find(
+    (column) => column.getAttribute('data-column') === 'building',
+  )
+  assert.ok(renderedBuilding)
+  assert.equal(
+    elements(renderedBuilding).find((node) => hasClass(node, 'count-badge')).textContent,
+    '1',
+  )
+  const card = cardByKey(renderedBuilding, 'NO-OWNER')
+  assert.ok(card)
+  const words = elements(card).filter((node) => hasClass(node, 'status-word'))
+  const mainWords = words.filter((node) => !hasClass(node, 'owner-note'))
+  assert.equal(mainWords.length, 1)
+  assert.equal(mainWords[0].textContent, 'Stopped, needs you')
+  const notes = words.filter((node) => hasClass(node, 'owner-note'))
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].textContent, 'Needs the owner')
+  const renderedNeedsYou = columns.find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(renderedNeedsYou)
+  assert.equal(
+    elements(renderedNeedsYou).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  assert.equal(
+    elements(renderedNeedsYou).some((node) => node.textContent === 'No tickets'),
+    true,
+  )
+  assert.equal(
+    columns.some((column) => column.getAttribute('data-column') === 'other'),
+    false,
+  )
+  const youStep = navSteps(wide.dom.content).find((step) => step.name === 'You')
+  assert.equal(youStep.count, 1)
+  assert.equal(youStep.keys, 'NO-OWNER')
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(boardIn(panel.dom.content), undefined)
+  const listNeedsYou = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(listNeedsYou)
+  const listCard = cardByKey(listNeedsYou, 'NO-OWNER')
+  assert.ok(listCard)
+  assert.equal(elements(listCard).some((node) => hasClass(node, 'owner-note')), false)
+  const listWords = elements(listCard).filter((node) => hasClass(node, 'status-word'))
+  assert.equal(listWords.length, 1)
+  assert.equal(listWords[0].textContent, 'Stopped, needs you')
+
+  resizePanelWidth(panel, 700)
+  const panelBuilding = boardColumns(panel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'building',
+  )
+  assert.ok(panelBuilding)
+  const panelCard = cardByKey(panelBuilding, 'NO-OWNER')
+  assert.ok(panelCard)
+  assert.equal(elements(panelCard).some((node) => node.textContent === 'Needs the owner'), true)
+
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.match(
+    readme,
+    /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
+  )
 })
 
 test('the side panel keeps its list words and shows no Needs the owner note', async () => {
