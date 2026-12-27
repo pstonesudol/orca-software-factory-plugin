@@ -12471,6 +12471,52 @@ test('the confirmation shows unavailable values as could not read and hostile ti
   assert.match(unreadableText, /Size: could not read files changed, could not read lines added, could not read lines removed/)
 })
 
+test('the confirmation shows at least the kept open findings and comments when the shaped lists were cut', async () => {
+  const openFindings = []
+  for (let index = 0; index < 100; index += 1) {
+    openFindings.push({
+      id: `F${index}`,
+      blocking: true,
+      status: 'open',
+      text: `Open finding ${index}`,
+      textShortened: false,
+      answer: null,
+      answerShortened: false,
+      note: null,
+      noteShortened: false,
+      firstRound: 1,
+      lastRound: 1,
+    })
+  }
+  const thread = sampleRemoteData().threads[0]
+  const panel = await openApproveDetails({
+    reviewRead: sampleReviewAnswer('AA-1', {
+      review: sampleReviewData({ findings: openFindings, findingsOmitted: 1 }),
+    }),
+    reviewRemoteRead: approveRemoteAnswer('AA-1', {
+      threads: [thread, thread],
+      threadsOmitted: 1,
+      unresolvedThreads: 3,
+    }),
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  const confirmText = approveConfirmIn(panel.dom.content).textContent
+  assert.match(confirmText, /Open findings: at least 100/)
+  assert.doesNotMatch(confirmText, /Open findings: 100\b/)
+  assert.match(confirmText, /Open comments: at least 2/)
+  assert.doesNotMatch(confirmText, /Open comments: 2\b/)
+
+  const facts = approveKit.approveConfirmFacts(
+    { key: 'AA-1', title: 'An invented ticket', repository: 'alpha' },
+    { state: 'ok', review: null },
+    { state: 'ok', remote: null },
+  )
+  const factsText = facts.map((item) => item.label + ': ' + item.value).join(' | ')
+  assert.match(factsText, /Open findings: could not read/)
+  assert.match(factsText, /Open comments: could not read/)
+})
+
 test('Approve the merge is a keyboard reachable button on list, board and details that opens Review and approves nothing', async () => {
   const snapshot = approveSnapshot()
   const statusBefore = 'Factory status is current.'

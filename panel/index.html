@@ -3657,24 +3657,59 @@
               ? localAnswerValue.review
               : null
           var findings = review && Array.isArray(review.findings) ? review.findings : null
-          var openFindings = null
+          var openFindingsText = FAILED_VALUE_TEXT
           if (findings !== null) {
-            openFindings = 0
+            var openFindings = 0
             findings.forEach(function (finding) {
               if (approveIsObject(finding) && finding.status === 'open') openFindings += 1
             })
+            var findingsOmitted =
+              review &&
+              typeof review.findingsOmitted === 'number' &&
+              isFinite(review.findingsOmitted)
+                ? review.findingsOmitted
+                : null
+            openFindingsText =
+              findingsOmitted === 0
+                ? String(openFindings)
+                : 'at least ' + String(openFindings)
           }
 
           var remote =
             remoteAnswerValue.state === 'ok' && approveIsObject(remoteAnswerValue.remote)
               ? remoteAnswerValue.remote
               : null
-          var openComments =
+          var threads = remote && Array.isArray(remote.threads) ? remote.threads : null
+          var unresolvedThreads =
             remote &&
             typeof remote.unresolvedThreads === 'number' &&
             isFinite(remote.unresolvedThreads)
               ? remote.unresolvedThreads
               : null
+          var threadsOmitted =
+            remote &&
+            typeof remote.threadsOmitted === 'number' &&
+            isFinite(remote.threadsOmitted)
+              ? remote.threadsOmitted
+              : null
+          var openCommentsText = FAILED_VALUE_TEXT
+          if (threads !== null) {
+            var keptOpenComments = 0
+            threads.forEach(function (thread) {
+              if (approveIsObject(thread)) keptOpenComments += 1
+            })
+            if (threadsOmitted === 0) {
+              openCommentsText = String(
+                unresolvedThreads !== null
+                  ? Math.max(unresolvedThreads, keptOpenComments)
+                  : keptOpenComments,
+              )
+            } else {
+              openCommentsText = 'at least ' + String(keptOpenComments)
+            }
+          } else if (unresolvedThreads !== null) {
+            openCommentsText = String(unresolvedThreads)
+          }
           var diff = remote && approveIsObject(remote.diff) ? remote.diff : null
 
           return [
@@ -3685,14 +3720,8 @@
               value: prNumber !== null ? '#' + String(prNumber) : FAILED_VALUE_TEXT,
             },
             { label: 'Commit', value: shortHead !== null ? shortHead : FAILED_VALUE_TEXT },
-            {
-              label: 'Open findings',
-              value: openFindings !== null ? String(openFindings) : FAILED_VALUE_TEXT,
-            },
-            {
-              label: 'Open comments',
-              value: openComments !== null ? String(openComments) : FAILED_VALUE_TEXT,
-            },
+            { label: 'Open findings', value: openFindingsText },
+            { label: 'Open comments', value: openCommentsText },
             {
               label: 'Size',
               value:
