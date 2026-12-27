@@ -10048,6 +10048,169 @@ test('the new demo review states render with inert text and the update messages'
   }
 })
 
+test('the review section renders in details opened from the side panel board and late reads keep focus and scroll', async () => {
+  const snapshot = workspaceSnapshot()
+  const local = deferred()
+  const remote = deferred()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead() {
+      return local.promise
+    },
+    reviewRemoteRead() {
+      return remote.promise
+    },
+    sessionsRead: sampleSessionsAnswer('AA-1'),
+  })
+  resizePanelWidth(panel, 700)
+  assert.ok(boardIn(panel.dom.content))
+  focusById(panel.dom.content, 'title|AA-1').click()
+  await flush(3)
+  assert.ok(detailsIn(panel.dom.content))
+  assert.ok(buttonByText(panel.dom.content, 'Back to the board'))
+  assert.match(reviewSectionText(panel.dom.content), /Reading the review\.\.\./)
+  assert.match(reviewSectionText(panel.dom.content), /Reading from GitHub/)
+  assert.equal(panel.reviewRequests.length, 1)
+  assert.equal(panel.reviewRemoteRequests.length, 1)
+  assert.deepEqual(panel.reviewRequests[0].args, { issue: 'AA-1' })
+  assert.deepEqual(panel.reviewRemoteRequests[0].args, { issue: 'AA-1' })
+
+  const back = buttonByText(panel.dom.content, 'Back to the board')
+  back.focus()
+  const content = panel.dom.content
+  const docRoot = panel.dom.document.documentElement
+  const originalRemoveChild = content.removeChild.bind(content)
+  let clamped = 0
+  content.removeChild = function (node) {
+    const result = originalRemoveChild(node)
+    if (content.childNodes.length === 0) {
+      docRoot.scrollTop = 0
+      clamped += 1
+    }
+    return result
+  }
+  try {
+    docRoot.scrollTop = 180
+    local.resolve(sampleReviewAnswer('AA-1'))
+    await flush(3)
+    let text = reviewSectionText(panel.dom.content)
+    assert.match(text, /Verdict: Approved/)
+    assert.match(text, /Reading from GitHub/)
+    assert.equal(docRoot.scrollTop, 180, 'a late local review read keeps the page scroll')
+    assert.ok(clamped >= 1)
+    assert.equal(
+      panel.dom.document.activeElement,
+      buttonByText(panel.dom.content, 'Back to the board'),
+      'a late local review read keeps focus in the details',
+    )
+
+    docRoot.scrollTop = 180
+    remote.resolve(sampleRemoteAnswer('AA-1'))
+    await flush(3)
+    text = reviewSectionText(panel.dom.content)
+    assert.match(text, /Open comments: 1/)
+    assert.match(text, /Checks: Failing/)
+    assert.match(text, /Size of the change: 3 files, 42 additions, 7 deletions/)
+    assert.equal(docRoot.scrollTop, 180, 'a late GitHub review read keeps the page scroll')
+    assert.equal(
+      panel.dom.document.activeElement,
+      buttonByText(panel.dom.content, 'Back to the board'),
+      'a late GitHub review read keeps focus in the details',
+    )
+    assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'panel-board')), false)
+
+    resizePanelWidth(panel, 679)
+    assert.ok(detailsIn(panel.dom.content))
+    assert.ok(buttonByText(panel.dom.content, 'Back to the list'))
+    assert.match(reviewSectionText(panel.dom.content), /Open comments: 1/)
+    assert.equal(panel.reviewRequests.length, 1)
+    assert.equal(panel.reviewRemoteRequests.length, 1)
+    assert.equal(docRoot.scrollTop, 180, 'a view switch while details are open keeps the page scroll')
+  } finally {
+    delete content.removeChild
+  }
+})
+
+test('a late review answer from the side panel board is discarded after back and never drawn into another ticket', async () => {
+  const snapshot = workspaceSnapshot()
+  const pendingLocal = {}
+  const pendingRemote = {}
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead(args) {
+      const entry = deferred()
+      pendingLocal[args.issue] = entry
+      return entry.promise
+    },
+    reviewRemoteRead(args) {
+      const entry = deferred()
+      pendingRemote[args.issue] = entry
+      return entry.promise
+    },
+    sessionsRead: sampleSessionsAnswer('AA-2'),
+  })
+  resizePanelWidth(panel, 700)
+  assert.ok(boardIn(panel.dom.content))
+  focusById(panel.dom.content, 'title|AA-1').click()
+  await flush(3)
+  assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'AA-1')
+  assert.equal(panel.reviewRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the board').click()
+  await flush(3)
+  assert.ok(boardIn(panel.dom.content))
+  focusById(panel.dom.content, 'title|AA-2').click()
+  await flush(3)
+  assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'AA-2')
+  assert.equal(panel.reviewRequests.length, 2)
+  pendingLocal['AA-1'].resolve(sampleReviewAnswer('AA-1'))
+  pendingRemote['AA-1'].resolve(sampleRemoteAnswer('AA-1'))
+  await flush(3)
+  let text = reviewSectionText(panel.dom.content)
+  assert.doesNotMatch(text, /Verdict: Approved|Open comments: 1|Rename the helper/)
+  assert.match(text, /Reading the review\.\.\./)
+  assert.match(text, /Reading from GitHub/)
+
+  pendingLocal['AA-2'].resolve(
+    sampleReviewAnswer('AA-2', {
+      review: sampleReviewData({
+        rounds: [
+          {
+            round: 1,
+            verdict: 'changes-requested',
+            head: 'bbbbbbb',
+            at: '2026-02-01T11:00:00Z',
+            count: 1,
+            blocking: 1,
+            new: 1,
+            repeated: 0,
+          },
+        ],
+        findings: [],
+      }),
+    }),
+  )
+  pendingRemote['AA-2'].resolve(
+    sampleRemoteAnswer('AA-2', {
+      remote: sampleRemoteData({
+        threads: [],
+        checks: [],
+        checksSummary: 'none',
+        unresolvedThreads: 0,
+      }),
+    }),
+  )
+  await flush(3)
+  text = reviewSectionText(panel.dom.content)
+  assert.match(text, /Verdict: Changes requested/)
+  assert.match(text, /No findings/)
+  assert.match(text, /No open comments/)
+  assert.match(text, /No checks/)
+  assert.doesNotMatch(text, /Verdict: Approved|Open comments: 1|Rename the helper/)
+  assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'AA-2')
+})
+
 function boardShape(content) {
   return boardColumns(content).map((column) => ({
     key: column.getAttribute('data-column'),

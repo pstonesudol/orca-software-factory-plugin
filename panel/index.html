@@ -4876,6 +4876,13 @@
           var savedFocus = focusedLinkInfo()
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var detailsViewShown = containsClass(content, 'details-view')
+          var detailsScrollTop = null
+          if (detailsViewShown) {
+            var detailsRoot = document.documentElement
+            if (detailsRoot && typeof detailsRoot.scrollTop === 'number') {
+              detailsScrollTop = detailsRoot.scrollTop
+            }
+          }
           var previousPanelView = null
           if (surface === 'panel' && !detailsViewShown) {
             previousPanelView = findByClass(content, 'panel-board') ? 'board' : 'list'
@@ -5028,6 +5035,12 @@
             var activeAfterSwitch = document.activeElement
             if (activeAfterSwitch && isNodeInside(activeAfterSwitch, content)) {
               bringFocusIntoView(activeAfterSwitch)
+            }
+          }
+          if (!focused && detailsScrollTop !== null && selectedTicket) {
+            var detailsRootAfter = document.documentElement
+            if (detailsRootAfter && typeof detailsRootAfter.scrollTop === 'number') {
+              detailsRootAfter.scrollTop = detailsScrollTop
             }
           }
         }
