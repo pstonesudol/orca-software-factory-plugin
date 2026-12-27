@@ -375,7 +375,7 @@ test('settings.set refuses value-changed, locked, switch-off, approval-not-requi
       { showOptions: {}, input: { key: 'limits.maxConcurrentImplementations', repository: null, next: '6', shown: '4' }, expected: 'value-changed' },
       { showOptions: { mergeLocked: true, mergeValue: false, mergeEffective: false }, input: { key: 'allowBotMerge', repository: 'example-app', next: 'true', shown: 'false' }, expected: 'locked' },
       { showOptions: { actionsEnabled: false }, input: { key: 'limits.maxConcurrentImplementations', repository: null, next: '6', shown: '5' }, expected: 'switch-off' },
-      { showOptions: { mergeOptions: [false], mergeValue: false, mergeEffective: false }, input: { key: 'allowBotMerge', repository: 'example-app', next: 'true', shown: 'false' }, expected: 'approval-not-required' },
+      { showOptions: { mergeOptions: [false], mergeValue: false, mergeEffective: false }, input: { key: 'allowBotMerge', repository: 'example-app', next: 'true', shown: 'false' }, expected: 'bad-value' },
       { showOptions: {}, input: { key: 'limits.maxConcurrentImplementations', repository: null, next: '21', shown: '5' }, expected: 'bad-value' },
       { showOptions: {}, input: { key: 'prScreenshots', repository: 'example-app', next: 'sometimes', shown: 'unset' }, expected: 'bad-value', reads: 0 },
       { showOptions: {}, input: { key: 'prScreenshots', repository: 'example-site', next: 'off', shown: 'unset' }, expected: 'value-changed' },

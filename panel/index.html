@@ -4640,13 +4640,11 @@
               : ''
           if (key === 'start-pause') {
             var hours = Number(info.hours !== undefined ? info.hours : info.next)
-            var posted = settingsIsText(info.project) ? info.project : ''
             if (!isFinite(hours)) hours = 1
             return (
               'No new tickets or ideas start for ' +
               settingsCountText(hours, 'hour', 'hours') +
-              '. Running work, reviews, fixes and approved merges continue.' +
-              (posted ? '' : '')
+              '. Running work, reviews, fixes and approved merges continue.'
             )
           }
           if (key === 'stop-pause') {
@@ -5841,8 +5839,8 @@
           }
         }
 
-        function renderPausedNotice(target) {
-          var text = settingsPausedNoticeText(currentSnapshot, currentFreshness, nowMs(), {
+        function renderPausedNotice(target, snapshot, freshness) {
+          var text = settingsPausedNoticeText(snapshot, freshness, nowMs(), {
             missingCommand: settingsPauseMissingCommand === true,
             readFailed: settingsPauseReadFailed === true,
           })
@@ -7814,7 +7812,7 @@
           }
           var stale = freshness.stale === true
 
-          if (!settingsOpen) renderPausedNotice(content)
+          if (!settingsOpen) renderPausedNotice(content, snapshot, freshness)
           if (settingsOpen) {
             renderSettingsPage(content, snapshot, freshness)
           } else if (surface === 'panel') {

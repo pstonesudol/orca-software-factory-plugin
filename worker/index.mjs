@@ -916,10 +916,7 @@ export default function activate(orca, deps = {}) {
     if (row.type === 'boolean') {
       if (token !== 'true' && token !== 'false') return 'bad-value'
       const desired = token === 'true'
-      if (Array.isArray(row.options) && !row.options.includes(desired)) {
-        if (row.key === 'allowBotMerge' && desired === true) return 'approval-not-required'
-        return 'bad-value'
-      }
+      if (Array.isArray(row.options) && !row.options.includes(desired)) return 'bad-value'
       return null
     }
     if (row.type === 'string') {
