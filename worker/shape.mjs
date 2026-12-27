@@ -76,15 +76,38 @@ function hasUnsafePath(value) {
 
 const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\//
 const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9+.-])file:\//i
-const REVIEW_LOCAL_ROOT = /(?:(?<![A-Za-z0-9.])|(?<=(?:^|[^A-Za-z0-9_.\/-])(?:--?[A-Za-z][A-Za-z0-9_-]*|[ab])))\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)\/+[^\s\/]/i
+const REVIEW_ROOT = /\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
+const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9:])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
 const REVIEW_WINDOWS_UNC = /\\{2,}[A-Za-z0-9._$-]{2,}\\+[A-Za-z0-9_$]/
+const OPENING = /^["'`(<{*]+/
+const API_ROUTE = /^\/api(?:\/[A-Za-z0-9_.{}-]+)*$/
+const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
 const REVIEW_WINDOWS_DRIVE = /(^|[^A-Za-z])[A-Za-z]:[\\/]/
+
+// Anything that is not clearly a relative path or an /api route counts as a local path.
+function continuesSafePath(prefix) {
+  const start = prefix.replace(OPENING, '')
+  if (API_ROUTE.test(start)) return true
+  if (start === '' || /^[ab]$/.test(start) || /^\[[0-9;]*m/.test(start)) return false
+  return start.split('/').every((part) => !part.startsWith('-') && RELATIVE_SEGMENT.test(part))
+}
+
+export function hasLocalRoot(value) {
+  if (value.includes('/Users/')) return true
+  if (REVIEW_NETWORK_PATH.test(value) || REVIEW_WINDOWS_UNC.test(value)) return true
+  for (const token of value.split(/\s+/)) {
+    for (const match of token.matchAll(REVIEW_ROOT)) {
+      if (match[0].startsWith('//') || !continuesSafePath(token.slice(0, match.index))) return true
+    }
+  }
+  return false
+}
 
 function hasLocalPath(value) {
   const normalized = value.replace(/\\\//g, '/')
   if (REVIEW_SAFE_URL_SCHEME.test(normalized)) return true
   if (REVIEW_FILE_SCHEME.test(normalized)) return true
-  if (REVIEW_LOCAL_ROOT.test(normalized)) return true
+  if (hasLocalRoot(normalized)) return true
   if (normalized.includes('~/')) return true
   if (REVIEW_WINDOWS_UNC.test(value)) return true
   if (REVIEW_WINDOWS_DRIVE.test(normalized)) return true

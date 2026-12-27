@@ -707,6 +707,52 @@ test('reviewText hides absolute paths under known roots but keeps relative paths
   }
 })
 
+test('reviewText hides private roots after letters, digits, dots and network paths but keeps relative paths', () => {
+  const hide4 = [
+    '/System/Volumes/Data/Users/alex/secret.txt',
+    '/c/Users/alex/secret.txt',
+    'see.../Users/alex/secret.txt',
+    'ENOENT:\\n/Users/alex/secret.txt',
+    '[0m/Users/alex/secret.txt',
+    '//nas01/share/secret.txt',
+    '/System/Volumes/Data/home/alex/x',
+    '/c/home/alex/x',
+    'see.../home/alex/x',
+    'ENOENT:\\n/home/alex/x',
+    '[0m/home/alex/x',
+    '[1;31m/tmp/x',
+    'foo//home/alex/x',
+    '_/home/alex/x_',
+    'src/home/x:/home/alex/y',
+    'a,/home/alex/x',
+    'x=/var/log/a',
+    '[link](/home/alex/x)',
+    '<a href="/home/alex/x">',
+    'file at /data/home/alex/x',
+    '(//nas01/share/x)',
+    '||/home/a/x',
+    '$HOME/home/a',
+  ]
+  for (const value of hide4) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  const keep4 = [
+    'app/(auth)/private/layout.tsx is not tested',
+    'app/[locale]/home/page.tsx',
+    '(src/home/page.tsx)',
+    '`src/var/names.ts` shadows',
+    '"docs/tmp/notes.md"',
+    'packages/@scope/home/x.ts',
+    '// comment about slashes',
+    'and/or',
+    '/api/home/list returns 404',
+    'https only',
+  ]
+  for (const value of keep4) {
+    assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
+  }
+})
+
 test('reviewText cleans and limits text like text()', () => {
   assert.equal(reviewText('line one\nline two', 200), 'line one line two')
   assert.equal(reviewText('line one\tline two', 200), 'line one line two')
