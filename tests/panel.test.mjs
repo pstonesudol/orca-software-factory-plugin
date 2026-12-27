@@ -13361,7 +13361,7 @@ async function openSettingsPanel(options = {}) {
     },
     settingsSet: options.settingsSet,
     pauseRun: options.pauseRun,
-    now: options.now,
+    ...(typeof options.now === 'number' || typeof options.now === 'function' ? { now: options.now } : {}),
   })
   panel.dom.openSettings.click()
   await flush(3)

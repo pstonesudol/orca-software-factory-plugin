@@ -5667,27 +5667,35 @@
             renderSettingsView()
             return
           }
-          var method = confirm.kind === 'setting' ? 'settings.set' : 'pause.run'
-          var args
-          if (confirm.kind === 'setting') {
-            args = {
-              key: confirm.key,
-              repository: confirm.repository,
-              next: confirm.next,
-              shown: confirm.shown,
-            }
-          } else if (confirm.kind === 'pause-start') {
-            args = { action: 'start', hours: confirm.hours }
-          } else {
-            args = { action: 'stop' }
-          }
-          var timeoutMs = confirm.kind === 'setting' ? 180000 : 180000
           var request
           try {
             if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
               throw new Error('no worker')
             }
-            request = window.orca.plugin.request(method, args, { timeoutMs: timeoutMs })
+            if (confirm.kind === 'setting') {
+              request = window.orca.plugin.request(
+                'settings.set',
+                {
+                  key: confirm.key,
+                  repository: confirm.repository,
+                  next: confirm.next,
+                  shown: confirm.shown,
+                },
+                { timeoutMs: 180000 },
+              )
+            } else if (confirm.kind === 'pause-start') {
+              request = window.orca.plugin.request(
+                'pause.run',
+                { action: 'start', hours: confirm.hours },
+                { timeoutMs: 180000 },
+              )
+            } else {
+              request = window.orca.plugin.request(
+                'pause.run',
+                { action: 'stop' },
+                { timeoutMs: 180000 },
+              )
+            }
           } catch (error) {
             handleSettingsActionAnswer(confirm, null, confirmId)
             return
@@ -5797,12 +5805,16 @@
           })
           if (state.kind !== 'owner' && state.kind !== 'update' && state.kind !== 'other') return
           if (!isFinite(state.expiresMs)) return
-          var delay = Math.max(1, state.expiresMs - nowMs())
+          var currentPauseNow = nowMs()
+          if (typeof currentPauseNow !== 'number' || !isFinite(currentPauseNow)) return
+          var delay = Math.max(1, state.expiresMs - currentPauseNow)
+          if (!isFinite(delay)) return
           settingsPauseTimerExpiry = state.expiresAt
           settingsPauseTimer = setTimeout(function () {
             settingsPauseTimer = null
             settingsPauseTimerExpiry = null
             var currentNow = nowMs()
+            if (typeof currentNow !== 'number' || !isFinite(currentNow)) currentNow = Date.now()
             var nextState = settingsPauseState(currentSnapshot, currentFreshness, currentNow, {
               missingCommand: settingsPauseMissingCommand === true,
               readFailed: settingsPauseReadFailed === true,
@@ -6001,7 +6013,10 @@
 
         function nowMs() {
           try {
-            if (window.Date && typeof window.Date.now === 'function') return window.Date.now()
+            if (window.Date && typeof window.Date.now === 'function') {
+              var value = window.Date.now()
+              if (typeof value === 'number' && isFinite(value)) return value
+            }
           } catch (error) {
             // Fall back to the global clock.
           }
