@@ -104,7 +104,7 @@ export function statusBarItemFor(payload, now) {
     if (fresh) {
       const readAt = timeText(data.readAt) ?? generatedAt
       const atLeast = needsInfo.state === 'unreadable'
-      let tooltip = `Software Factory status read at ${readAt}`
+      let tooltip = `Software Factory status read at ${readAt}; the number counts tickets and questions that need you`
       if (needsInfo.state === 'unreadable') tooltip += '; questions could not be read'
       else if (needsInfo.state === 'unsupported') tooltip += '; questions are not counted'
       return item(

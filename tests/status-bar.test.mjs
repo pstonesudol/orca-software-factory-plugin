@@ -5,6 +5,7 @@ import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
 const NOW = Date.parse('2026-12-23T12:00:00Z')
 const FRESH_GENERATED = '2026-12-23T11:57:00Z'
 const READ_AT = '2026-12-23T11:58:00Z'
+const COUNT_TOOLTIP = `Software Factory status read at ${READ_AT}; the number counts tickets and questions that need you`
 
 function snapshot(overrides = {}) {
   return {
@@ -41,7 +42,7 @@ test('fresh complete payload shows slots and owner count with warning tone', () 
     id: 'factory-status',
     text: 'Factory 2/4, 1 needs you',
     tone: 'warning',
-    tooltip: `Software Factory status read at ${READ_AT}`,
+    tooltip: COUNT_TOOLTIP,
   })
 })
 
@@ -109,7 +110,7 @@ test('released and done claims with null owner data do not make the status incom
   )
   assert.equal(item.text, 'Factory 6/15, 1 needs you')
   assert.equal(item.tone, 'warning')
-  assert.equal(item.tooltip, `Software Factory status read at ${READ_AT}`)
+  assert.equal(item.tooltip, COUNT_TOOLTIP)
 })
 
 test('unfinished claim with null owner data alongside a released claim stays incomplete', () => {
@@ -313,7 +314,7 @@ test('the owner count comes from ownerNeeds when present, not from claims alone'
   )
   assert.equal(item.text, 'Factory 2/4, 3 need you')
   assert.equal(item.tone, 'warning')
-  assert.equal(item.tooltip, `Software Factory status read at ${READ_AT}`)
+  assert.equal(item.tooltip, COUNT_TOOLTIP)
 })
 
 test('an unreadable questions list says at least and explains in the tooltip', () => {
@@ -339,6 +340,7 @@ test('an unreadable questions list says at least and explains in the tooltip', (
   )
   assert.equal(item.text, 'Factory 9/10, at least 2 need you')
   assert.equal(item.tone, 'warning')
+  assert.match(item.tooltip, /the number counts tickets and questions that need you/i)
   assert.match(item.tooltip, /questions could not be read/i)
 
   const one = statusBarItemFor(
@@ -377,6 +379,7 @@ test('an unsupported questions factory keeps the count wording and says so in th
   )
   assert.equal(item.text, 'Factory 2/4, 1 needs you')
   assert.equal(item.tone, 'warning')
+  assert.match(item.tooltip, /the number counts tickets and questions that need you/i)
   assert.match(item.tooltip, /questions are not counted/i)
 })
 
