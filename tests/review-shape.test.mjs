@@ -503,7 +503,7 @@ test('hostile strings, bad enums and non integers become null, false, zero or cl
     headShaShort: 'abc1234',
   })
   assert.deepEqual(hostileRemote.diff, { files: null, additions: null, deletions: null })
-  assert.equal(hostileRemote.checks[0].name, null)
+  assert.equal(hostileRemote.checks[0].name, '<b>bold</b>')
   assert.equal(hostileRemote.checks[0].state, null)
   assert.equal(hostileRemote.checks[0].at, null)
   assert.equal(hostileRemote.checks[1].state, 'other')
@@ -512,7 +512,7 @@ test('hostile strings, bad enums and non integers become null, false, zero or cl
   assert.equal(hostileRemote.threads[0].authorIsBot, false)
   assert.equal(hostileRemote.threads[0].path, null)
   assert.equal(hostileRemote.threads[0].line, null)
-  assert.equal(hostileRemote.threads[0].body, null)
+  assert.equal(hostileRemote.threads[0].body, '<script>alert(1)</script>')
   assert.equal(hostileRemote.threads[0].bodyShortened, false)
   assert.equal(hostileRemote.threads[0].replyCount, 0)
   assert.equal(hostileRemote.threads[0].repliesOk, false)
@@ -555,4 +555,116 @@ test('sources keep at most four allow-listed rows and drop readAt and message', 
   const keys = collectKeys(shaped)
   assert.equal(keys.has('readAt'), false)
   assert.equal(keys.has('message'), false)
+})
+
+
+const reviewProseExamples = [
+  'test / unit (pull_request)',
+  'Dockerfile: pin the base image',
+  'Regex \\d+ misses negative numbers',
+  '/api/users returns 500 on an empty id',
+  'The save / delete paths are not tested',
+]
+
+test('review prose that looks like a path survives as finding text, answer, note, thread body and check name', () => {
+  for (const example of reviewProseExamples) {
+    const review = shapeReview({
+      findings: [finding({ text: example, answer: example, note: example })],
+    })
+    const keptFinding = review.findings[0]
+    assert.equal(keptFinding.text, example)
+    assert.equal(keptFinding.textShortened, false)
+    assert.equal(keptFinding.answer, example)
+    assert.equal(keptFinding.answerShortened, false)
+    assert.equal(keptFinding.note, example)
+    assert.equal(keptFinding.noteShortened, false)
+
+    const remote = shapeRemote({
+      checks: [check({ name: example })],
+      threads: [thread({ body: example })],
+    })
+    assert.equal(remote.checks[0].name, example)
+    assert.equal(remote.threads[0].body, example)
+    assert.equal(remote.threads[0].bodyShortened, false)
+  }
+})
+
+test('real local paths, URLs with a scheme and Windows paths stay null in every review prose field', () => {
+  const review = shapeReview({
+    findings: [
+      finding({
+        text: 'Path at /Users/example/secret',
+        answer: 'https://example.invalid/fix',
+        note: '~/secret/file',
+      }),
+      finding({
+        id: 'F2',
+        status: 'closed',
+        text: '/home/dev/x',
+        answer: 'file:/etc/passwd',
+        note: '/private/tmp/x',
+      }),
+      finding({
+        id: 'F3',
+        status: 'closed',
+        text: '/var/folders/x',
+        answer: '/tmp/out.log',
+        note: 'C:\\Users\\x',
+      }),
+      finding({
+        id: 'F4',
+        status: 'closed',
+        text: '\\\\server\\share\\x',
+        answer: 'file:///etc/passwd',
+        note: 'see http://example.invalid/x',
+      }),
+    ],
+  })
+  for (const dropped of review.findings) {
+    assert.equal(dropped.text, null)
+    assert.equal(dropped.textShortened, false)
+    assert.equal(dropped.answer, null)
+    assert.equal(dropped.answerShortened, false)
+    assert.equal(dropped.note, null)
+    assert.equal(dropped.noteShortened, false)
+  }
+
+  const remote = shapeRemote({
+    checks: [
+      check({ name: '/Users/runner/work/x' }),
+      check({ name: 'C:\\Users\\x' }),
+      check({ name: 'https://example.invalid/check' }),
+    ],
+    threads: [
+      thread({ body: 'file:///etc/passwd' }),
+      thread({ body: '~/secret/file' }),
+      thread({ body: '\\\\server\\share\\x' }),
+    ],
+  })
+  for (const badCheck of remote.checks) {
+    assert.equal(badCheck.name, null)
+  }
+  for (const badThread of remote.threads) {
+    assert.equal(badThread.body, null)
+    assert.equal(badThread.bodyShortened, false)
+  }
+})
+
+test('thread author, thread path and finding id keep the stricter text helper rule', () => {
+  const review = shapeReview({
+    findings: [finding({ id: '~/finding', text: 'ok text' })],
+  })
+  assert.equal(review.findings[0].id, null)
+  assert.equal(review.findings[0].text, 'ok text')
+
+  const remote = shapeRemote({
+    threads: [
+      thread({ author: '~/author', path: 'bin/example.sh', body: 'ok body' }),
+      thread({ author: 'reviewer', path: '/Users/example/secret', body: 'ok body' }),
+    ],
+  })
+  assert.equal(remote.threads[0].author, null)
+  assert.equal(remote.threads[0].path, 'bin/example.sh')
+  assert.equal(remote.threads[1].author, 'reviewer')
+  assert.equal(remote.threads[1].path, null)
 })

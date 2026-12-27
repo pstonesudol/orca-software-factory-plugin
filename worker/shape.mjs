@@ -74,6 +74,22 @@ function hasUnsafePath(value) {
   return false
 }
 
+const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\//
+const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9+.-])file:\//i
+const REVIEW_LOCAL_ROOT = /(^|[^A-Za-z0-9+.-])\/(?:Users|home|private|var|tmp)(?:\/|$)/i
+const REVIEW_WINDOWS_UNC = /\\\\/
+const REVIEW_WINDOWS_DRIVE = /[A-Za-z]:\\/
+
+function hasLocalPath(value) {
+  if (REVIEW_SAFE_URL_SCHEME.test(value)) return true
+  if (REVIEW_FILE_SCHEME.test(value)) return true
+  if (REVIEW_LOCAL_ROOT.test(value)) return true
+  if (value.includes('~/')) return true
+  if (REVIEW_WINDOWS_UNC.test(value)) return true
+  if (REVIEW_WINDOWS_DRIVE.test(value)) return true
+  return false
+}
+
 function unsafeString(value) {
   if (typeof value !== 'string') return true
   if (value.includes('/Users/')) return true
@@ -120,6 +136,18 @@ export function text(value, max) {
   if (typeof value !== 'string') return null
   const cleaned = cleanString(value)
   if (hasUnsafePath(cleaned)) return null
+  if (cleaned.length === 0) return null
+  if (cleaned.length <= max) return cleaned
+  let cut = cleaned.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)
+  return cut.length === 0 ? null : cut
+}
+
+export function reviewText(value, max) {
+  if (typeof value !== 'string') return null
+  const cleaned = cleanString(value)
+  if (hasLocalPath(cleaned)) return null
   if (cleaned.length === 0) return null
   if (cleaned.length <= max) return cleaned
   let cut = cleaned.slice(0, max)

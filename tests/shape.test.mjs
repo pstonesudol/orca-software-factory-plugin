@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { shapeStatus, text } from '../worker/shape.mjs'
+import { reviewText, shapeStatus, text } from '../worker/shape.mjs'
 
 const sample = JSON.parse(
   readFileSync(new URL('./fixtures/status-sample.json', import.meta.url), 'utf8'),
@@ -580,4 +580,60 @@ test('mergeLine keeps exactly 200 entries, rejects 201 and missing or non-array 
     assert.equal(shapeStatus({ schemaVersion: 1, mergeLine: value }).mergeLine, null)
   }
   assert.deepEqual(shapeStatus({ schemaVersion: 1, mergeLine: [] }).mergeLine, [])
+})
+
+
+const reviewExamples = [
+  'test / unit (pull_request)',
+  'Dockerfile: pin the base image',
+  'Regex \\d+ misses negative numbers',
+  '/api/users returns 500 on an empty id',
+  'The save / delete paths are not tested',
+]
+
+test('reviewText keeps ordinary review prose that looks like a path in full', () => {
+  for (const example of reviewExamples) {
+    assert.equal(reviewText(example, 200), example)
+  }
+})
+
+test('reviewText drops real local paths, URLs with a scheme and Windows paths', () => {
+  const blocked = [
+    '/Users/example/secret',
+    '/home/dev/x',
+    '/private/tmp/x',
+    '/var/folders/x',
+    '/tmp/out.log',
+    '~/secret/file',
+    'file:///etc/passwd',
+    'file:/etc/passwd',
+    'https://example.invalid/x',
+    '\\\\server\\share\\x',
+    'C:\\Users\\x',
+    'Path at /Users/example/secret',
+    'see http://example.invalid/x',
+  ]
+  for (const value of blocked) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  for (const value of [null, undefined, 42, true, {}, [], '', '   ', '\n\t']) {
+    assert.equal(reviewText(value, 200), null, `expected null for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText cleans and limits text like text()', () => {
+  assert.equal(reviewText('line one\nline two', 200), 'line one line two')
+  assert.equal(reviewText('line one\tline two', 200), 'line one line two')
+  assert.equal(reviewText('  spaced\r\n  words  ', 200), 'spaced words')
+  assert.equal(reviewText('Tab\tand\nnewline\u0000removed', 200), 'Tab and newlineremoved')
+  assert.equal(reviewText('a'.repeat(250), 200), 'a'.repeat(200))
+  assert.equal(reviewText('a'.repeat(200), 200), 'a'.repeat(200))
+  assert.equal(reviewText('a'.repeat(199) + '\u{1f600}', 200), 'a'.repeat(199))
+  assert.equal(reviewText('a'.repeat(4) + '\u{1f600}', 5), 'aaaa')
+})
+
+test('text() still drops all five path-looking review examples', () => {
+  for (const example of reviewExamples) {
+    assert.equal(text(example, 200), null, `expected text() drop for ${example}`)
+  }
 })
