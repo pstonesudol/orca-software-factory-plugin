@@ -74,7 +74,6 @@ function hasUnsafePath(value) {
   return false
 }
 
-const REVIEW_SAFE_URL_SCHEME = /(^|[^A-Za-z0-9])[A-Za-z][A-Za-z0-9+.-]*:\/\//
 const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9])file:\//i
 const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
 const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
@@ -108,9 +107,45 @@ export function hasLocalRoot(value) {
   return false
 }
 
+function isSchemeChar(char) {
+  return (
+    (char >= 'A' && char <= 'Z') ||
+    (char >= 'a' && char <= 'z') ||
+    (char >= '0' && char <= '9') ||
+    char === '+' ||
+    char === '.' ||
+    char === '-'
+  )
+}
+
+function isLetter(char) {
+  return (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z')
+}
+
+function isDigit(char) {
+  return char >= '0' && char <= '9'
+}
+
+// Matches the old /(^|[^A-Za-z0-9])[A-Za-z][A-Za-z0-9+.-]*:\/\// rule in
+// one pass over the string so repeated scheme fragments stay linear.
+function hasUrlScheme(value) {
+  let from = 0
+  for (;;) {
+    const at = value.indexOf('://', from)
+    if (at === -1) return false
+    let start = at
+    while (start > 0 && isSchemeChar(value[start - 1])) start--
+    for (let i = start; i < at; i++) {
+      if (!isLetter(value[i])) continue
+      if (i === 0 || (!isLetter(value[i - 1]) && !isDigit(value[i - 1]))) return true
+    }
+    from = at + 3
+  }
+}
+
 function hasLocalPath(value) {
   const normalized = value.replace(/\\\//g, '/')
-  if (REVIEW_SAFE_URL_SCHEME.test(normalized)) return true
+  if (hasUrlScheme(normalized)) return true
   if (REVIEW_FILE_SCHEME.test(normalized)) return true
   if (hasLocalRoot(normalized)) return true
   if (normalized.includes('~/')) return true

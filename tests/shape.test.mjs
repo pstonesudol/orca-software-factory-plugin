@@ -602,6 +602,8 @@ test('reviewText handles long slash, backslash and repeated root runs in under 5
     '/'.repeat(40000) + 'x',
     '\\'.repeat(40000) + 'x',
     'aa/home/'.repeat(5000) + 'x',
+    'a.'.repeat(32000) + 'x',
+    'a.'.repeat(32000) + '://x',
   ]
   for (const input of inputs) {
     const start = performance.now()
