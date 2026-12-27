@@ -98,9 +98,14 @@ test('shapeReview and shapeRemote shape the invented remote sample', () => {
   assert.equal(remote.threads[0].bodyShortened, false)
   assert.equal(remote.threadsOmitted, 0)
   assert.equal(remote.unresolvedThreads, 1)
+  assert.deepEqual(remote.approval, {
+    ready: false,
+    reason: 'review threads are unresolved',
+    headMatches: true,
+  })
 
   const keys = collectKeys(remote)
-  for (const forbidden of ['url', 'id', 'approvalLabel', 'approval']) {
+  for (const forbidden of ['url', 'id', 'approvalLabel']) {
     assert.equal(keys.has(forbidden), false, `remote leaked ${forbidden}`)
   }
   const reviewKeys = collectKeys(review)
@@ -521,14 +526,68 @@ test('hostile strings, bad enums and non integers become null, false, zero or cl
   assert.equal(hostileRemote.threads[1].replyCount, 2)
   assert.equal(hostileRemote.threads[1].repliesOk, false)
   assert.equal(hostileRemote.unresolvedThreads, null)
+  assert.deepEqual(hostileRemote.approval, {
+    ready: true,
+    reason: null,
+    headMatches: null,
+  })
   const keys = collectKeys(hostileRemote)
-  for (const forbidden of ['url', 'id', 'approvalLabel', 'approval']) {
+  for (const forbidden of ['url', 'id', 'approvalLabel', 'stage']) {
     assert.equal(keys.has(forbidden), false, `leaked ${forbidden}`)
   }
   const serialized = JSON.stringify(hostileRemote)
   assert.equal(serialized.includes('https://'), false)
   assert.equal(serialized.includes('PRRT_secret'), false)
   assert.equal(serialized.includes('invented approval reason'), false)
+})
+
+test('approval keeps only ready, reason and headMatches from the fixed reason list', () => {
+  const reasons = [
+    'no pull request on the claim',
+    'the claim is not waiting for approval',
+    'the code review is not recorded as approved',
+    'the approval baseline is missing',
+    'the pull request is merged',
+    'the pull request is closed',
+    'the pull request is a draft',
+    'the head moved after the approval baseline',
+    'the pull request has merge conflicts',
+    'changes were requested on the pull request',
+    'the repository check configuration is missing or invalid',
+    'checks are failing',
+    'checks have not finished',
+    'no checks have reported',
+    'review threads are unresolved',
+    'already approved',
+    'the forge read could not be completed',
+    'the pull request merge state is unknown',
+  ]
+  for (const reason of reasons) {
+    const shaped = shapeRemote({
+      approval: { ready: false, reason, headMatches: true, stage: 'awaiting-approval' },
+    })
+    assert.deepEqual(shaped.approval, { ready: false, reason, headMatches: true })
+  }
+  assert.deepEqual(shapeRemote({ approval: null }).approval, {
+    ready: null,
+    reason: null,
+    headMatches: null,
+  })
+  assert.deepEqual(shapeRemote({}).approval, {
+    ready: null,
+    reason: null,
+    headMatches: null,
+  })
+  assert.deepEqual(
+    shapeRemote({
+      approval: {
+        ready: 'true',
+        reason: 'the head moved after the approval baseline and ignored this',
+        headMatches: 1,
+      },
+    }).approval,
+    { ready: null, reason: null, headMatches: null },
+  )
 })
 
 test('sources keep at most four allow-listed rows and drop readAt and message', () => {

@@ -84,6 +84,10 @@ export async function runJsonCommand(deps = {}) {
   const maxOutputBytes =
     typeof deps.maxOutputBytes === 'number' ? deps.maxOutputBytes : MAX_OUTPUT_BYTES
   const errorExitJson = deps.errorExitJson === true
+  const killGraceMs =
+    typeof deps.killGraceMs === 'number' && Number.isFinite(deps.killGraceMs) && deps.killGraceMs >= 0
+      ? deps.killGraceMs
+      : KILL_GRACE_MS
 
   const makeResult = (state, reason, payload = null, schemaVersion = null) => ({
     state,
@@ -241,7 +245,7 @@ export async function runJsonCommand(deps = {}) {
               settle(terminationResult)
             }, CLOSE_FALLBACK_MS)
           }
-        }, KILL_GRACE_MS)
+        }, killGraceMs)
       }
     }
 

@@ -3,8 +3,10 @@
 
 import { openTicketWorkspace } from './open-workspace.mjs'
 import { runOpenTab } from './open-tab.mjs'
+import { runOwnerApprove } from './run-approve.mjs'
 import { runTicketDetail } from './run-detail.mjs'
 import { runStatus } from './run-status.mjs'
+import { slug } from './shape.mjs'
 import { statusBarItemFor } from './status-bar.mjs'
 import { createTitleStore } from './titles.mjs'
 
@@ -12,7 +14,12 @@ const LIST_FIELDS = ['repositories', 'claims', 'ownerQueue', 'sweeps', 'recent',
 const ISSUE_PATTERN = /^[A-Za-z0-9]+-[0-9]+$/
 const DISPATCH_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const CONTROL = /[\u0000-\u001f\u007f]/
+const FULL_HEAD_PATTERN = /^[0-9a-f]{40,64}$/
+const READ_FRESH_MS = 10 * 60 * 1000
 export const POLL_MS = 60_000
+
+let approvalRunning = false
+let approvalAbortController = null
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -52,6 +59,7 @@ export default function activate(orca, deps = {}) {
     reason: null,
     lastGood: null,
   }
+  let rememberedApprovalRead = null
   let inFlight = null
   const read = deps.runStatus ?? runStatus
   const now = deps.now ?? Date.now
@@ -63,6 +71,7 @@ export default function activate(orca, deps = {}) {
   shutdownActive = () => {
     shutDown = true
     if (remoteAbort) remoteAbort.abort()
+    if (approvalAbortController) approvalAbortController.abort()
   }
 
   function buildPayload() {
@@ -428,12 +437,14 @@ export default function activate(orca, deps = {}) {
     }
   }
 
-  function remoteReviewAnswer(stateWord, issue, remote, forgeOk) {
+  function remoteReviewAnswer(stateWord, issue, remote, forgeOk, approval, pullRequest) {
     return {
       state: stateWord,
       issue,
       remote: remote ?? null,
       forgeOk: forgeOk === true,
+      approval: approval ?? null,
+      pullRequest: pullRequest ?? null,
     }
   }
 
@@ -535,14 +546,156 @@ export default function activate(orca, deps = {}) {
     if (stateWord === 'ok' && raw.shaped) {
       const detail = raw.shaped
       const remote = isPlainObject(detail.remote) ? detail.remote : null
+      const approval = remote && isPlainObject(remote.approval) ? remote.approval : null
+      const pullRequest = remote && isPlainObject(remote.pullRequest) ? remote.pullRequest : null
       const forgeOk = !sourceFailed(detail, 'forge')
-      const answer = remoteReviewAnswer('ok', issue, remote, forgeOk)
+      const repository =
+        typeof claim.repository === 'string' ? slug(claim.repository) : null
+      rememberedApprovalRead = {
+        issue,
+        repository,
+        pullRequest:
+          pullRequest &&
+          Number.isSafeInteger(pullRequest.number) &&
+          pullRequest.number >= 1
+            ? pullRequest.number
+            : null,
+        headSha:
+          pullRequest && typeof pullRequest.headSha === 'string' ? pullRequest.headSha : null,
+        ready: approval && typeof approval.ready === 'boolean' ? approval.ready : null,
+        headMatches:
+          approval && typeof approval.headMatches === 'boolean' ? approval.headMatches : null,
+        readAt: now(),
+      }
+      const answer = remoteReviewAnswer('ok', issue, remote, forgeOk, approval, pullRequest)
       logSessions('review.remote.read', answer.state, startedAt)
       return answer
     }
     const answer = remoteReviewAnswer(stateWord, issue, null, false)
     logSessions('review.remote.read', answer.state, startedAt)
     return answer
+  }
+
+  const APPROVE_CODE_WORDS = {
+    approved: 'approved',
+    'already-approved': 'already-approved',
+    changed: 'changed',
+    'switch-off': 'switch-off',
+    'claim-busy': 'claim-busy',
+    'label-left-behind': 'label-left-behind',
+    'bot-merge-off': 'bot-merge-off',
+    'wrong-stage': 'wrong-stage',
+    'wrong-pull-request': 'wrong-pull-request',
+    'pull-request-merged': 'pull-request-merged',
+    'pull-request-closed': 'pull-request-closed',
+  }
+
+  function approveWordFor(result) {
+    if (!result || typeof result !== 'object') return 'unclear'
+    if (result.state === 'ok' || result.state === 'command-error') {
+      const code = result.shaped && typeof result.shaped.code === 'string' ? result.shaped.code : null
+      return code && Object.prototype.hasOwnProperty.call(APPROVE_CODE_WORDS, code)
+        ? APPROVE_CODE_WORDS[code]
+        : 'unclear'
+    }
+    if (result.state === 'missing-command') return 'unavailable'
+    return 'unclear'
+  }
+
+  function approvalGate(input) {
+    if (
+      !isPlainObject(input) ||
+      Object.keys(input).length !== 2 ||
+      !Object.prototype.hasOwnProperty.call(input, 'issue') ||
+      !Object.prototype.hasOwnProperty.call(input, 'head') ||
+      !validIssue(input.issue) ||
+      typeof input.head !== 'string' ||
+      !FULL_HEAD_PATTERN.test(input.head)
+    ) {
+      return { word: 'unavailable', issue: null }
+    }
+    const issue = input.issue
+    const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
+    if (!snapshot) {
+      return { word: snapshotForClaims() ? 'stale' : 'unavailable', issue }
+    }
+    const generatedMs =
+      typeof snapshot.generatedAt === 'string' ? Date.parse(snapshot.generatedAt) : NaN
+    if (!Number.isFinite(generatedMs) || now() - generatedMs > READ_FRESH_MS) {
+      return { word: 'stale', issue }
+    }
+    if (
+      !hasFeature(snapshot, 'ticket-detail') ||
+      !hasFeature(snapshot, 'ticket-detail-remote') ||
+      !hasFeature(snapshot, 'owner-approve')
+    ) {
+      return { word: 'unsupported', issue }
+    }
+    if (!snapshot.actions || snapshot.actions.approve !== true) {
+      return { word: 'switch-off', issue }
+    }
+    const claims = findClaims(snapshot, issue)
+    if (claims.length === 0) return { word: 'no-claim', issue }
+    if (claims.length > 1) return { word: 'ambiguous', issue }
+    const remembered = rememberedApprovalRead
+    if (!remembered || remembered.issue !== issue) {
+      return { word: 'stale', issue }
+    }
+    if (typeof remembered.readAt !== 'number' || now() - remembered.readAt > READ_FRESH_MS) {
+      return { word: 'stale', issue }
+    }
+    if (remembered.ready !== true || remembered.headMatches !== true) {
+      return { word: 'not-ready', issue }
+    }
+    if (remembered.headSha !== input.head) {
+      return { word: 'head-mismatch', issue }
+    }
+    if (
+      !Number.isSafeInteger(remembered.pullRequest) ||
+      remembered.pullRequest < 1 ||
+      remembered.pullRequest > 999999 ||
+      typeof remembered.repository !== 'string' ||
+      remembered.repository.length === 0
+    ) {
+      return { word: 'unavailable', issue }
+    }
+    return { word: null, issue }
+  }
+
+  async function approveRun(input) {
+    const startedAt = Date.now()
+    let answer = approvalGate(input)
+    if (answer.word === null && approvalRunning) answer = { word: 'busy', issue: answer.issue }
+    if (answer.word !== null) {
+      logSessions('approve.run', answer.word, startedAt)
+      return { state: answer.word, issue: answer.issue }
+    }
+    const issue = input.issue
+    const remembered = rememberedApprovalRead
+    approvalRunning = true
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    if (controller) approvalAbortController = controller
+    const run = deps.runOwnerApprove ?? runOwnerApprove
+    let result
+    try {
+      const callDeps = {
+        ...deps,
+        issue,
+        pullRequest: remembered.pullRequest,
+        head: input.head,
+        repository: remembered.repository,
+      }
+      if (controller) callDeps.signal = controller.signal
+      result = await run(callDeps)
+    } catch {
+      result = { state: 'bad-output', reason: 'spawn-failed', shaped: null, schemaVersion: null }
+    } finally {
+      approvalRunning = false
+      if (approvalAbortController === controller) approvalAbortController = null
+    }
+    const word = approveWordFor(result)
+    logSessions('approve.run', word, startedAt)
+    return { state: word, issue }
   }
 
   async function openSession(input) {
@@ -665,6 +818,7 @@ export default function activate(orca, deps = {}) {
   orca.panels.handle('session.open', (input) => openSession(input))
   orca.panels.handle('review.read', (input) => readReview(input))
   orca.panels.handle('review.remote.read', (input) => readReviewRemote(input))
+  orca.panels.handle('approve.run', (input) => approveRun(input))
 
   clearTimer = deps.clearInterval ?? clearInterval
   activeTimer = (deps.setInterval ?? setInterval)(() => {

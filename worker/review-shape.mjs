@@ -63,6 +63,26 @@ const checkState = enumOf(['pass', 'fail', 'pending', 'other'])
 const checksSummary = enumOf(['passing', 'failing', 'pending', 'none'])
 const sourceName = enumOf(['factory-files', 'factory-log', 'orca', 'forge'])
 const sourceState = enumOf(['ok', 'failed', 'not-requested'])
+const approvalReason = enumOf([
+  'no pull request on the claim',
+  'the claim is not waiting for approval',
+  'the code review is not recorded as approved',
+  'the approval baseline is missing',
+  'the pull request is merged',
+  'the pull request is closed',
+  'the pull request is a draft',
+  'the head moved after the approval baseline',
+  'the pull request has merge conflicts',
+  'changes were requested on the pull request',
+  'the repository check configuration is missing or invalid',
+  'checks are failing',
+  'checks have not finished',
+  'no checks have reported',
+  'review threads are unresolved',
+  'already approved',
+  'the forge read could not be completed',
+  'the pull request merge state is unknown',
+])
 
 const REVIEW_KEYS = [
   'pr',
@@ -249,6 +269,13 @@ export function shapeRemote(rawInput) {
       ? null
       : omittedCount(raw.threadsOmitted, allThreads.length - keptThreads.length)
 
+  const approvalRaw = isPlainObject(raw.approval) ? raw.approval : {}
+  const approval = {
+    ready: typeof approvalRaw.ready === 'boolean' ? approvalRaw.ready : null,
+    reason: approvalReason(approvalRaw.reason),
+    headMatches: typeof approvalRaw.headMatches === 'boolean' ? approvalRaw.headMatches : null,
+  }
+
   return {
     pullRequest,
     diff,
@@ -258,6 +285,7 @@ export function shapeRemote(rawInput) {
     threads,
     threadsOmitted,
     unresolvedThreads: smallInt(raw.unresolvedThreads),
+    approval,
   }
 }
 
