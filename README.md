@@ -79,9 +79,12 @@ The three distinct states are `Factory not installed` (state `missing-command`, 
 | `view/software-factory.factoryboard` | Small file opened in the custom editor so the same page renders as the wide tab. |
 | `scripts/validate-manifest.mjs` | Dependency-free manifest checker used by CI, including the custom editor contribution. |
 | `scripts/preview-server.mjs` | Development-only static preview server using Node built-ins only, bound to `127.0.0.1`; serves only `panel/` read-only for demo captures, refuses `.git`, `.orca`, other worktree paths, symlinks that leave `panel/` and Host headers other than `localhost` or `127.0.0.1`, and is never loaded or referenced by the plugin. |
+| `scripts/check-status-examples.mjs` | Dependency-free check command that compares a factory folder's `docs/status-examples/` with the copied samples byte for byte, printing one `<kind> <name>` line per changed, missing or extra file, and exiting 0, 1 or 2. |
 | `tests/fake-dom.mjs` | Small dependency-free DOM stub so the panel script runs under `node --test`. |
 | `tests/preview-server.test.mjs` | Node tests for the preview server's Host header check and its refusals of `.git`, `.orca`, other worktree paths and escaping symlinks. |
 | `tests/manifest.test.mjs` | Node test that checks the manifest, custom editor, worker imports, panel constraints and that the preview server stays development-only. |
+| `tests/status-examples.test.mjs` | Node tests that check the source record and that every copied status example shapes into a snapshot and renders in the panel with its tickets shown, using no factory folder. |
+| `tests/check-status-examples.test.mjs` | Node tests for the status examples check command: equal, changed, missing, extra, sorted differences and the three exit codes, using temporary folders only. |
 | `tests/panel.test.mjs` | Node tests for the panel view model, details, roles, times, links, surface layouts, sessions section, review section, demo parameters and rendered states on invented status data. |
 | `tests/open-tab.test.mjs` | Node tests for the fixed wide tab command, its failures, `surface.read` and single-flight `tab.open`. |
 | `tests/run-status.test.mjs` | Node tests with a fake child process, file stat and clock, for both the fast and the `--remote` read. |
@@ -100,6 +103,8 @@ The three distinct states are `Factory not installed` (state `missing-command`, 
 | `tests/theme.test.mjs` | Node tests that every `--sf-*` token reads an `--orca-` token with a fallback, that no text uses `--orca-primary`, that every text and background pair the page uses reaches 4.5 to 1 in Orca default light and dark and Tokyo Night light and dark, and that no `--sf-*` token goes unread except the one documented `--sf-mono` exception. |
 | `tests/fixtures/themes.json` | Four recorded token sets for those contrast tests (Orca default light and dark, Tokyo Night light and dark), each with a comment naming where its values came from; the comments note that the Orca default card, accent and destructive values were not checked against the installed app. |
 | `tests/fixtures/status-sample.json` | Invented version 1 status payload with hostile values the shaper must drop. |
+| `tests/fixtures/status-examples/` | Byte for byte copy of the factory's `docs/status-examples/` at the recorded commit; the panel tests render every sample without needing a factory folder. |
+| `tests/fixtures/status-examples.source.json` | The factory version and full commit id the copied status examples came from. |
 | `tests/fixtures/ticket-detail-sample.json` | Invented version 1 ticket detail payload with hostile review, remote and source values the detail shaper must drop. |
 | `tests/fixtures/ticket-detail-remote-sample.json` | Invented well formed `--remote` ticket detail payload built from the contract document. |
 | `.github/workflows/ci.yml` | Runs the `validate` and `test` checks on pull requests and pushes to `main`. |
@@ -121,6 +126,14 @@ The same two checks can run without the Orca app, which is what CI does on a cle
 node scripts/validate-manifest.mjs
 node --test tests/
 ```
+
+To confirm the copied status examples still match a local factory checkout, pass the factory folder to the check command:
+
+```sh
+node scripts/check-status-examples.mjs /path/to/orca-software-factory
+```
+
+It compares that folder's `docs/status-examples/` with `tests/fixtures/status-examples/` byte for byte and prints one `<kind> <name>` line per changed, missing or extra file. It exits 0 when the folders match, 1 when any file differs, and 2 when the argument or the folder is missing or unreadable. The normal tests need no factory folder.
 
 The `validate` job uses `scripts/validate-manifest.mjs` instead of the official `orca plugin validate` because GitHub runners do not have the Orca app installed. The script checks the manifest shape and limits, the plugin id and execution profile, the worker `main` entry, custom editor fields and file names, and that each panel or editor entry exists. It is a useful check but not the official validator, so run `orca plugin validate .` on a machine with Orca before pushing.
 
