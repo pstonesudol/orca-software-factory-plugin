@@ -4,6 +4,7 @@ import test from 'node:test'
 import { DETAIL_TIMEOUT_MS, REMOTE_DETAIL_TIMEOUT_MS } from '../worker/run-detail.mjs'
 import { CLOSE_FALLBACK_MS, KILL_GRACE_MS } from '../worker/run-status.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
+import { shapeRemote, shapeReview } from '../worker/review-shape.mjs'
 import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
 import { FakeNode, createPanelDocument, walk } from './fake-dom.mjs'
 
@@ -10203,6 +10204,60 @@ test('the Review section shows every GitHub state word and never claims no comme
   assert.match(listedText, /4 open comments are not shown/)
   assert.match(listedText, /2 checks are not shown/)
   assert.match(listedText, /Some replies could not be read/)
+})
+
+test('the Review section shows review text that looks like a file path in full as text nodes', async () => {
+  const snapshot = workspaceSnapshot()
+  const rawReview = sampleReviewData({
+    findings: [
+      {
+        id: 'F1',
+        blocking: true,
+        status: 'open',
+        text: 'test / unit (pull_request)',
+        answer: null,
+        note: null,
+        firstRound: 1,
+        lastRound: 1,
+      },
+    ],
+  })
+  const rawRemote = sampleRemoteData({
+    checks: [
+      {
+        name: 'The save / delete paths are not tested',
+        state: 'pass',
+        at: null,
+      },
+    ],
+  })
+  const shapedReview = shapeReview(rawReview)
+  const shapedRemote = shapeRemote(rawRemote)
+  assert.equal(shapedReview.findings[0].text, 'test / unit (pull_request)')
+  assert.equal(shapedRemote.checks[0].name, 'The save / delete paths are not tested')
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: sampleReviewAnswer('AA-1', { review: shapedReview }),
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', { remote: shapedRemote }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const section = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
+  )
+  assert.ok(section)
+  const text = section.textContent
+  assert.ok(text.includes('test / unit (pull_request)'))
+  assert.ok(text.includes('The save / delete paths are not tested'))
+  const textNodes = walk(section).filter((node) => node.nodeType === 3)
+  assert.ok(
+    textNodes.some((node) => node.textContent === 'test / unit (pull_request)'),
+    'finding text is a text node',
+  )
+  assert.ok(
+    textNodes.some((node) => node.textContent.includes('The save / delete paths are not tested')),
+    'check name is a text node',
+  )
 })
 
 test('the Review section shows the reviewed commit and the moved or unknown commit words', async () => {
