@@ -960,6 +960,106 @@
         background: var(--sf-card);
         color: var(--sf-card-text);
       }
+      .question-notes {
+        margin: 0 0 5px;
+        display: grid;
+        gap: 2px;
+      }
+      .questions-unreadable {
+        color: var(--sf-warn);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .card-questions {
+        margin-top: 5px;
+        padding-top: 5px;
+        border-top: 1px solid var(--sf-border);
+        display: grid;
+        gap: 4px;
+      }
+      .question-entry {
+        min-width: 0;
+        display: grid;
+        gap: 3px;
+        overflow-wrap: anywhere;
+      }
+      .question-title {
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: inherit;
+      }
+      .question-text {
+        font-size: 12px;
+        line-height: 1.35;
+        color: inherit;
+      }
+      .question-meta {
+        font-size: 11px;
+        line-height: 1.25;
+      }
+      .question-open {
+        justify-self: start;
+      }
+      .question-fallback {
+        line-height: 1.3;
+      }
+      .question-answer {
+        font-size: 11px;
+        line-height: 1.3;
+        color: inherit;
+      }
+      .question-answer[data-state='error'] {
+        color: var(--sf-warn);
+      }
+      .question-more {
+        line-height: 1.3;
+      }
+      .needs-kind {
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.2;
+      }
+      .card .needs-kind {
+        color: var(--sf-card-muted);
+      }
+      .approval-kind {
+        color: var(--sf-warn);
+      }
+      .card .approval-kind {
+        color: var(--sf-warn);
+      }
+      .question-kind {
+        color: var(--sf-text);
+      }
+      .card .question-kind {
+        color: var(--sf-card-text);
+      }
+      .details-questions {
+        margin: 6px 0 8px;
+        padding: 8px 10px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        display: grid;
+        gap: 5px;
+      }
+      .details-questions-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .question-list {
+        display: grid;
+        gap: 6px;
+      }
+      body.stale-data .tickets .card .question-waiting,
+      body.stale-data .details-questions .question-waiting {
+        color: var(--sf-card-muted);
+      }
       @media (max-width: 420px) {
         body {
           padding: 8px;
@@ -1382,6 +1482,84 @@
           return 'waiting ' + duration
         }
 
+        var QUESTION_BOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+
+        function vmQuestion(raw) {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+          if (
+            !vmIsText(raw.botId) ||
+            raw.botId.indexOf('..') !== -1 ||
+            !QUESTION_BOT_ID.test(raw.botId)
+          ) {
+            return null
+          }
+          if (
+            typeof raw.number !== 'number' ||
+            !isFinite(raw.number) ||
+            Math.floor(raw.number) !== raw.number ||
+            raw.number < 1
+          ) {
+            return null
+          }
+          var askCount =
+            typeof raw.askCount === 'number' &&
+            isFinite(raw.askCount) &&
+            Math.floor(raw.askCount) === raw.askCount &&
+            raw.askCount >= 1
+              ? raw.askCount
+              : 1
+          return {
+            botId: raw.botId,
+            number: raw.number,
+            title: vmIsText(raw.title) ? raw.title : null,
+            text: vmIsText(raw.text) ? raw.text : null,
+            askCount: askCount,
+            issue: vmIsText(raw.issue) ? raw.issue : null,
+            since: vmIsText(raw.since) ? raw.since : null,
+          }
+        }
+
+        function sortVmQuestions(list) {
+          return list
+            .map(function (question, index) {
+              var ms = vmTimeMs(question.since)
+              return { question: question, index: index, time: ms === null ? Infinity : ms }
+            })
+            .sort(function (first, second) {
+              if (first.time !== second.time) return first.time - second.time
+              return first.index - second.index
+            })
+            .map(function (entry) {
+              return entry.question
+            })
+        }
+
+        function questionWaitingText(question, generatedAt) {
+          if (!question || !vmIsText(question.since)) return 'Waiting time unknown'
+          var sinceMs = vmTimeMs(question.since)
+          var generatedMs = vmTimeMs(generatedAt)
+          if (sinceMs === null || generatedMs === null) return 'Waiting time unknown'
+          var duration = vmDuration(generatedMs - sinceMs)
+          if (duration === null) return 'Waiting time unknown'
+          return 'waiting ' + duration
+        }
+
+        function questionTotal(questions) {
+          var total = 0
+          if (!Array.isArray(questions)) return 0
+          questions.forEach(function (question) {
+            if (!question || typeof question !== 'object') return
+            var count =
+              typeof question.askCount === 'number' &&
+              isFinite(question.askCount) &&
+              question.askCount >= 1
+                ? Math.floor(question.askCount)
+                : 1
+            total += count
+          })
+          return Math.max(total, questions.length)
+        }
+
         function vmRoleStarts(snapshot, key) {
           var starts = {}
           if (!vmIsText(key)) return starts
@@ -1597,6 +1775,70 @@
           var ticketsUnavailable = !claimsReadable
           var ownerQueue = ownerQueueReadable ? snap.ownerQueue : []
 
+          var ownerNeedsRaw =
+            snap.ownerNeeds && typeof snap.ownerNeeds === 'object' && !Array.isArray(snap.ownerNeeds)
+              ? snap.ownerNeeds
+              : null
+          var ownerNeedsPresent = ownerNeedsRaw !== null
+          var ownerNeedsState =
+            ownerNeedsRaw && vmIsText(ownerNeedsRaw.state) ? ownerNeedsRaw.state : 'unsupported'
+          var questionsState = ownerNeedsPresent ? ownerNeedsState : 'unsupported'
+          var fallbackOwnerCount = 0
+          claims.forEach(function (claim) {
+            if (claim && typeof claim === 'object' && claim.needsOwner === true) {
+              fallbackOwnerCount += 1
+            }
+          })
+          var ownerNeedsCount =
+            ownerNeedsRaw &&
+            typeof ownerNeedsRaw.count === 'number' &&
+            isFinite(ownerNeedsRaw.count) &&
+            ownerNeedsRaw.count >= 0
+              ? Math.floor(ownerNeedsRaw.count)
+              : fallbackOwnerCount
+          var ownerNeedsAtLeast = ownerNeedsPresent && ownerNeedsState === 'unreadable'
+          var ownerNeedsKnown = !ownerNeedsPresent || ownerNeedsRaw.countKnown !== false
+          var questionsByIssue = {}
+          var unlinkedQuestions = []
+          if (ownerNeedsPresent && ownerNeedsState === 'ok') {
+            var byIssueRaw =
+              ownerNeedsRaw.byIssue &&
+              typeof ownerNeedsRaw.byIssue === 'object' &&
+              !Array.isArray(ownerNeedsRaw.byIssue)
+                ? ownerNeedsRaw.byIssue
+                : {}
+            Object.keys(byIssueRaw).forEach(function (issue) {
+              if (!vmIsText(issue)) return
+              if (!Array.isArray(byIssueRaw[issue])) return
+              var rows = sortVmQuestions(
+                byIssueRaw[issue]
+                  .map(vmQuestion)
+                  .filter(function (question) {
+                    return question !== null
+                  })
+                  .map(function (question) {
+                    return Object.assign({}, question, { issue: issue })
+                  }),
+              )
+              if (rows.length > 0) questionsByIssue[issue] = rows
+            })
+            if (Array.isArray(ownerNeedsRaw.unlinked)) {
+              unlinkedQuestions = sortVmQuestions(
+                ownerNeedsRaw.unlinked
+                  .map(vmQuestion)
+                  .filter(function (question) {
+                    return question !== null
+                  }),
+              )
+            }
+          }
+          var activeClaimIssues = {}
+          claims.forEach(function (claim) {
+            if (!claim || typeof claim !== 'object' || !vmIsText(claim.issue)) return
+            if (groupForClaim(claim) === 'done') return
+            activeClaimIssues[claim.issue] = true
+          })
+
           var factoryEnabled =
             snap.factory &&
             typeof snap.factory === 'object' &&
@@ -1651,7 +1893,13 @@
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object') return
             if (filter && claim.repository !== filter) return
-            var groupKey = groupForClaim(claim)
+            var claimIssue = vmIsText(claim.issue) ? claim.issue : null
+            var claimQuestions =
+              claimIssue && questionsByIssue[claimIssue] ? questionsByIssue[claimIssue].slice() : []
+            var baseGroupKey = groupForClaim(claim)
+            var openQuestions =
+              baseGroupKey === 'done' ? [] : claimQuestions
+            var groupKey = openQuestions.length > 0 ? 'needs-you' : baseGroupKey
             var step = stepForClaim(claim)
             var key = vmTextOr(claim.issue, 'Unknown')
             var pr = claim.pr && typeof claim.pr === 'object' ? claim.pr : {}
@@ -1670,7 +1918,14 @@
               claimWord: wordForClaim(claim),
               roleLine: roleLine(claim),
               needsOwner: groupKey === 'needs-you',
-              ownerCounted: claim.needsOwner === true,
+              ownerCounted: claim.needsOwner === true || openQuestions.length > 0,
+              questions: openQuestions,
+              questionCount: openQuestions.length,
+              fromQuestionOnly: false,
+              baseApproval: baseGroupKey === 'needs-you' || claim.needsOwner === true,
+              ownerQueueMatched: false,
+              ownerQueueType: null,
+              kinds: [],
               issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
               prNumber:
                 pr.number !== null && pr.number !== undefined ? pr.number : null,
@@ -1841,6 +2096,8 @@
             var claimTicket = issue && claimTickets[issue] ? claimTickets[issue] : null
             if (claimTicket) {
               if (issue) queuedKeys[issue] = true
+              claimTicket.ownerQueueType = vmIsText(item.type) ? item.type : null
+              claimTicket.ownerQueueMatched = true
               if (claimTicket.group !== 'needs-you') {
                 var previousBucket = buckets[claimTicket.group]
                 var previousIndex = previousBucket.indexOf(claimTicket)
@@ -1898,6 +2155,136 @@
               branch: null,
               workerRole: null,
               hasWorker: false,
+              questions: [],
+              questionCount: 0,
+              fromQuestionOnly: false,
+              baseApproval: true,
+              ownerQueueMatched: true,
+              ownerQueueType: vmIsText(item.type) ? item.type : null,
+              kinds: [],
+            })
+          })
+
+          var questionsHidden = 0
+          Object.keys(questionsByIssue).forEach(function (issue) {
+            var rows = questionsByIssue[issue]
+            if (activeClaimIssues[issue]) {
+              if (!claimTickets[issue] && filter) questionsHidden += rows.length
+              return
+            }
+            activeBeforeFilter += 1
+            if (filter) {
+              questionsHidden += rows.length
+              return
+            }
+            var firstQuestion = rows[0]
+            buckets['needs-you'].push({
+              key: issue,
+              title: firstQuestion && vmIsText(firstQuestion.title) ? firstQuestion.title : null,
+              titleLabel:
+                firstQuestion && vmIsText(firstQuestion.title) ? firstQuestion.title : issue,
+              titleMuted: !(firstQuestion && vmIsText(firstQuestion.title)),
+              repository: '',
+              stage: null,
+              step: null,
+              stageStep: null,
+              group: 'needs-you',
+              status: null,
+              word: 'Question',
+              claimWord: null,
+              roleLine: null,
+              needsOwner: true,
+              ownerCounted: true,
+              issueUrl: null,
+              prNumber: null,
+              prUrl: null,
+              fromOwnerQueue: false,
+              selectable: true,
+              kind: null,
+              ownerAction: null,
+              skipped: [],
+              startedAt: null,
+              stageStartedAt: null,
+              waitingSince: firstQuestion ? firstQuestion.since : null,
+              reviewApproved: false,
+              workspaceName: null,
+              branch: null,
+              workerRole: null,
+              hasWorker: false,
+              questions: rows,
+              questionCount: rows.length,
+              fromQuestionOnly: true,
+              baseApproval: false,
+              ownerQueueMatched: false,
+              ownerQueueType: null,
+              kinds: [],
+            })
+          })
+          unlinkedQuestions.forEach(function (question) {
+            activeBeforeFilter += 1
+            if (filter) {
+              questionsHidden += 1
+              return
+            }
+            buckets['needs-you'].push({
+              key: 'Unknown',
+              title: vmIsText(question.title) ? question.title : null,
+              titleLabel: vmIsText(question.title) ? question.title : 'Question',
+              titleMuted: !vmIsText(question.title),
+              repository: '',
+              stage: null,
+              step: null,
+              stageStep: null,
+              group: 'needs-you',
+              status: null,
+              word: 'Question',
+              claimWord: null,
+              roleLine: null,
+              needsOwner: true,
+              ownerCounted: true,
+              issueUrl: null,
+              prNumber: null,
+              prUrl: null,
+              fromOwnerQueue: false,
+              selectable: false,
+              kind: null,
+              ownerAction: null,
+              skipped: [],
+              startedAt: null,
+              stageStartedAt: null,
+              waitingSince: question.since,
+              reviewApproved: false,
+              workspaceName: null,
+              branch: null,
+              workerRole: null,
+              hasWorker: false,
+              questions: [question],
+              questionCount: 1,
+              fromQuestionOnly: true,
+              baseApproval: false,
+              ownerQueueMatched: false,
+              ownerQueueType: null,
+              kinds: [],
+            })
+          })
+
+          GROUP_DEFS.forEach(function (def) {
+            buckets[def.key].forEach(function (ticket) {
+              var kinds = []
+              if (ticket.group === 'needs-you') {
+                if (
+                  ticket.fromQuestionOnly !== true &&
+                  (ticket.baseApproval === true ||
+                    ticket.ownerQueueMatched === true ||
+                    ticket.fromOwnerQueue === true)
+                ) {
+                  kinds.push('Approval')
+                }
+                if (ticket.questionCount > 0) kinds.push('Question')
+              }
+              ticket.kinds = kinds
+              ticket.approvalKind = kinds.indexOf('Approval') !== -1
+              ticket.questionKind = kinds.indexOf('Question') !== -1
             })
           })
 
@@ -2074,6 +2461,12 @@
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
             ownerQueueUnshown: ownerQueueUnshown,
+            ownerNeedsCount: ownerNeedsCount,
+            ownerNeedsAtLeast: ownerNeedsAtLeast,
+            ownerNeedsKnown: ownerNeedsKnown,
+            ownerNeedsPresent: ownerNeedsPresent,
+            questionsState: questionsState,
+            questionsHidden: questionsHidden,
             filter: filter,
             factoryEnabled: factoryEnabled,
             claimsReadable: claimsReadable,
@@ -2091,6 +2484,7 @@
         var SOURCE_LABELS = {
           'factory-files': 'Factory files',
           orca: 'Orca',
+          'orca-questions': 'Orca questions',
           linear: 'Linear',
           forge: 'GitHub or GitLab',
         }
@@ -3301,6 +3695,184 @@
         var remoteStatus = 'idle'
         var remoteData = null
         var renderingSnapshot = false
+        var cardOpenBusy = null
+        var cardOpenResults = {}
+
+        var CARD_OPEN_MESSAGES = {
+          sent: 'Orca was asked to open the card',
+          refused: 'Orca refused to open the card',
+          'missing-command': 'Orca was not found',
+          'timed-out': 'No answer in time',
+          'not-listed': 'The card is no longer in this snapshot',
+          unsupported: 'Update the factory to use this',
+          unavailable: 'Orca could not be asked to open the card',
+        }
+
+        function cardOpenKey(botId, number) {
+          return String(botId) + '#' + String(number)
+        }
+
+        function cardOpenMessage(word) {
+          if (typeof word === 'string' && Object.prototype.hasOwnProperty.call(CARD_OPEN_MESSAGES, word)) {
+            return CARD_OPEN_MESSAGES[word]
+          }
+          return CARD_OPEN_MESSAGES.unavailable
+        }
+
+        function cardOpenQuestionFocusId(ticketKey, question) {
+          return (
+            'question-open|' +
+            String(ticketKey) +
+            '|' +
+            cardOpenKey(question.botId, question.number)
+          )
+        }
+
+        function requestCardOpen(botId, number, focusId) {
+          var key = cardOpenKey(botId, number)
+          if (cardOpenBusy !== null) return
+          if (!isText(botId) || typeof number !== 'number' || !isFinite(number) || number < 1) return
+          if (isText(focusId)) pendingFocus = focusId
+          if (currentOptions && currentOptions.demo === true) {
+            cardOpenResults[key] = { message: 'Sample data (demo mode)', state: null }
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+            return
+          }
+          cardOpenBusy = key
+          function finish(word) {
+            if (cardOpenBusy === key) cardOpenBusy = null
+            var answerWord = isText(word) ? word : 'unavailable'
+            cardOpenResults[key] = {
+              message: cardOpenMessage(answerWord),
+              state: answerWord === 'sent' ? null : 'error',
+            }
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+          }
+          var request
+          try {
+            if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request(
+              'card.open',
+              { botId: botId, number: number },
+              { timeoutMs: 15000 },
+            )
+          } catch (error) {
+            finish('unavailable')
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (typeof result === 'string') finish(result)
+              else if (result && typeof result === 'object' && typeof result.state === 'string') {
+                finish(result.state)
+              } else finish('unavailable')
+            })
+            .catch(function () {
+              finish('unavailable')
+            })
+        }
+
+        function appendQuestionRow(container, question, ticket, generatedAt, board) {
+          var item = el('div', 'question-entry')
+          var title = isText(question.title) ? question.title : 'Untitled question'
+          item.appendChild(el('p', 'question-title', title))
+          if (isText(question.text)) {
+            item.appendChild(el('p', 'question-text' + (board && board.stale ? ' muted' : ''), question.text))
+          } else {
+            item.appendChild(el('p', 'question-text muted', 'Question text is not shown'))
+          }
+          var meta = el('div', 'question-meta')
+          var waiting = el('span', 'waiting question-waiting', questionWaitingText(question, generatedAt))
+          waiting.setAttribute('data-kind', 'so-far')
+          meta.appendChild(waiting)
+          item.appendChild(meta)
+          var key = cardOpenKey(question.botId, question.number)
+          var busy = cardOpenBusy === key
+          var openButton = el('button', 'question-open', 'Open the card in Orca')
+          openButton.type = 'button'
+          if (busy) openButton.disabled = true
+          var focusId = cardOpenQuestionFocusId(ticket.key, question)
+          openButton.setAttribute('data-focus-id', focusId)
+          openButton.setAttribute('data-focus-control', 'question-open')
+          openButton.addEventListener('click', function () {
+            requestCardOpen(question.botId, question.number, focusId)
+          })
+          item.appendChild(openButton)
+          item.appendChild(
+            el(
+              'p',
+              'question-fallback muted small',
+              title + '. In Orca, open Factory Lead and look under Needs you.',
+            ),
+          )
+          var answer = cardOpenResults[key] || null
+          if (answer) {
+            var answerNode = el('p', 'question-answer', answer.message)
+            if (answer.state) answerNode.setAttribute('data-state', answer.state)
+            item.appendChild(answerNode)
+          }
+          container.appendChild(item)
+          return item
+        }
+
+        function renderQuestionSummary(ticket, generatedAt) {
+          var questions = Array.isArray(ticket.questions) ? ticket.questions : []
+          if (questions.length === 0) return null
+          var wrap = el('div', 'card-questions')
+          appendQuestionRow(wrap, questions[0], ticket, generatedAt, { stale: currentFreshness !== null && currentFreshness.stale === true })
+          var more = questionTotal(questions) - 1
+          if (more > 0) {
+            wrap.appendChild(el('p', 'question-more muted small', 'and ' + more + ' more'))
+          }
+          return wrap
+        }
+
+        function renderQuestionNotes(target, model) {
+          if (!model || model.ownerNeedsPresent !== true) return
+          var box = el('div', 'question-notes')
+          if (model.ownerNeedsKnown !== false) {
+            var countText =
+              (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
+              String(model.ownerNeedsCount) +
+              ' tickets and questions need you'
+            box.appendChild(el('p', 'muted small owner-needs-count', countText))
+          }
+          if (model.questionsState === 'unsupported') {
+            box.appendChild(
+              el('p', 'muted small questions-message questions-unsupported', 'Update the factory to use this'),
+            )
+            box.appendChild(
+              el(
+                'p',
+                'muted small questions-message questions-unsupported-note',
+                'Questions are not counted',
+              ),
+            )
+          } else if (model.questionsState === 'unreadable') {
+            box.appendChild(
+              el(
+                'p',
+                'small questions-message questions-unreadable',
+                'Questions could not be read',
+              ),
+            )
+          }
+          if (model.questionsHidden > 0) {
+            var hiddenCount = model.questionsHidden
+            box.appendChild(
+              el(
+                'p',
+                'muted small filter-note questions-hidden-note',
+                hiddenCount +
+                  (hiddenCount === 1 ? ' question without a ticket is' : ' questions without a ticket are') +
+                  ' hidden by the repository filter.',
+              ),
+            )
+          }
+          if (box.childNodes.length > 0) target.appendChild(box)
+        }
 
         function nowMs() {
           try {
@@ -3616,6 +4188,17 @@
           if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
             top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
           }
+          if (Array.isArray(ticket.kinds)) {
+            ticket.kinds.forEach(function (kind) {
+              top.appendChild(
+                el(
+                  'span',
+                  'needs-kind ' + (kind === 'Approval' ? 'approval-kind' : 'question-kind'),
+                  kind,
+                ),
+              )
+            })
+          }
           if (isText(ticket.roleLine)) {
             top.appendChild(el('p', 'role-line', ticket.roleLine))
           }
@@ -3658,6 +4241,10 @@
             )
           }
           card.appendChild(top)
+          var generatedAt =
+            currentSnapshot && isText(currentSnapshot.generatedAt) ? currentSnapshot.generatedAt : null
+          var questionSummary = renderQuestionSummary(ticket, generatedAt)
+          if (questionSummary) card.appendChild(questionSummary)
           return card
         }
 
@@ -3842,6 +4429,25 @@
           }
           renderMergeLineInto(target, model, prAllowedHosts, stale)
 
+          var hasNeedsYouGroup =
+            Array.isArray(model.groups) &&
+            model.groups.some(function (group) {
+              return group && group.key === 'needs-you'
+            })
+          if (!hasNeedsYouGroup && model.ownerNeedsPresent === true) {
+            var notesSection = el('section', 'group group-needs-you')
+            var notesHeadingRow = el('div', 'group-heading-row')
+            var notesHeading = el('h2', 'group-heading tone-owner', 'Needs you')
+            notesHeading.setAttribute('tabindex', '-1')
+            notesHeading.setAttribute('data-focus-id', 'group-heading|needs-you')
+            notesHeading.setAttribute('data-focus-heading', '')
+            notesHeadingRow.appendChild(notesHeading)
+            notesHeadingRow.appendChild(el('span', 'count-badge', '0'))
+            notesSection.appendChild(notesHeadingRow)
+            renderQuestionNotes(notesSection, model)
+            target.appendChild(notesSection)
+          }
+
           model.groups.forEach(function (group) {
             if (group.collapsed) {
               var details = document.createElement('details')
@@ -3871,6 +4477,7 @@
             headingRow.appendChild(groupHeading)
             headingRow.appendChild(el('span', 'count-badge', String(group.tickets.length)))
             section.appendChild(headingRow)
+            if (group.key === 'needs-you') renderQuestionNotes(section, model)
             section.appendChild(renderTicketList(group, prAllowedHosts, stale))
             target.appendChild(section)
           })
@@ -3984,6 +4591,7 @@
             headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
+            if (column.key === 'needs-you') renderQuestionNotes(section, model)
             if (column.key === 'merging') {
               var mergeColumnMessage = mergeLineMessage(model.mergeLine)
               if (mergeColumnMessage && isText(mergeColumnMessage.text)) {
@@ -4458,6 +5066,21 @@
           }
           if (links.childNodes.length > 0) box.appendChild(links)
           container.appendChild(box)
+
+          if (Array.isArray(ticket.questions) && ticket.questions.length > 0) {
+            var questionSection = el('section', 'details-questions')
+            questionSection.appendChild(el('h3', 'details-questions-title', 'Questions'))
+            var generatedAt =
+              snapshot && isText(snapshot.generatedAt) ? snapshot.generatedAt : null
+            var questionList = el('div', 'question-list')
+            ticket.questions.forEach(function (question) {
+              appendQuestionRow(questionList, question, ticket, generatedAt, {
+                stale: currentFreshness !== null && currentFreshness.stale === true,
+              })
+            })
+            questionSection.appendChild(questionList)
+            container.appendChild(questionSection)
+          }
 
           var roles = buildTicketRoles(snapshot, ticket)
           if (roles.entries.length > 0) {
@@ -5217,7 +5840,7 @@
         var DEMO_SNAPSHOT = {
           schemaVersion: 1,
           generatedAt: '2026-01-15T10:00:00Z',
-          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line'],
+          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions'],
           factory: { enabled: true, templateCommit: 'abc123def456' },
           limits: {
             slots: 4,
@@ -5542,6 +6165,53 @@
               url: 'https://linear.app/example/issue/ZZ-111',
             },
           ],
+          questions: [
+            {
+              botId: 'factory-lead',
+              number: 230,
+              title: 'Confirm the import outline',
+              text: 'Should the outline cover the existing export path?',
+              askCount: 1,
+              issue: 'ZZ-103',
+              since: '2026-01-15T09:55:00Z',
+            },
+            {
+              botId: 'factory-lead',
+              number: 231,
+              title: 'Confirm the invoice fields',
+              text: 'Should the total include tax?',
+              askCount: 1,
+              issue: 'ZZ-106',
+              since: '2026-01-15T08:50:00Z',
+            },
+            {
+              botId: 'factory-lead',
+              number: 232,
+              title: 'Choose the currency label',
+              text: 'Should the label read USD or dollars?',
+              askCount: 1,
+              issue: 'ZZ-106',
+              since: '2026-01-15T09:10:00Z',
+            },
+            {
+              botId: 'factory-lead',
+              number: 233,
+              title: 'Check the rounding note',
+              text: 'Should the note mention rounding?',
+              askCount: 1,
+              issue: 'ZZ-106',
+              since: null,
+            },
+            {
+              botId: 'factory-lead',
+              number: 234,
+              title: 'Pick a launch name',
+              text: 'Which invented name should the launch use?',
+              askCount: 2,
+              issue: null,
+              since: null,
+            },
+          ],
           mergeLine: [
             {
               place: 1,
@@ -5594,6 +6264,55 @@
           ],
         }
 
+        function demoOwnerNeedsFor(snapshot) {
+          var snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
+          var claims = Array.isArray(snap.claims) ? snap.claims : []
+          var countedClaimIssues = {}
+          var countedClaims = 0
+          claims.forEach(function (claim) {
+            if (!claim || typeof claim !== 'object' || claim.needsOwner !== true) return
+            countedClaims += 1
+            if (isText(claim.issue)) countedClaimIssues[claim.issue] = true
+          })
+          var features = Array.isArray(snap.features) ? snap.features : []
+          var state = 'ok'
+          if (features.indexOf('questions') === -1) state = 'unsupported'
+          else if (!Array.isArray(snap.questions)) state = 'unreadable'
+          var byIssue = {}
+          var unlinked = []
+          var orphanIssues = []
+          var count = countedClaims
+          if (state === 'ok') {
+            snap.questions.forEach(function (question) {
+              if (!question || typeof question !== 'object') return
+              var issue = isText(question.issue) ? question.issue : null
+              if (issue === null) {
+                unlinked.push(question)
+                count += 1
+                return
+              }
+              if (!Array.isArray(byIssue[issue])) byIssue[issue] = []
+              byIssue[issue].push(question)
+            })
+            Object.keys(byIssue).forEach(function (issue) {
+              if (!countedClaimIssues[issue]) {
+                orphanIssues.push(issue)
+                count += 1
+              }
+            })
+          }
+          return {
+            state: state,
+            count: count,
+            countKnown: true,
+            byIssue: byIssue,
+            unlinked: unlinked,
+            orphanIssues: orphanIssues,
+          }
+        }
+
+        DEMO_SNAPSHOT.ownerNeeds = demoOwnerNeedsFor(DEMO_SNAPSHOT)
+
         function demoSnapshotClone() {
           return JSON.parse(JSON.stringify(DEMO_SNAPSHOT))
         }
@@ -5637,6 +6356,8 @@
             })
             idle.ownerQueue = []
             idle.mergeLine = []
+            idle.questions = []
+            idle.ownerNeeds = demoOwnerNeedsFor(idle)
             return idle
           }
           if (state === 'unknown-stage') {
@@ -5665,6 +6386,40 @@
             var mergeEmpty = demoSnapshotClone()
             mergeEmpty.mergeLine = []
             return mergeEmpty
+          }
+          if (state === 'questions-unreadable') {
+            var questionsUnreadable = demoSnapshotClone()
+            questionsUnreadable.questions = null
+            if (Array.isArray(questionsUnreadable.sources)) {
+              questionsUnreadable.sources.push({
+                name: 'orca-questions',
+                state: 'failed',
+                readAt: null,
+                message: 'sample questions failure',
+              })
+            }
+            questionsUnreadable.ownerNeeds = demoOwnerNeedsFor(questionsUnreadable)
+            return questionsUnreadable
+          }
+          if (state === 'questions-unsupported') {
+            var questionsUnsupported = demoSnapshotClone()
+            questionsUnsupported.features = (questionsUnsupported.features || []).filter(function (name) {
+              return name !== 'questions'
+            })
+            questionsUnsupported.questions = null
+            if (Array.isArray(questionsUnsupported.sources)) {
+              questionsUnsupported.sources = questionsUnsupported.sources.filter(function (source) {
+                return !source || source.name !== 'orca-questions'
+              })
+            }
+            questionsUnsupported.ownerNeeds = demoOwnerNeedsFor(questionsUnsupported)
+            return questionsUnsupported
+          }
+          if (state === 'questions-none') {
+            var questionsNone = demoSnapshotClone()
+            questionsNone.questions = []
+            questionsNone.ownerNeeds = demoOwnerNeedsFor(questionsNone)
+            return questionsNone
           }
           return demoSnapshotClone()
         }
