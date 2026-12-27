@@ -1936,6 +1936,7 @@
             }
           }
           var activeClaimIssues = {}
+          var attachedQuestionIssues = {}
           claims.forEach(function (claim) {
             if (!claim || typeof claim !== 'object' || !vmIsText(claim.issue)) return
             if (groupForClaim(claim) === 'done') return
@@ -2002,6 +2003,9 @@
             var baseGroupKey = groupForClaim(claim)
             var openQuestions =
               baseGroupKey === 'done' ? [] : claimQuestions
+            if (claimIssue && questionsByIssue[claimIssue]) {
+              attachedQuestionIssues[claimIssue] = true
+            }
             var groupKey = openQuestions.length > 0 ? 'needs-you' : baseGroupKey
             var step = stepForClaim(claim)
             var key = vmTextOr(claim.issue, 'Unknown')
@@ -2021,11 +2025,14 @@
               claimWord: wordForClaim(claim),
               roleLine: roleLine(claim),
               needsOwner: groupKey === 'needs-you',
-              ownerCounted: claim.needsOwner === true || openQuestions.length > 0,
-              questions: openQuestions,
-              questionCount: openQuestions.length,
+              ownerCounted:
+                claim.needsOwner === true ||
+                (baseGroupKey !== 'done' && openQuestions.length > 0),
+              questions: claimQuestions,
+              questionCount: claimQuestions.length,
               fromQuestionOnly: false,
               baseApproval: baseGroupKey === 'needs-you' || claim.needsOwner === true,
+              approvalWorthy: claim.status === 'needs-you-approve-merge',
               ownerQueueMatched: false,
               ownerQueueType: null,
               kinds: [],
@@ -2116,6 +2123,9 @@
               prNumber: entryPrNumber,
               prUrl: mergeClaimPrLink(matchedClaim, entryPrNumber),
               waitingSince: vmIsText(item.waitingSince) ? item.waitingSince : null,
+              questions: [],
+              questionCount: 0,
+              kinds: [],
             }
             var hasActiveRawClaim = false
             if (hasRealKey) {
@@ -2201,6 +2211,7 @@
               if (issue) queuedKeys[issue] = true
               claimTicket.ownerQueueType = vmIsText(item.type) ? item.type : null
               claimTicket.ownerQueueMatched = true
+              if (item.type === 'approve-merge') claimTicket.approvalWorthy = true
               if (claimTicket.group !== 'needs-you') {
                 var previousBucket = buckets[claimTicket.group]
                 var previousIndex = previousBucket.indexOf(claimTicket)
@@ -2226,6 +2237,10 @@
             }
             if (issue) queuedKeys[issue] = true
             var queueKey = issue || 'Unknown'
+            var queueQuestions =
+              issue && questionsByIssue[issue] ? questionsByIssue[issue].slice() : []
+            if (issue && questionsByIssue[issue]) attachedQuestionIssues[issue] = true
+            var queueType = vmIsText(item.type) ? item.type : null
             buckets['needs-you'].push({
               key: queueKey,
               title: vmIsText(item.title) ? item.title : null,
@@ -2236,12 +2251,12 @@
               step: null,
               stageStep: null,
               group: 'needs-you',
-              status: vmIsText(item.type) ? item.type : null,
+              status: queueType,
               word: queueWord(item.type),
               claimWord: null,
               roleLine: 'No one is working on it',
               needsOwner: true,
-              ownerCounted: false,
+              ownerCounted: queueQuestions.length > 0,
               issueUrl: vmIsText(item.url) ? item.url : null,
               prNumber: null,
               prUrl: null,
@@ -2258,19 +2273,33 @@
               branch: null,
               workerRole: null,
               hasWorker: false,
-              questions: [],
-              questionCount: 0,
+              questions: queueQuestions,
+              questionCount: queueQuestions.length,
               fromQuestionOnly: false,
               baseApproval: true,
+              approvalWorthy: queueType === 'approve-merge',
               ownerQueueMatched: true,
-              ownerQueueType: vmIsText(item.type) ? item.type : null,
+              ownerQueueType: queueType,
               kinds: [],
             })
+          })
+
+          mergeEntries.forEach(function (entry, entryIndex) {
+            if (shownEntryClaims[entryIndex]) return
+            if (!vmIsText(entry.key) || attachedQuestionIssues[entry.key]) return
+            if (uniqueQueueLineIndex(entry.key) !== entryIndex) return
+            var rows = questionsByIssue[entry.key]
+            if (!Array.isArray(rows) || rows.length === 0) return
+            entry.questions = rows.slice()
+            entry.questionCount = entry.questions.length
+            entry.kinds = ['Question']
+            attachedQuestionIssues[entry.key] = true
           })
 
           var questionsHidden = 0
           Object.keys(questionsByIssue).forEach(function (issue) {
             var rows = questionsByIssue[issue]
+            if (attachedQuestionIssues[issue]) return
             if (activeClaimIssues[issue]) {
               if (!claimTickets[issue] && filter) questionsHidden += rows.length
               return
@@ -2520,6 +2549,9 @@
                   branch: null,
                   workerRole: null,
                   hasWorker: false,
+                  questions: Array.isArray(entry.questions) ? entry.questions.slice() : [],
+                  questionCount: entry.questionCount || 0,
+                  kinds: Array.isArray(entry.kinds) ? entry.kinds.slice() : [],
                 }
                 card.mergeLineUnmatched = true
               }
@@ -5666,6 +5698,8 @@
           waiting.setAttribute('data-kind', 'so-far')
           top.appendChild(waiting)
           card.appendChild(top)
+          var questionSummary = renderQuestionSummary(entry, generatedAt)
+          if (questionSummary) card.appendChild(questionSummary)
           return card
         }
 

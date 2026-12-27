@@ -12357,6 +12357,150 @@ test('demo question states and default questions render from the demo preview', 
   assert.match(demo.dom.content.textContent, /Sample data \(demo mode\)/)
 })
 
+test('a question on an owner queue entry without a claim attaches to that one card and count', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      ownerQueue: [
+        {
+          type: 'needs-human',
+          issue: 'AA-1',
+          title: 'Queue ticket waiting',
+          since: '2026-02-01T09:00:00Z',
+          url: 'https://linear.app/example/issue/AA-1',
+        },
+      ],
+    }),
+    [questionRow({ number: 1, issue: 'AA-1', text: 'Queue question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  const needsYou = model.groups.find((group) => group.key === 'needs-you')
+  assert.ok(needsYou)
+  assert.equal(needsYou.tickets.length, 1)
+  const ticket = needsYou.tickets[0]
+  assert.equal(ticket.key, 'AA-1')
+  assert.equal(ticket.questions.length, 1)
+  assert.equal(ticket.questionCount, 1)
+  assert.equal(ticket.questionKind, true)
+  for (const column of model.columns) {
+    const found = column.tickets.filter((item) => item.key === 'AA-1')
+    assert.equal(found.length, column.key === 'needs-you' ? 1 : 0, `${column.key} count`)
+  }
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const matching = boardColumns(wide.dom.content).flatMap((column) =>
+    cardsIn(column).filter((card) => card.getAttribute('data-ticket-key') === 'AA-1'),
+  )
+  assert.equal(matching.length, 1)
+  assert.match(matching[0].textContent, /Queue question\?/)
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
+  const note = elements(wide.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
+  assert.equal(note.textContent, '1 tickets and questions need you')
+})
+
+test('a question on a merge line entry without a claim attaches to the merging entry once', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [questionRow({ number: 2, issue: 'AA-1', text: 'Merging question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  assert.equal(
+    model.groups.some((group) => group.key === 'needs-you'),
+    false,
+  )
+  const merging = model.columns.find((column) => column.key === 'merging')
+  assert.deepEqual(merging.tickets.map((item) => item.key), ['AA-1'])
+  assert.equal(merging.tickets[0].questions.length, 1)
+  for (const column of model.columns) {
+    if (column.key === 'merging') continue
+    assert.equal(column.tickets.some((item) => item.key === 'AA-1'), false, column.key)
+  }
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const mergingColumn = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  const boardCard = cardByKey(mergingColumn, 'AA-1')
+  assert.ok(boardCard)
+  assert.match(boardCard.textContent, /Merging question\?/)
+
+  const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const lineCard = mergeLineCards(mergeLineSection(list.dom.content)).find(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.ok(lineCard)
+  assert.match(lineCard.textContent, /Merging question\?/)
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
+})
+
+test('a finished ticket with an open question keeps its own details, repository and links', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Finished ticket',
+          stage: 'done',
+          status: 'done',
+          needsOwner: false,
+          repository: 'alpha',
+          issueUrl: 'https://linear.app/example/issue/AA-1',
+          pr: {
+            number: 42,
+            url: 'https://github.com/example-org/alpha/pull/42',
+            state: 'merged',
+            checks: 'passing',
+          },
+        }),
+      ],
+    }),
+    [questionRow({ number: 3, issue: 'AA-1', text: 'Still needed?' })],
+  )
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const done = model.groups.find((group) => group.key === 'done')
+  assert.ok(done)
+  assert.equal(done.tickets.some((ticket) => ticket.key === 'AA-1'), true)
+  assert.equal(
+    model.groups
+      .filter((group) => group.key !== 'done')
+      .some((group) => group.tickets.some((ticket) => ticket.key === 'AA-1')),
+    false,
+  )
+
+  const titleButton = titleButtonIn(panel.dom.content, 'AA-1')
+  assert.ok(titleButton)
+  titleButton.click()
+  await flush()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  assert.match(details.textContent, /Finished ticket/)
+  assert.match(details.textContent, /AA-1, alpha/)
+  assert.match(details.textContent, /Still needed\?/)
+  const labels = elements(details)
+    .filter((node) => hasClass(node, 'link'))
+    .map((node) => node.textContent)
+  assert.equal(labels.includes('Open ticket'), true)
+  assert.equal(labels.includes('Open pull request #42'), true)
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
+})
+
 function approveSnapshot(overrides = {}) {
   return baseSnapshot({
     features: ['ticket-detail', 'ticket-detail-remote', 'owner-approve'],
