@@ -11,7 +11,7 @@ const sample = JSON.parse(
 const expected = {
   schemaVersion: 1,
   generatedAt: '2026-01-15T10:00:00Z',
-  features: ['ticket-detail', 'merge-line', 'owner-approve'],
+  features: ['ticket-detail', 'merge-line', 'questions', 'owner-approve'],
   actions: { approve: true },
   mergeLine: [
     {
@@ -29,6 +29,26 @@ const expected = {
       repository: 'example-app',
       pr: 42,
       waitingSince: '2026-01-15T09:30:00Z',
+    },
+  ],
+  questions: [
+    {
+      botId: 'factory-lead',
+      number: 201,
+      title: null,
+      text: 'Should the welcome banner stay?',
+      askCount: 2,
+      issue: 'ZZ-101',
+      since: '2026-01-15T09:50:00Z',
+    },
+    {
+      botId: 'factory-lead',
+      number: 202,
+      title: 'Open title',
+      text: null,
+      askCount: 1,
+      issue: null,
+      since: null,
     },
   ],
   factory: { enabled: true, templateCommit: 'abcdef012345' },
@@ -420,7 +440,7 @@ test('a payload with schemaVersion 2 and non-object payloads return null', () =>
 })
 
 test('features keeps only known slugs and missing or unreadable features becomes null', () => {
-  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail', 'merge-line', 'owner-approve'])
+  assert.deepEqual(shapeStatus(sample).features, ['ticket-detail', 'merge-line', 'questions', 'owner-approve'])
   assert.deepEqual(
     shapeStatus({
       schemaVersion: 1,
@@ -899,4 +919,122 @@ test('text() still drops all five path-looking review examples', () => {
   for (const example of reviewExamples) {
     assert.equal(text(example, 200), null, `expected text() drop for ${example}`)
   }
+})
+
+test('questions shape field by field and keep a hostile title or text as null', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    features: ['questions'],
+    questions: [
+      {
+        botId: 'Factory.Lead_1:a-b',
+        number: 7,
+        title: 'Confirm /Users/example/secret',
+        text: 'Should the banner stay?',
+        askCount: 2,
+        issue: 'ZZ-1',
+        since: '2026-01-15T09:50:00Z',
+        link: 'orca://bot/factory-lead?botItem=7',
+        prompt: 'drop this prompt',
+      },
+      {
+        botId: 'factory-lead',
+        number: 8,
+        title: 'A title',
+        text: 'read /Users/example/secret',
+        askCount: 1,
+        issue: 'not a key',
+        since: 'not-a-time',
+        unknown: 'drop',
+      },
+    ],
+  })
+  assert.deepEqual(shaped.questions, [
+    {
+      botId: 'Factory.Lead_1:a-b',
+      number: 7,
+      title: null,
+      text: 'Should the banner stay?',
+      askCount: 2,
+      issue: 'ZZ-1',
+      since: '2026-01-15T09:50:00Z',
+    },
+    {
+      botId: 'factory-lead',
+      number: 8,
+      title: 'A title',
+      text: null,
+      askCount: 1,
+      issue: null,
+      since: null,
+    },
+  ])
+  const serialized = JSON.stringify(shaped.questions)
+  for (const leaked of ['orca://', 'drop this prompt', 'drop', '/Users/example']) {
+    assert.equal(serialized.includes(leaked), false, `question leak ${leaked}`)
+  }
+  assert.equal(shaped.questions[0].text.length <= 500, true)
+})
+
+test('questions stay null for a null or non-array list and for any invalid row or too many rows', () => {
+  assert.equal(shapeStatus({ schemaVersion: 1, questions: null }).questions, null)
+  assert.equal(shapeStatus({ schemaVersion: 1 }).questions, null)
+  assert.equal(shapeStatus({ schemaVersion: 1, questions: {} }).questions, null)
+  assert.deepEqual(shapeStatus({ schemaVersion: 1, questions: [] }).questions, [])
+  const valid = {
+    botId: 'factory-lead',
+    number: 1,
+    title: 'A title',
+    text: 'A question',
+    askCount: 1,
+    issue: null,
+    since: null,
+  }
+  assert.equal(
+    shapeStatus({ schemaVersion: 1, questions: new Array(100).fill(valid) }).questions.length,
+    100,
+  )
+  assert.equal(
+    shapeStatus({ schemaVersion: 1, questions: new Array(101).fill(valid) }).questions,
+    null,
+  )
+  const invalidRows = [
+    'not an object',
+    { ...valid, botId: '../escape' },
+    { ...valid, botId: 'bad/id' },
+    { ...valid, botId: 'bad id' },
+    { ...valid, botId: 'a..b' },
+    { ...valid, botId: '' },
+    { ...valid, botId: '/Users/example' },
+    { ...valid, number: 0 },
+    { ...valid, number: -1 },
+    { ...valid, number: 1.5 },
+    { ...valid, number: '1' },
+    { ...valid, askCount: 0 },
+    { ...valid, askCount: -2 },
+    { ...valid, askCount: 2.5 },
+    { ...valid, askCount: null },
+  ]
+  for (const row of invalidRows) {
+    const shaped = shapeStatus({
+      schemaVersion: 1,
+      questions: [valid, row, { ...valid, number: 9 }],
+    })
+    assert.equal(shaped.questions, null, `invalid row ${JSON.stringify(row)}`)
+  }
+})
+
+test('questions feature and the orca-questions source name are allow-listed', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    features: ['questions', 'owner-approve', 'unknown'],
+    sources: [
+      { name: 'orca-questions', state: 'ok', readAt: '2026-01-15T10:00:00Z', message: null },
+      { name: 'orca-questions', state: 'failed', readAt: null, message: 'failed' },
+    ],
+  })
+  assert.deepEqual(shaped.features, ['questions', 'owner-approve'])
+  assert.equal(shaped.sources.length, 2)
+  assert.equal(shaped.sources[0].name, 'orca-questions')
+  assert.equal(shaped.sources[1].name, 'orca-questions')
 })

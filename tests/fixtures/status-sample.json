@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedAt": "2026-01-15T10:00:00Z",
-  "features": ["ticket-detail", "merge-line", "owner-approve", "future-feature"],
+  "features": ["ticket-detail", "merge-line", "questions", "owner-approve", "future-feature"],
   "actions": { "approve": true, "unknown": "drop" },
   "prompt": "You are an invented worker prompt that must never reach the panel.",
   "unknownTopLevel": { "token": "invented-token-value" },
@@ -244,6 +244,29 @@
       "pr": 42,
       "waitingSince": "2026-01-15T09:30:00Z",
       "token": "invented-merge-line-token"
+    }
+  ],
+  "questions": [
+    {
+      "botId": "factory-lead",
+      "number": 201,
+      "title": "Confirm /Users/example/secret",
+      "text": "Should the welcome banner stay?",
+      "askCount": 2,
+      "issue": "ZZ-101",
+      "since": "2026-01-15T09:50:00Z",
+      "link": "orca://bot/factory-lead?botItem=201",
+      "prompt": "drop this question prompt"
+    },
+    {
+      "botId": "factory-lead",
+      "number": 202,
+      "title": "Open title",
+      "text": "read /Users/example/secret",
+      "askCount": 1,
+      "issue": "not a key",
+      "since": "not-a-time",
+      "unknown": "drop"
     }
   ],
   "sweeps": [
