@@ -39,16 +39,16 @@ function boolOr(value, fallback) {
   return typeof value === 'boolean' ? value : fallback
 }
 
-function shapedText(value, max) {
+function shapedText(value, max, flagged) {
   const out = text(value, max)
   if (out === null) return { value: null, shortened: false }
-  const shortened = text(value, max + 1) !== out
+  const shortened = flagged === true || text(value, max + 1) !== out
   return { value: out, shortened }
 }
 
 function plainList(value) {
-  if (!Array.isArray(value)) return []
-  return value.filter(isPlainObject)
+  if (!Array.isArray(value)) return null
+  return value.every(isPlainObject) ? value : null
 }
 
 function omittedCount(rawOmitted, cut) {
@@ -111,9 +111,9 @@ function unwrapRemote(raw) {
 }
 
 function shapeFinding(raw) {
-  const findingText = shapedText(raw.text, MAX_FINDING_TEXT)
-  const answer = shapedText(raw.answer, MAX_FINDING_TEXT)
-  const note = shapedText(raw.note, MAX_FINDING_TEXT)
+  const findingText = shapedText(raw.text, MAX_FINDING_TEXT, raw.textShortened)
+  const answer = shapedText(raw.answer, MAX_FINDING_TEXT, raw.answerShortened)
+  const note = shapedText(raw.note, MAX_FINDING_TEXT, raw.noteShortened)
   return {
     id: text(raw.id, MAX_FINDING_ID),
     blocking: boolOr(raw.blocking, null),
@@ -134,35 +134,49 @@ export function shapeReview(rawInput) {
   if (!raw) return null
 
   const allRounds = plainList(raw.rounds)
-  const keptRounds = allRounds.slice(0, MAX_ROUNDS)
-  const rounds = keptRounds.map((round) => ({
-    round: smallInt(round.round),
-    verdict: roundVerdict(round.verdict),
-    head: cleanHead(round.head),
-    at: isoTimestamp(round.at),
-    count: smallInt(round.count),
-    blocking: smallInt(round.blocking),
-    new: smallInt(round.new),
-    repeated: smallInt(round.repeated),
-  }))
+  const keptRounds = allRounds === null ? null : allRounds.slice(0, MAX_ROUNDS)
+  const rounds =
+    keptRounds === null
+      ? null
+      : keptRounds.map((round) => ({
+          round: smallInt(round.round),
+          verdict: roundVerdict(round.verdict),
+          head: cleanHead(round.head),
+          at: isoTimestamp(round.at),
+          count: smallInt(round.count),
+          blocking: smallInt(round.blocking),
+          new: smallInt(round.new),
+          repeated: smallInt(round.repeated),
+        }))
 
-  const allFindings = plainList(raw.findings).map(shapeFinding)
-  const openFindings = []
-  const otherFindings = []
-  for (const finding of allFindings) {
-    if (finding.status === 'open') openFindings.push(finding)
-    else otherFindings.push(finding)
+  const allFindings = plainList(raw.findings)
+  let keptFindings = null
+  let findingsOmitted = null
+  if (allFindings !== null) {
+    const openFindings = []
+    const otherFindings = []
+    for (const finding of allFindings.map(shapeFinding)) {
+      if (finding.status === 'open') openFindings.push(finding)
+      else otherFindings.push(finding)
+    }
+    const orderedFindings = openFindings.concat(otherFindings)
+    keptFindings = orderedFindings.slice(0, MAX_FINDINGS)
+    findingsOmitted = omittedCount(
+      raw.findingsOmitted,
+      orderedFindings.length - keptFindings.length,
+    )
   }
-  const orderedFindings = openFindings.concat(otherFindings)
-  const keptFindings = orderedFindings.slice(0, MAX_FINDINGS)
 
   return {
     pr: positiveInt(raw.pr),
     stopped: boolOr(raw.stopped, false),
     rounds,
-    roundsOmitted: omittedCount(raw.roundsOmitted, allRounds.length - keptRounds.length),
+    roundsOmitted:
+      allRounds === null
+        ? null
+        : omittedCount(raw.roundsOmitted, allRounds.length - keptRounds.length),
     findings: keptFindings,
-    findingsOmitted: omittedCount(raw.findingsOmitted, orderedFindings.length - keptFindings.length),
+    findingsOmitted,
   }
 }
 
@@ -177,7 +191,7 @@ function shapeCheck(raw) {
 function shapeThread(raw) {
   const author = text(raw.author, MAX_AUTHOR)
   const path = text(raw.path, MAX_PATH)
-  const body = shapedText(raw.body, MAX_THREAD_BODY)
+  const body = shapedText(raw.body, MAX_THREAD_BODY, raw.bodyShortened)
   return {
     author,
     authorIsBot: boolOr(raw.authorIsBot, false),
@@ -216,7 +230,7 @@ export function shapeRemote(rawInput) {
       }
     : null
 
-  const allChecks = Array.isArray(raw.checks) ? plainList(raw.checks) : null
+  const allChecks = plainList(raw.checks)
   const keptChecks = allChecks === null ? null : allChecks.slice(0, MAX_CHECKS)
   const checks = keptChecks === null ? null : keptChecks.map(shapeCheck)
   const checksOmitted =
@@ -224,7 +238,7 @@ export function shapeRemote(rawInput) {
       ? null
       : omittedCount(raw.checksOmitted, allChecks.length - keptChecks.length)
 
-  const allThreads = Array.isArray(raw.threads) ? plainList(raw.threads) : null
+  const allThreads = plainList(raw.threads)
   const keptThreads = allThreads === null ? null : allThreads.slice(0, MAX_THREADS)
   const threads = keptThreads === null ? null : keptThreads.map(shapeThread)
   const threadsOmitted =

@@ -206,6 +206,88 @@ test('review limits cut lists and text, count what was left out and mark shorten
   assert.equal(textFinding.findings[1].noteShortened, false)
 })
 
+test('factory shortened flags are kept when the text is already cut to the limit', () => {
+  const findingText = 'f'.repeat(2000)
+  const review = shapeReview({
+    findings: [
+      finding({
+        text: findingText,
+        textShortened: true,
+        answer: findingText,
+        answerShortened: true,
+        note: findingText,
+        noteShortened: true,
+      }),
+      finding({
+        id: 'F2',
+        status: 'closed',
+        text: findingText,
+        textShortened: false,
+        answer: findingText,
+        answerShortened: false,
+        note: findingText,
+        noteShortened: false,
+      }),
+    ],
+  })
+  const flagged = review.findings[0]
+  assert.equal(flagged.text.length, 2000)
+  assert.equal(flagged.textShortened, true)
+  assert.equal(flagged.answer.length, 2000)
+  assert.equal(flagged.answerShortened, true)
+  assert.equal(flagged.note.length, 2000)
+  assert.equal(flagged.noteShortened, true)
+  const unflagged = review.findings[1]
+  assert.equal(unflagged.textShortened, false)
+  assert.equal(unflagged.answerShortened, false)
+  assert.equal(unflagged.noteShortened, false)
+
+  const threadBody = 'b'.repeat(1000)
+  const remote = shapeRemote({
+    threads: [
+      thread({ body: threadBody, bodyShortened: true }),
+      thread({ body: threadBody, bodyShortened: false }),
+    ],
+  })
+  assert.equal(remote.threads[0].body.length, 1000)
+  assert.equal(remote.threads[0].bodyShortened, true)
+  assert.equal(remote.threads[1].bodyShortened, false)
+
+  const locallyCut = shapeReview({
+    findings: [finding({ text: 'x'.repeat(2001), textShortened: false })],
+  })
+  assert.equal(locallyCut.findings[0].textShortened, true)
+})
+
+test('a list holding a non-object entry is unreadable for threads, checks, rounds and findings', () => {
+  for (const badThreads of [['junk'], [null], [thread(), 'junk'], [thread(), null]]) {
+    const remote = shapeRemote({ threads: badThreads, threadsOmitted: 0 })
+    assert.equal(remote.threads, null, `threads ${JSON.stringify(badThreads)}`)
+    assert.equal(remote.threadsOmitted, null)
+  }
+  for (const badChecks of [['junk'], [null], [check(), 'junk'], [check(), 3]]) {
+    const remote = shapeRemote({ checks: badChecks, checksOmitted: 0 })
+    assert.equal(remote.checks, null, `checks ${JSON.stringify(badChecks)}`)
+    assert.equal(remote.checksOmitted, null)
+  }
+  for (const badRounds of [['junk'], [round(), 'junk'], [null]]) {
+    const review = shapeReview({ rounds: badRounds, roundsOmitted: 0 })
+    assert.equal(review.rounds, null, `rounds ${JSON.stringify(badRounds)}`)
+    assert.equal(review.roundsOmitted, null)
+  }
+  for (const badFindings of [['junk'], [finding(), 'junk'], [null]]) {
+    const review = shapeReview({ findings: badFindings, findingsOmitted: 0 })
+    assert.equal(review.findings, null, `findings ${JSON.stringify(badFindings)}`)
+    assert.equal(review.findingsOmitted, null)
+  }
+  const emptyReview = shapeReview({ rounds: [], findings: [] })
+  assert.deepEqual(emptyReview.rounds, [])
+  assert.deepEqual(emptyReview.findings, [])
+  const emptyRemote = shapeRemote({ checks: [], threads: [] })
+  assert.deepEqual(emptyRemote.checks, [])
+  assert.deepEqual(emptyRemote.threads, [])
+})
+
 test('findings are stably partitioned with open first and the cut happens after the partition', () => {
   const findings = [
     finding({ id: 'C1', status: 'closed' }),
