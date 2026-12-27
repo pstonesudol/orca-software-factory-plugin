@@ -6176,7 +6176,6 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
   assert.equal(boardIn(panel.dom.content), undefined)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'owner-note')), false)
-  assert.doesNotMatch(panel.dom.content.textContent, /Needs the owner/)
   const words = {}
   for (const key of ['SP-STUCK', 'SP-INFERRED', 'Q-ONLY']) {
     const card = cardByKey(panel.dom.content, key)
@@ -6184,6 +6183,13 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     const statusWords = elements(card).filter((node) => hasClass(node, 'status-word'))
     assert.equal(statusWords.length, 1, `panel card ${key} has one status word`)
     words[key] = statusWords[0].textContent
+    assert.deepEqual(
+      elements(card)
+        .filter((node) => hasClass(node, 'needs-kind'))
+        .map((node) => node.textContent),
+      ['Needs the owner'],
+      `panel card ${key} uses the neutral owner kind`,
+    )
   }
   assert.deepEqual(words, {
     'SP-STUCK': 'Needs you',
@@ -11933,7 +11939,7 @@ test('a repository filter keeps the unfiltered count and says how many questions
   assert.match(panel.dom.content.textContent, /4 tickets and questions need you/)
   assert.match(
     panel.dom.content.textContent,
-    /3 questions without a ticket are hidden by the repository filter\./,
+    /3 questions are hidden by the repository filter\./,
   )
   assert.doesNotMatch(panel.dom.content.textContent, /Hidden beta question/)
   assert.doesNotMatch(panel.dom.content.textContent, /Hidden unlinked question/)
@@ -11952,8 +11958,86 @@ test('a repository filter keeps the unfiltered count and says how many questions
   await flush()
   assert.match(
     betaPanel.dom.content.textContent,
-    /1 question without a ticket is hidden by the repository filter\./,
+    /1 question is hidden by the repository filter\./,
   )
+})
+
+test('Needs you cards say Approval only when there is something to approve and use neutral words otherwise', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AP-1',
+        title: 'Ready to approve',
+        status: 'needs-you-approve-merge',
+        stage: 'awaiting-approval',
+        needsOwner: true,
+        repository: 'alpha',
+      }),
+      claim({
+        issue: 'GAVE-1',
+        title: 'Gave up',
+        status: 'needs-you-gave-up',
+        stage: 'dev',
+        needsOwner: true,
+        repository: 'alpha',
+      }),
+      claim({
+        issue: 'DEC-1',
+        title: 'Decision claim',
+        status: 'needs-you-decision',
+        stage: 'awaiting-approval',
+        needsOwner: true,
+        repository: 'alpha',
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'Q-DEC',
+        title: 'Decision queue item',
+        since: null,
+        url: null,
+      },
+      {
+        type: 'approve-merge',
+        issue: 'Q-APR',
+        title: 'Approval queue item',
+        since: null,
+        url: null,
+      },
+    ],
+  })
+  const model = viewModel.buildViewModel(snapshot, '')
+  const group = model.groups.find((item) => item.key === 'needs-you')
+  const byKey = Object.fromEntries(group.tickets.map((ticket) => [ticket.key, ticket]))
+  assert.deepEqual(byKey['AP-1'].kinds, ['Approval'])
+  assert.deepEqual(byKey['GAVE-1'].kinds, ['Needs the owner'])
+  assert.deepEqual(byKey['DEC-1'].kinds, ['Needs the owner'])
+  assert.deepEqual(byKey['Q-DEC'].kinds, ['Needs the owner'])
+  assert.deepEqual(byKey['Q-APR'].kinds, ['Approval'])
+
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  function kindsFor(key) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card ${key}`)
+    return elements(card)
+      .filter((node) => hasClass(node, 'needs-kind'))
+      .map((node) => node.textContent)
+  }
+  assert.deepEqual(kindsFor('AP-1'), ['Approval'])
+  assert.deepEqual(kindsFor('GAVE-1'), ['Needs the owner'])
+  assert.deepEqual(kindsFor('DEC-1'), ['Needs the owner'])
+  assert.deepEqual(kindsFor('Q-DEC'), ['Needs the owner'])
+  assert.deepEqual(kindsFor('Q-APR'), ['Approval'])
+  assert.doesNotMatch(cardByKey(panel.dom.content, 'GAVE-1').textContent, /Approval/)
+  assert.doesNotMatch(cardByKey(panel.dom.content, 'Q-DEC').textContent, /Approval/)
+
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.match(
+    readme,
+    /`Approval` only when there is really something to approve \(a claim with status `needs-you-approve-merge` or an owner queue entry of type `approve-merge`\), `Needs the owner` for any other owner item/,
+  )
+  assert.match(readme, /`N questions are hidden by the repository filter\.`/)
 })
 
 test('Needs you cards show kind words, the oldest question, its waiting time and and N more', async () => {

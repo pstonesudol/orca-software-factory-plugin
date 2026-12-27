@@ -1138,6 +1138,12 @@
       .card .question-kind {
         color: var(--sf-card-text);
       }
+      .owner-kind {
+        color: var(--sf-muted);
+      }
+      .card .owner-kind {
+        color: var(--sf-card-muted);
+      }
       .details-questions {
         margin: 6px 0 8px;
         padding: 8px 10px;
@@ -2410,7 +2416,8 @@
                     ticket.ownerQueueMatched === true ||
                     ticket.fromOwnerQueue === true)
                 ) {
-                  kinds.push('Approval')
+                  if (ticket.approvalWorthy === true) kinds.push('Approval')
+                  else kinds.push('Needs the owner')
                 }
                 if (ticket.questionCount > 0) kinds.push('Question')
               }
@@ -5141,7 +5148,7 @@
                 'p',
                 'muted small filter-note questions-hidden-note',
                 hiddenCount +
-                  (hiddenCount === 1 ? ' question without a ticket is' : ' questions without a ticket are') +
+                  (hiddenCount === 1 ? ' question is' : ' questions are') +
                   ' hidden by the repository filter.',
               ),
             )
@@ -5532,13 +5539,13 @@
           }
           if (Array.isArray(ticket.kinds)) {
             ticket.kinds.forEach(function (kind) {
-              top.appendChild(
-                el(
-                  'span',
-                  'needs-kind ' + (kind === 'Approval' ? 'approval-kind' : 'question-kind'),
-                  kind,
-                ),
-              )
+              var kindClass =
+                kind === 'Approval'
+                  ? 'approval-kind'
+                  : kind === 'Question'
+                    ? 'question-kind'
+                    : 'owner-kind'
+              top.appendChild(el('span', 'needs-kind ' + kindClass, kind))
             })
           }
           if (isText(ticket.roleLine)) {
