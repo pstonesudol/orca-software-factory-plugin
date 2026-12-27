@@ -1235,8 +1235,9 @@
 
         // The status bar counts only claims whose needsOwner field is exactly true.
         // The "Needs you" column follows that rule so both counts agree for the
-        // same snapshot; anything the panel groups there for another reason stays
-        // in the column of its step with its status word.
+        // same snapshot; a ticket the panel groups under the owner for another
+        // reason, including a missing needsOwner value, sits in the column of its
+        // stage with its status word.
         function isKnownStatus(status) {
           return vmIsText(status) && Object.prototype.hasOwnProperty.call(STATUS_WORDS, status)
         }
@@ -1253,10 +1254,11 @@
           if (!t) return 'other'
           if (t.group === 'needs-you' && t.ownerCounted === true) return 'needs-you'
           if (!isKnownStatus(t.status)) return 'other'
-          if (t.step === 'Architect' || t.step === 'Spec Validator') return 'planning'
-          if (t.step === 'Developer') return 'building'
-          if (t.step === 'QA Validator' || t.step === 'Code Reviewer') return 'checking'
-          if (t.step === 'Merging') return 'merging'
+          var step = vmIsText(t.stageStep) ? t.stageStep : t.step
+          if (step === 'Architect' || step === 'Spec Validator') return 'planning'
+          if (step === 'Developer') return 'building'
+          if (step === 'QA Validator' || step === 'Code Reviewer') return 'checking'
+          if (step === 'Merging') return 'merging'
           return 'other'
         }
 
@@ -1648,6 +1650,7 @@
               repository: vmIsText(claim.repository) ? claim.repository : '',
               stage: vmIsText(claim.stage) ? claim.stage : null,
               step: step,
+              stageStep: stepForStage(claim.stage),
               group: groupKey,
               status: vmIsText(claim.status) ? claim.status : null,
               word: wordForClaim(claim),
@@ -1851,6 +1854,7 @@
               repository: '',
               stage: null,
               step: null,
+              stageStep: null,
               group: 'needs-you',
               status: vmIsText(item.type) ? item.type : null,
               word: queueWord(item.type),
@@ -1993,6 +1997,7 @@
                   repository: entry.repository,
                   stage: null,
                   step: null,
+                  stageStep: null,
                   group: 'merging',
                   status: entry.status,
                   word: entry.merging ? 'Merging now' : 'Waiting',
