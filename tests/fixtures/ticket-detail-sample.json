@@ -5,7 +5,9 @@
   "repository": "example-app",
   "stage": "dev",
   "prompt": "invented prompt that must never reach the panel",
-  "unknownTopLevel": { "secret": "invented-top-secret" },
+  "unknownTopLevel": {
+    "secret": "invented-top-secret"
+  },
   "sessions": [
     {
       "dispatchId": "ctx_sample_101a",
@@ -45,7 +47,174 @@
     "path": "/Users/example/secret"
   },
   "sources": [
-    { "name": "factory-files", "state": "ok", "readAt": "2026-01-15T10:00:00Z", "message": null }
+    {
+      "name": "factory-files",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    },
+    {
+      "name": "factory-log",
+      "state": "failed",
+      "readAt": "/Users/example/secret",
+      "message": "invented source message /Users/example/secret"
+    },
+    {
+      "name": "orca",
+      "state": "not-requested",
+      "readAt": null,
+      "message": "invented source extra"
+    },
+    {
+      "name": "forge",
+      "state": "failed",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": "forge read failed"
+    },
+    {
+      "name": "evil-name",
+      "state": "ok",
+      "readAt": null,
+      "message": "invented fifth source"
+    }
   ],
-  "error": null
+  "error": null,
+  "review": {
+    "pr": 42,
+    "stopped": "yes",
+    "url": "https://evil.example/pull/42",
+    "id": "secret-review-id",
+    "approvalLabel": true,
+    "approval": {
+      "ready": true,
+      "reason": "invented approval secret"
+    },
+    "rounds": [
+      {
+        "round": 1,
+        "verdict": "approved",
+        "head": "ABC1234DEF56",
+        "at": "2026-01-15T09:45:00Z",
+        "count": 2,
+        "blocking": 1,
+        "new": 2,
+        "repeated": 0,
+        "url": "https://github.com/example-org/example-app/pull/42#discussion_r1",
+        "secret": "invented review secret"
+      },
+      {
+        "round": "bad",
+        "verdict": "maybe",
+        "head": "/Users/example/secret",
+        "at": "not a time",
+        "count": -1,
+        "blocking": "x",
+        "new": 1.5,
+        "repeated": null
+      }
+    ],
+    "roundsOmitted": 1,
+    "findings": [
+      {
+        "id": "F1",
+        "blocking": true,
+        "status": "closed",
+        "text": "Closed finding with path /Users/example/secret",
+        "textShortened": false,
+        "answer": "fixed - done",
+        "answerShortened": false,
+        "note": "invented note",
+        "noteShortened": false,
+        "firstRound": 1,
+        "lastRound": 1,
+        "whyMissed": "invented why missed",
+        "url": "https://evil.example/finding"
+      },
+      {
+        "id": "F2",
+        "blocking": false,
+        "status": "open",
+        "text": "Open finding that must come first",
+        "textShortened": false,
+        "answer": null,
+        "answerShortened": false,
+        "note": null,
+        "noteShortened": false,
+        "firstRound": 2,
+        "lastRound": 2,
+        "prompt": "invented finding prompt"
+      }
+    ],
+    "findingsOmitted": 2,
+    "secretField": "invented review extra"
+  },
+  "remote": {
+    "pullRequest": {
+      "number": 42,
+      "url": "https://github.com/example-org/example-app/pull/42",
+      "state": "open",
+      "headSha": "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+      "headShaShort": "deadbeefdead",
+      "approvalLabel": false,
+      "approval": {
+        "ready": true
+      },
+      "secret": "invented remote secret"
+    },
+    "diff": {
+      "files": 3,
+      "additions": 42,
+      "deletions": 7
+    },
+    "checks": [
+      {
+        "name": "build",
+        "state": "pass",
+        "at": "2026-01-15T09:30:00Z",
+        "url": "https://evil.example/check"
+      },
+      {
+        "name": "<b onclick=alert(1)>hostile</b>",
+        "state": "maybe",
+        "at": "bad time",
+        "secret": "invented check secret"
+      }
+    ],
+    "checksOmitted": 1,
+    "checksSummary": "none",
+    "threads": [
+      {
+        "id": "PRRT_secret_thread_id",
+        "author": "reviewer",
+        "authorIsBot": false,
+        "path": "bin/example.sh",
+        "line": 12,
+        "body": "Please add a test for this branch",
+        "bodyShortened": false,
+        "replyCount": 1,
+        "repliesOk": true,
+        "url": "https://github.com/example-org/example-app/pull/42#discussion_r1"
+      },
+      {
+        "id": "PRRT_secret_thread_id_2",
+        "author": "<script>alert(1)</script>",
+        "authorIsBot": "yes",
+        "path": "/Users/example/secret",
+        "line": "twelve",
+        "body": "invented comment body",
+        "bodyShortened": false,
+        "replyCount": "two",
+        "repliesOk": "yes",
+        "url": "https://evil.example/discussion"
+      }
+    ],
+    "threadsOmitted": 1,
+    "unresolvedThreads": 2,
+    "approval": {
+      "ready": false,
+      "reason": "invented approval reason",
+      "stage": "awaiting-approval",
+      "headMatches": true
+    }
+  }
 }

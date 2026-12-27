@@ -3,6 +3,7 @@
 // text can never reach the panel.
 
 import { enumOf, isoTimestamp, issueKey, modelId, slug, smallInt } from './shape.mjs'
+import { shapeRemote, shapeReview, shapeSources } from './review-shape.mjs'
 
 const DISPATCH_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const CONTROL = /[\u0000-\u001f\u007f]/
@@ -52,6 +53,9 @@ export function shapeTicketDetail(raw) {
     stage: slug(raw.stage),
     sessions,
     sessionsOmitted: omitted,
+    review: shapeReview(raw),
+    remote: shapeRemote(raw),
+    sources: shapeSources(raw),
     sessionHistory: {
       state: (historyRaw ? historyState(historyRaw.state) : null) ?? 'unknown',
     },

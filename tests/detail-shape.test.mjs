@@ -43,6 +43,107 @@ test('ticket detail shapes into exactly the allow-listed keys', () => {
     ],
     sessionsOmitted: 2,
     sessionHistory: { state: 'incomplete' },
+    review: {
+      pr: 42,
+      stopped: false,
+      rounds: [
+        {
+          round: 1,
+          verdict: 'approved',
+          head: 'abc1234def56',
+          at: '2026-01-15T09:45:00Z',
+          count: 2,
+          blocking: 1,
+          new: 2,
+          repeated: 0,
+        },
+        {
+          round: null,
+          verdict: null,
+          head: null,
+          at: null,
+          count: null,
+          blocking: null,
+          new: null,
+          repeated: null,
+        },
+      ],
+      roundsOmitted: 1,
+      findings: [
+        {
+          id: 'F2',
+          blocking: false,
+          status: 'open',
+          text: 'Open finding that must come first',
+          textShortened: false,
+          answer: null,
+          answerShortened: false,
+          note: null,
+          noteShortened: false,
+          firstRound: 2,
+          lastRound: 2,
+        },
+        {
+          id: 'F1',
+          blocking: true,
+          status: 'closed',
+          text: null,
+          textShortened: false,
+          answer: 'fixed - done',
+          answerShortened: false,
+          note: 'invented note',
+          noteShortened: false,
+          firstRound: 1,
+          lastRound: 1,
+        },
+      ],
+      findingsOmitted: 2,
+    },
+    remote: {
+      pullRequest: {
+        number: 42,
+        state: 'open',
+        headSha: 'abcdef0123456789abcdef0123456789abcdef01',
+        headShaShort: 'abcdef012345',
+      },
+      diff: { files: 3, additions: 42, deletions: 7 },
+      checks: [
+        { name: 'build', state: 'pass', at: '2026-01-15T09:30:00Z' },
+        { name: null, state: null, at: null },
+      ],
+      checksOmitted: 1,
+      checksSummary: 'none',
+      threads: [
+        {
+          author: 'reviewer',
+          authorIsBot: false,
+          path: 'bin/example.sh',
+          line: 12,
+          body: 'Please add a test for this branch',
+          bodyShortened: false,
+          replyCount: 1,
+          repliesOk: true,
+        },
+        {
+          author: null,
+          authorIsBot: false,
+          path: null,
+          line: null,
+          body: 'invented comment body',
+          bodyShortened: false,
+          replyCount: 0,
+          repliesOk: false,
+        },
+      ],
+      threadsOmitted: 1,
+      unresolvedThreads: 2,
+    },
+    sources: [
+      { name: 'factory-files', state: 'ok' },
+      { name: 'factory-log', state: 'failed' },
+      { name: 'orca', state: 'not-requested' },
+      { name: 'forge', state: 'failed' },
+    ],
     error: null,
   })
 })
@@ -60,7 +161,20 @@ test('unknown fields and hostile text never reach the page', () => {
     'invented-top-secret',
     'term_invented_1',
     '/Users/example/secret',
-    'invented raw output',
+    'invented review secret',
+    'invented why missed',
+    'invented finding prompt',
+    'invented review extra',
+    'invented remote secret',
+    'invented check secret',
+    'invented approval secret',
+    'invented approval reason',
+    'invented source message',
+    'invented source extra',
+    'invented fifth source',
+    'PRRT_secret_thread_id',
+    'https://evil.example',
+    'https://github.com/example-org/example-app/pull/42',
   ]) {
     assert.equal(serialized.includes(leaked), false, `leaked ${leaked}`)
   }
@@ -75,7 +189,20 @@ test('unknown fields and hostile text never reach the page', () => {
     }
   }
   collect(shaped)
-  for (const forbidden of ['prompt', 'terminalId', 'logLine', 'path', 'message', 'rawLog', 'sources']) {
+  for (const forbidden of [
+    'prompt',
+    'terminalId',
+    'logLine',
+    'message',
+    'rawLog',
+    'url',
+    'approvalLabel',
+    'approval',
+    'approvalLabel',
+    'secret',
+    'secretField',
+    'whyMissed',
+  ]) {
     assert.equal(keys.has(forbidden), false, `leaked key ${forbidden}`)
   }
 })
@@ -188,4 +315,46 @@ test('missing fields and bad top-level values stay null or unknown', () => {
   for (const payload of [null, undefined, [], 'text', 42, { schemaVersion: 2 }]) {
     assert.equal(shapeTicketDetail(payload), null)
   }
+})
+
+test('a malformed review or remote becomes null without losing the session fields', () => {
+  const shaped = shapeTicketDetail({
+    schemaVersion: 1,
+    issue: 'ZZ-101',
+    sessions: [
+      {
+        dispatchId: 'ctx_sample_101a',
+        role: 'developer',
+        stage: 'dev',
+        model: 'example-provider/example-model',
+        startedAt: '2026-01-15T09:30:00Z',
+        running: 'yes',
+      },
+    ],
+    review: 'not an object',
+    remote: ['not', 'an', 'object'],
+    sources: 'not a list',
+  })
+  assert.equal(shaped.review, null)
+  assert.equal(shaped.remote, null)
+  assert.equal(shaped.sources, null)
+  assert.equal(shaped.sessions.length, 1)
+  assert.equal(shaped.sessions[0].dispatchId, 'ctx_sample_101a')
+  assert.equal(shaped.sessionsOmitted, null)
+})
+
+test('the well formed invented remote sample shapes cleanly', () => {
+  const sampleRemote = JSON.parse(
+    readFileSync(new URL('./fixtures/ticket-detail-remote-sample.json', import.meta.url), 'utf8'),
+  )
+  const shaped = shapeTicketDetail(sampleRemote)
+  assert.equal(shaped.review.rounds.length, 2)
+  assert.equal(shaped.review.findings[0].id, 'F1')
+  assert.equal(shaped.review.findings[0].status, 'open')
+  assert.equal(shaped.remote.pullRequest.headShaShort, '0123456789ab')
+  assert.equal(shaped.remote.checks.length, 2)
+  assert.equal(shaped.remote.threads.length, 1)
+  assert.equal(shaped.remote.threads[0].author, 'reviewer')
+  assert.equal(shaped.sources.length, 4)
+  assert.equal(shaped.sources[3].name, 'forge')
 })

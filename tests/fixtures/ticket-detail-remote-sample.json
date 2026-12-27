@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-01-15T10:00:00Z",
+  "error": null,
+  "issue": "ZZ-201",
+  "repository": "example-app",
+  "kind": "impl",
+  "stage": "awaiting-approval",
+  "sessions": [
+    {
+      "dispatchId": "dispatch_sample_201a",
+      "role": "developer",
+      "stage": "dev",
+      "model": "example-provider/example-model",
+      "startedAt": "2026-01-15T09:10:00Z",
+      "running": "no",
+      "source": "log"
+    }
+  ],
+  "sessionsOmitted": 0,
+  "sessionHistory": {
+    "state": "complete",
+    "message": null
+  },
+  "review": {
+    "pr": 42,
+    "stopped": false,
+    "rounds": [
+      {
+        "round": 1,
+        "verdict": "changes-requested",
+        "head": "abc1234",
+        "at": "2026-01-15T09:20:00Z",
+        "count": 2,
+        "blocking": 1,
+        "new": 2,
+        "repeated": 0
+      },
+      {
+        "round": 2,
+        "verdict": "approved",
+        "head": "0123456789abcdef0123456789abcdef01234567",
+        "at": "2026-01-15T09:50:00Z",
+        "count": 2,
+        "blocking": 0,
+        "new": 0,
+        "repeated": 2
+      }
+    ],
+    "roundsOmitted": 0,
+    "findings": [
+      {
+        "id": "F1",
+        "blocking": false,
+        "status": "open",
+        "text": "Rename the helper to match the ticket wording",
+        "textShortened": false,
+        "answer": null,
+        "answerShortened": false,
+        "note": null,
+        "noteShortened": false,
+        "firstRound": 2,
+        "lastRound": 2
+      },
+      {
+        "id": "F2",
+        "blocking": true,
+        "status": "closed",
+        "text": "Add a test for an empty cart",
+        "textShortened": false,
+        "answer": "fixed - added an empty cart test",
+        "answerShortened": false,
+        "note": "Verified in round 2",
+        "noteShortened": false,
+        "firstRound": 1,
+        "lastRound": 1
+      }
+    ],
+    "findingsOmitted": 0
+  },
+  "remote": {
+    "pullRequest": {
+      "number": 42,
+      "url": "https://github.com/example-org/example-app/pull/42",
+      "state": "open",
+      "headSha": "0123456789abcdef0123456789abcdef01234567",
+      "headShaShort": "0123456789ab",
+      "approvalLabel": false
+    },
+    "diff": {
+      "files": 3,
+      "additions": 42,
+      "deletions": 7
+    },
+    "checks": [
+      {
+        "name": "build",
+        "state": "pass",
+        "at": "2026-01-15T09:30:00Z"
+      },
+      {
+        "name": "unit",
+        "state": "pass",
+        "at": "2026-01-15T09:32:00Z"
+      }
+    ],
+    "checksOmitted": 0,
+    "checksSummary": "passing",
+    "threads": [
+      {
+        "id": "PRRT_example_thread_1",
+        "author": "reviewer",
+        "authorIsBot": false,
+        "path": "bin/example.sh",
+        "line": 12,
+        "body": "Please add a test for this branch",
+        "bodyShortened": false,
+        "replyCount": 1,
+        "repliesOk": true,
+        "url": "https://github.com/example-org/example-app/pull/42#discussion_r1"
+      }
+    ],
+    "threadsOmitted": 0,
+    "unresolvedThreads": 1,
+    "approval": {
+      "ready": false,
+      "reason": "review threads are unresolved",
+      "stage": "awaiting-approval",
+      "headMatches": true
+    }
+  },
+  "sources": [
+    {
+      "name": "factory-files",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    },
+    {
+      "name": "factory-log",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    },
+    {
+      "name": "orca",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    },
+    {
+      "name": "forge",
+      "state": "ok",
+      "readAt": "2026-01-15T10:00:00Z",
+      "message": null
+    }
+  ]
+}

@@ -5,9 +5,10 @@
 import os from 'node:os'
 import path from 'node:path'
 import { shapeTicketDetail } from './detail-shape.mjs'
-import { MAX_OUTPUT_BYTES, TIMEOUT_MS, runJsonCommand } from './run-status.mjs'
+import { MAX_OUTPUT_BYTES, REMOTE_TIMEOUT_MS, TIMEOUT_MS, runJsonCommand } from './run-status.mjs'
 
 export const DETAIL_TIMEOUT_MS = TIMEOUT_MS
+export const REMOTE_DETAIL_TIMEOUT_MS = REMOTE_TIMEOUT_MS
 export const MAX_DETAIL_OUTPUT_BYTES = MAX_OUTPUT_BYTES
 
 const ISSUE_PATTERN = /^[A-Za-z0-9]+-[0-9]+$/
@@ -36,8 +37,9 @@ function validRepository(value) {
   )
 }
 
-export function detailArgs(issue, repository) {
+export function detailArgs(issue, repository, remote = false) {
   const args = [issue, '--json']
+  if (remote === true) args.push('--remote')
   if (repository !== undefined && repository !== null) args.push('--repo', repository)
   return args
 }
@@ -46,6 +48,7 @@ export async function runTicketDetail(deps = {}) {
   const home = deps.home ?? os.homedir()
   const issue = deps.issue
   const repository = deps.repository
+  const remote = deps.remote === true
 
   if (!validIssue(issue)) {
     return {
@@ -70,8 +73,8 @@ export async function runTicketDetail(deps = {}) {
     ...deps,
     home,
     commandPath: resolveDetailPath(home),
-    args: detailArgs(issue, repository),
-    timeoutMs: DETAIL_TIMEOUT_MS,
+    args: detailArgs(issue, repository, remote),
+    timeoutMs: remote ? REMOTE_TIMEOUT_MS : DETAIL_TIMEOUT_MS,
     maxOutputBytes: MAX_DETAIL_OUTPUT_BYTES,
     errorExitJson: true,
   })

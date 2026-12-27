@@ -182,8 +182,6 @@ export default function activate(orca, deps = {}) {
   }
 
   const readDetail = deps.runTicketDetail ?? runTicketDetail
-  let detailActive = null
-  let detailWaiting = null
 
   function snapshotForClaims() {
     if (state.shaped && Array.isArray(state.shaped.claims)) return state.shaped
@@ -193,12 +191,18 @@ export default function activate(orca, deps = {}) {
     return state.shaped ?? (state.lastGood ? state.lastGood.shaped : null)
   }
 
-  function featureSupported(snapshot) {
+  function hasFeature(snapshot, name) {
     return Boolean(
-      snapshot &&
-        Array.isArray(snapshot.features) &&
-        snapshot.features.includes('ticket-detail'),
+      snapshot && Array.isArray(snapshot.features) && snapshot.features.includes(name),
     )
+  }
+
+  function featureSupported(snapshot) {
+    return hasFeature(snapshot, 'ticket-detail')
+  }
+
+  function remoteFeatureSupported(snapshot) {
+    return hasFeature(snapshot, 'ticket-detail-remote')
   }
 
   function findClaims(snapshot, issue) {
@@ -206,51 +210,69 @@ export default function activate(orca, deps = {}) {
     return snapshot.claims.filter((claim) => claim && claim.issue === issue)
   }
 
-  function startDetailEntry(entry) {
-    detailActive = entry
-    Promise.resolve()
-      .then(() => entry.task())
-      .catch(() => ({
-        state: 'unavailable',
-        reason: 'read-failed',
-        shaped: null,
-        schemaVersion: null,
-      }))
-      .then((result) => {
-        if (detailActive === entry) detailActive = null
-        if (detailWaiting) {
-          const next = detailWaiting
-          detailWaiting = null
-          startDetailEntry(next)
-        }
-        entry.resolve(result)
+  function makeDetailLane() {
+    let active = null
+    let waiting = null
+
+    function startEntry(entry) {
+      active = entry
+      Promise.resolve()
+        .then(() => entry.task())
+        .catch(() => ({
+          state: 'unavailable',
+          reason: 'read-failed',
+          shaped: null,
+          schemaVersion: null,
+        }))
+        .then((result) => {
+          if (active === entry) active = null
+          if (waiting) {
+            const next = waiting
+            waiting = null
+            startEntry(next)
+          }
+          entry.resolve(result)
+        })
+    }
+
+    function makeEntry(key, task) {
+      let resolveEntry
+      const promise = new Promise((resolve) => {
+        resolveEntry = resolve
       })
+      return { key, task, promise, resolve: resolveEntry }
+    }
+
+    function schedule(key, task) {
+      if (active && active.key === key) return active.promise
+      if (active) {
+        if (waiting && waiting.key === key) return waiting.promise
+        if (waiting) {
+          const superseded = waiting
+          waiting = null
+          superseded.resolve({ state: 'busy', reason: null, shaped: null, schemaVersion: null })
+        }
+        const waitingEntry = makeEntry(key, task)
+        waiting = waitingEntry
+        return waitingEntry.promise
+      }
+      const entry = makeEntry(key, task)
+      startEntry(entry)
+      return entry.promise
+    }
+
+    return { schedule }
   }
 
-  function makeDetailEntry(key, task) {
-    let resolveEntry
-    const promise = new Promise((resolve) => {
-      resolveEntry = resolve
-    })
-    return { key, task, promise, resolve: resolveEntry }
-  }
+  const detailLane = makeDetailLane()
+  const remoteDetailLane = makeDetailLane()
 
   function scheduleDetailRead(key, task) {
-    if (detailActive && detailActive.key === key) return detailActive.promise
-    if (detailActive) {
-      if (detailWaiting && detailWaiting.key === key) return detailWaiting.promise
-      if (detailWaiting) {
-        const superseded = detailWaiting
-        detailWaiting = null
-        superseded.resolve({ state: 'busy', reason: null, shaped: null, schemaVersion: null })
-      }
-      const waitingEntry = makeDetailEntry(key, task)
-      detailWaiting = waitingEntry
-      return waitingEntry.promise
-    }
-    const entry = makeDetailEntry(key, task)
-    startDetailEntry(entry)
-    return entry.promise
+    return detailLane.schedule(key, task)
+  }
+
+  function scheduleRemoteDetailRead(key, task) {
+    return remoteDetailLane.schedule(key, task)
   }
 
   function workspaceKnownFor(claim) {
@@ -377,6 +399,152 @@ export default function activate(orca, deps = {}) {
     return answer
   }
 
+
+  function sourceFailed(shaped, name) {
+    if (!shaped || !Array.isArray(shaped.sources)) return false
+    return shaped.sources.some(
+      (source) => source && source.name === name && source.state === 'failed',
+    )
+  }
+
+  function claimPrNumber(claim) {
+    if (!claim || !claim.pr || typeof claim.pr !== 'object') return null
+    const number = claim.pr.number
+    return Number.isSafeInteger(number) && number > 0 ? number : null
+  }
+
+  function reviewStateFor(raw, issue) {
+    const stateWord = detailStateFor(raw, issue)
+    return stateWord === 'not-found' ? 'no-claim' : stateWord
+  }
+
+  function reviewAnswer(stateWord, issue, review, factoryFilesOk, prNumber) {
+    return {
+      state: stateWord,
+      issue,
+      review: review ?? null,
+      factoryFilesOk: factoryFilesOk === true,
+      prNumber: prNumber ?? null,
+    }
+  }
+
+  function remoteReviewAnswer(stateWord, issue, remote, forgeOk) {
+    return {
+      state: stateWord,
+      issue,
+      remote: remote ?? null,
+      forgeOk: forgeOk === true,
+    }
+  }
+
+  async function readReview(input) {
+    const startedAt = Date.now()
+    const valid =
+      isPlainObject(input) && Object.keys(input).length === 1 && validIssue(input.issue)
+    if (!valid) {
+      const answer = reviewAnswer('unavailable', null, null, false, null)
+      logSessions('review.read', answer.state, startedAt)
+      return answer
+    }
+    const issue = input.issue
+    const snapshot = snapshotForClaims()
+    if (!snapshot) {
+      const answer = reviewAnswer('unavailable', issue, null, false, null)
+      logSessions('review.read', answer.state, startedAt)
+      return answer
+    }
+    const claims = findClaims(snapshot, issue)
+    if (claims.length === 0) {
+      const answer = reviewAnswer('no-claim', issue, null, false, null)
+      logSessions('review.read', answer.state, startedAt)
+      return answer
+    }
+    if (claims.length > 1) {
+      const answer = reviewAnswer('ambiguous', issue, null, false, null)
+      logSessions('review.read', answer.state, startedAt)
+      return answer
+    }
+    const claim = claims[0]
+    const prNumber = claimPrNumber(claim)
+    if (!featureSupported(snapshot)) {
+      const answer = reviewAnswer('unsupported', issue, null, false, prNumber)
+      logSessions('review.read', answer.state, startedAt)
+      return answer
+    }
+    const repository = typeof claim.repository === 'string' ? claim.repository : undefined
+    const raw = await scheduleDetailRead(issue, () =>
+      readDetail({ ...deps, issue, repository }),
+    )
+    const stateWord = reviewStateFor(raw, issue)
+    if (stateWord === 'ok' && raw.shaped) {
+      const detail = raw.shaped
+      const review = isPlainObject(detail.review) ? detail.review : null
+      const factoryFilesOk = !sourceFailed(detail, 'factory-files')
+      const answer = reviewAnswer('ok', issue, review, factoryFilesOk, prNumber)
+      logSessions('review.read', answer.state, startedAt)
+      return answer
+    }
+    const answer = reviewAnswer(stateWord, issue, null, false, prNumber)
+    logSessions('review.read', answer.state, startedAt)
+    return answer
+  }
+
+  async function readReviewRemote(input) {
+    const startedAt = Date.now()
+    const valid =
+      isPlainObject(input) && Object.keys(input).length === 1 && validIssue(input.issue)
+    if (!valid) {
+      const answer = remoteReviewAnswer('unavailable', null, null, false)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    const issue = input.issue
+    const snapshot = snapshotForClaims()
+    if (!snapshot) {
+      const answer = remoteReviewAnswer('unavailable', issue, null, false)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    const claims = findClaims(snapshot, issue)
+    if (claims.length === 0) {
+      const answer = remoteReviewAnswer('no-claim', issue, null, false)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    if (claims.length > 1) {
+      const answer = remoteReviewAnswer('ambiguous', issue, null, false)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    const claim = claims[0]
+    if (!featureSupported(snapshot) || !remoteFeatureSupported(snapshot)) {
+      const answer = remoteReviewAnswer('unsupported', issue, null, false)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    if (claimPrNumber(claim) === null) {
+      const answer = remoteReviewAnswer('no-pull-request', issue, null, false)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    const repository = typeof claim.repository === 'string' ? claim.repository : undefined
+    const callDeps = { ...deps, issue, repository, remote: true }
+    if (remoteAbort) callDeps.signal = remoteAbort.signal
+    const raw = await scheduleRemoteDetailRead(issue, () => readDetail(callDeps))
+    const stateWord = reviewStateFor(raw, issue)
+    if (stateWord === 'ok' && raw.shaped) {
+      const detail = raw.shaped
+      const remote = isPlainObject(detail.remote) ? detail.remote : null
+      const forgeOk = !sourceFailed(detail, 'forge')
+      const answer = remoteReviewAnswer('ok', issue, remote, forgeOk)
+      logSessions('review.remote.read', answer.state, startedAt)
+      return answer
+    }
+    const answer = remoteReviewAnswer(stateWord, issue, null, false)
+    logSessions('review.remote.read', answer.state, startedAt)
+    return answer
+  }
+
   async function openSession(input) {
     const startedAt = Date.now()
     const keys = isPlainObject(input) ? Object.keys(input) : []
@@ -495,6 +663,8 @@ export default function activate(orca, deps = {}) {
   orca.panels.handle('tab.open', () => openWideTab())
   orca.panels.handle('sessions.read', (input) => readSessions(input))
   orca.panels.handle('session.open', (input) => openSession(input))
+  orca.panels.handle('review.read', (input) => readReview(input))
+  orca.panels.handle('review.remote.read', (input) => readReviewRemote(input))
 
   clearTimer = deps.clearInterval ?? clearInterval
   activeTimer = (deps.setInterval ?? setInterval)(() => {

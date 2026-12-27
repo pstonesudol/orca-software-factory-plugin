@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   DETAIL_TIMEOUT_MS,
   MAX_DETAIL_OUTPUT_BYTES,
+  REMOTE_DETAIL_TIMEOUT_MS,
   detailArgs,
   resolveDetailPath,
   runTicketDetail,
@@ -404,4 +405,84 @@ test('detail timeout has the 20 second limit, signals the group and holds until 
   assert.equal(result.state, 'timed-out')
   assert.equal(result.shaped, null)
   assert.equal(result.durationMs, DETAIL_TIMEOUT_MS)
+})
+
+test('the remote detail read uses the frozen --remote argument list and the 60 second limit', async () => {
+  assert.deepEqual(detailArgs('ZZ-101', null, true), ['ZZ-101', '--json', '--remote'])
+  assert.deepEqual(detailArgs('ZZ-101', 'example-app', true), [
+    'ZZ-101',
+    '--json',
+    '--remote',
+    '--repo',
+    'example-app',
+  ])
+  assert.deepEqual(detailArgs('ZZ-101', undefined, false), ['ZZ-101', '--json'])
+
+  const local = baseDeps()
+  await runTicketDetail(local.deps)
+  assert.deepEqual(local.spawning.calls[0].args, ['ZZ-101', '--json'])
+
+  const { deps, spawning, fakeClock, killed } = baseDeps({
+    repository: 'example-app',
+    behaviors: () => {},
+  })
+  deps.remote = true
+  const pending = runTicketDetail(deps)
+  await flushRounds()
+  assert.deepEqual(spawning.calls[0].args, [
+    'ZZ-101',
+    '--json',
+    '--remote',
+    '--repo',
+    'example-app',
+  ])
+  assert.equal(spawning.calls[0].options.shell, false)
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  fakeClock.advance(REMOTE_DETAIL_TIMEOUT_MS - 1)
+  await flush()
+  assert.equal(settled, false)
+  fakeClock.advance(1)
+  await flush()
+  assert.equal(settled, false)
+  assert.deepEqual(killed, [{ pid: -4321, signal: 'SIGTERM' }])
+  fakeClock.advance(KILL_GRACE_MS)
+  await flush()
+  assert.deepEqual(killed, [
+    { pid: -4321, signal: 'SIGTERM' },
+    { pid: -4321, signal: 'SIGKILL' },
+  ])
+  fakeClock.advance(CLOSE_FALLBACK_MS)
+  const result = await pending
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.durationMs, REMOTE_DETAIL_TIMEOUT_MS)
+  assert.equal(REMOTE_DETAIL_TIMEOUT_MS, 60000)
+  assert.equal(DETAIL_TIMEOUT_MS, 20000)
+})
+
+test('the remote detail read passes an abort signal through to the process group', async () => {
+  const controller = new AbortController()
+  const { deps, spawning, killed } = baseDeps({ behaviors: () => {} })
+  deps.remote = true
+  deps.signal = controller.signal
+  const pending = runTicketDetail(deps)
+  await flushRounds()
+  assert.equal(spawning.calls.length, 1)
+  controller.abort()
+  await flushRounds()
+  assert.deepEqual(killed, [{ pid: -4321, signal: 'SIGTERM' }])
+  spawning.calls[0].child.emit('close', null)
+  const result = await pending
+  assert.equal(result.state, 'aborted')
+
+  const already = new AbortController()
+  already.abort()
+  const pre = baseDeps({ behaviors: () => {} })
+  pre.deps.remote = true
+  pre.deps.signal = already.signal
+  const preResult = await runTicketDetail(pre.deps)
+  assert.equal(preResult.state, 'aborted')
+  assert.equal(pre.spawning.calls.length, 0)
 })
