@@ -12343,7 +12343,9 @@ test('each approval answer shows its fixed message, re-reads only the named answ
         approveMessageIn(panel.dom.content).textContent,
         'The approval could not be taken back. The label must be removed on the pull request by hand.',
       )
-      assert.equal(approveButtonIn(panel.dom.content).hidden, true)
+      const keptButton = approveButtonIn(panel.dom.content)
+      assert.ok(keptButton)
+      assert.equal(keptButton.hidden, false)
       buttonByText(panel.dom.content, 'Back to the list').click()
       await flush()
       titleButtonIn(panel.dom.content, 'AA-1').click()
@@ -12352,6 +12354,9 @@ test('each approval answer shows its fixed message, re-reads only the named answ
         approveMessageIn(panel.dom.content).textContent,
         'The approval could not be taken back. The label must be removed on the pull request by hand.',
       )
+      const reopenedButton = approveButtonIn(panel.dom.content)
+      assert.ok(reopenedButton)
+      assert.equal(reopenedButton.hidden, false)
       assert.equal(panel.approveRequests.length, 1)
     }
   }
@@ -12909,7 +12914,7 @@ test('an answer after the details are closed is kept for reopening and starts no
   assert.equal(panel.approveRequests.length, 1)
 })
 
-test('label-left-behind stays in a top notice naming the ticket until dismissed and the last answer remains', async () => {
+test('label-left-behind stays in a top notice until dismissed, dismissing clears the kept answer and the button is there', async () => {
   let nowValue = Date.parse('2026-02-01T12:00:00Z')
   const pending = deferred()
   const panel = await openApproveDetails({
@@ -12937,6 +12942,14 @@ test('label-left-behind stays in a top notice naming the ticket until dismissed 
   panel.handlers['status.changed'](okPayload(approveSnapshot()))
   await flush(3)
   assert.ok(panel.dom.notices.textContent.includes(message))
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveMessageIn(panel.dom.content).textContent, message)
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.ok(approveButton)
+  assert.equal(approveButton.hidden, false)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
   const dismiss = elements(panel.dom.notices).find((node) =>
     hasClass(node, 'approve-left-behind-dismiss'),
   )
@@ -12946,8 +12959,141 @@ test('label-left-behind stays in a top notice naming the ticket until dismissed 
   assert.equal(panel.dom.notices.textContent.includes(message), false)
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
-  assert.equal(approveMessageIn(panel.dom.content).textContent, message)
+  assert.equal(approveMessageIn(panel.dom.content), null)
+  const reopenedButton = approveButtonIn(panel.dom.content)
+  assert.ok(reopenedButton)
+  assert.equal(reopenedButton.hidden, false)
   assert.equal(panel.approveRequests.length, 1)
+})
+
+test('Dismiss keeps focus through a status redraw and moves focus to an existing control after it is pressed', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush()
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  pending.resolve({ state: 'label-left-behind', issue: 'AA-1' })
+  await flush(4)
+  const dismissBefore = elements(panel.dom.notices).find((node) =>
+    hasClass(node, 'approve-left-behind-dismiss'),
+  )
+  assert.ok(dismissBefore)
+  dismissBefore.focus()
+  assert.equal(panel.dom.document.activeElement, dismissBefore)
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  const dismissAfter = elements(panel.dom.notices).find((node) =>
+    hasClass(node, 'approve-left-behind-dismiss'),
+  )
+  assert.ok(dismissAfter)
+  assert.notEqual(dismissAfter, dismissBefore)
+  assert.equal(panel.dom.document.activeElement, dismissAfter)
+  dismissAfter.click()
+  await flush()
+  const active = panel.dom.document.activeElement
+  assert.ok(active)
+  assert.notEqual(active, dismissAfter)
+  assert.equal(walk(panel.dom.document.body).includes(active), true)
+  assert.match(active.getAttribute('data-focus-id') || '', /\S/)
+})
+
+test('a kept approval answer is tied to its commit and short-lived answers are shown once after reopening', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  const HEAD_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let head = HEAD_A
+  const panel = await startPanel({
+    payload: okPayload(approveSnapshot()),
+    surface: 'panel',
+    reviewRead: (args) => sampleReviewAnswer(args.issue),
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: head,
+          headShaShort: head.slice(0, 12),
+        },
+        approval: { ready: true, reason: null, headMatches: true },
+      }),
+    approveRun: (args) => ({ state: 'approved', issue: args.issue }),
+    now: () => nowValue,
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  head = HEAD_B
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveMessageIn(panel.dom.content), null)
+  assert.equal(approveSectionIn(panel.dom.content).textContent.includes('Approved'), false)
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.ok(approveButton)
+  assert.equal(approveButton.hidden, false)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 1)
+
+  const shortLived = [
+    'busy',
+    'claim-busy',
+    'stale',
+    'head-mismatch',
+    'not-ready',
+    'unclear',
+    'anything-else',
+  ]
+  for (const word of shortLived) {
+    let wordNow = Date.parse('2026-02-01T12:00:00Z')
+    const shortPanel = await openApproveDetails({
+      now: () => wordNow,
+      approveRun: (args) => ({ state: word, issue: args.issue }),
+    })
+    approveButtonIn(shortPanel.dom.content).click()
+    await flush()
+    wordNow += 1000
+    approveConfirmButtonIn(shortPanel.dom.content).click()
+    await flush(4)
+    assert.equal(shortPanel.approveRequests.length, 1, `${word} one request`)
+    buttonByText(shortPanel.dom.content, 'Back to the list').click()
+    await flush()
+    titleButtonIn(shortPanel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.ok(approveMessageIn(shortPanel.dom.content), `${word} shown once after reopening`)
+    buttonByText(shortPanel.dom.content, 'Back to the list').click()
+    await flush()
+    titleButtonIn(shortPanel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.equal(approveMessageIn(shortPanel.dom.content), null, `${word} dropped after once`)
+    assert.ok(approveButtonIn(shortPanel.dom.content), `${word} button remains`)
+    assert.equal(shortPanel.approveRequests.length, 1, `${word} never sends again`)
+  }
 })
 
 test('the pressable Approve the merge target is at least 24 pixels and never overlaps the title button', () => {

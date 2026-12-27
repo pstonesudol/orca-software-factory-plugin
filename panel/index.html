@@ -3430,6 +3430,37 @@
         var APPROVE_SENDING_TEXT = 'Sending your approval. This can take a few minutes.'
         var APPROVE_STALE_RESULT_TEXT =
           'The details need to be read again. Look at them before you approve.'
+        var APPROVE_SHORT_LIVED_WORDS = {
+          busy: true,
+          'claim-busy': true,
+          stale: true,
+          'head-mismatch': true,
+          'not-ready': true,
+          unclear: true,
+          unavailable: true,
+        }
+        var APPROVE_KNOWN_RESULT_WORDS = {
+          approved: true,
+          'already-approved': true,
+          changed: true,
+          'claim-busy': true,
+          'label-left-behind': true,
+          'switch-off': true,
+          unsupported: true,
+          'bot-merge-off': true,
+          'wrong-stage': true,
+          'wrong-pull-request': true,
+          'pull-request-merged': true,
+          'pull-request-closed': true,
+          busy: true,
+          'not-ready': true,
+          'head-mismatch': true,
+          stale: true,
+          'no-claim': true,
+          ambiguous: true,
+          unclear: true,
+          unavailable: true,
+        }
         var APPROVE_LAST_BEHIND_TEXT =
           'The approval could not be taken back. The label must be removed on the pull request by hand.'
         var FAILED_VALUE_TEXT = 'could not read'
@@ -3440,6 +3471,16 @@
 
         function approveIsText(value) {
           return typeof value === 'string' && value.length > 0
+        }
+
+        function approveIsShortLivedAnswer(word) {
+          if (
+            typeof word !== 'string' ||
+            !Object.prototype.hasOwnProperty.call(APPROVE_KNOWN_RESULT_WORDS, word)
+          ) {
+            return true
+          }
+          return APPROVE_SHORT_LIVED_WORDS[word] === true
         }
 
         function approveReasonText(reason) {
@@ -3782,14 +3823,56 @@
           approveKey = key
           approveFlow = 'idle'
           approveNotice = null
-          var saved =
-            approveIsText(key) && approveIsObject(approveLastAnswers[key])
-              ? approveLastAnswers[key]
-              : null
-          if (saved && approveIsText(saved.text)) {
-            approveNotice = { text: saved.text, state: saved.state || null }
-            if (saved.word === 'label-left-behind') approveFlow = 'settled'
+        }
+
+        function approveHeadFromAnswer(remoteAnswer) {
+          if (!approveIsObject(remoteAnswer) || remoteAnswer.state !== 'ok') return null
+          var pullRequest = approveIsObject(remoteAnswer.pullRequest)
+            ? remoteAnswer.pullRequest
+            : null
+          if (
+            !pullRequest &&
+            approveIsObject(remoteAnswer.remote) &&
+            approveIsObject(remoteAnswer.remote.pullRequest)
+          ) {
+            pullRequest = remoteAnswer.remote.pullRequest
           }
+          return pullRequest && approveIsText(pullRequest.headSha) ? pullRequest.headSha : null
+        }
+
+        function approveSyncKeptAnswer(key, remoteAnswer) {
+          var head = approveHeadFromAnswer(remoteAnswer)
+          if (
+            approveNotice &&
+            approveIsText(approveNotice.head) &&
+            isText(head) &&
+            approveNotice.head !== head &&
+            (approveNotice.kept === true ||
+              approveNotice.word === 'approved' ||
+              approveNotice.word === 'already-approved')
+          ) {
+            approveNotice = null
+          }
+          if (!approveIsText(key) || !approveIsObject(approveLastAnswers[key])) return
+          var saved = approveLastAnswers[key]
+          if (!approveIsText(saved.text)) {
+            delete approveLastAnswers[key]
+            return
+          }
+          if (isText(head) && (!approveIsText(saved.head) || saved.head !== head)) {
+            delete approveLastAnswers[key]
+            return
+          }
+          if (!isText(head)) return
+          if (approveNotice !== null || approveFlow !== 'idle') return
+          approveNotice = {
+            text: saved.text,
+            state: saved.state || null,
+            word: saved.word || null,
+            head: saved.head,
+            kept: true,
+          }
+          if (saved.shortLived === true) delete approveLastAnswers[key]
         }
 
         function refreshApproveView() {
@@ -3878,8 +3961,9 @@
           reloadTicketDetails(key)
         }
 
-        function handleApproveAnswer(result, issue) {
+        function handleApproveAnswer(result, issue, head) {
           var word = approveIsObject(result) && approveIsText(result.state) ? result.state : 'unclear'
+          var sentHead = approveIsText(head) ? head : null
           var open = selectedKey === issue && reviewKey === issue
           var currentTicket = null
           if (currentModel && approveIsText(issue)) currentTicket = findModelTicket(currentModel, issue)
@@ -3893,7 +3977,13 @@
           if (word === 'approved' || word === 'already-approved') tone = 'ok'
           else if (word === 'label-left-behind' || word === 'unclear') tone = 'danger'
           if (approveIsText(issue)) {
-            approveLastAnswers[issue] = { text: message, state: tone, word: word }
+            approveLastAnswers[issue] = {
+              text: message,
+              state: tone,
+              word: word,
+              head: sentHead,
+              shortLived: approveIsShortLivedAnswer(word),
+            }
             if (word === 'label-left-behind') {
               approveLeftBehindNotices[issue] = {
                 key: issue,
@@ -3912,21 +4002,20 @@
             return
           }
           approveKey = issue
-          approveNotice = { text: message, state: tone }
+          approveNotice = { text: message, state: tone, word: word, head: sentHead }
           approveClearTimer()
           approveConfirmReadyAt = 0
           approveConfirmTimerFired = false
           approveConfirmHead = null
           approveConfirmFactsData = null
           approveConfirmNode = null
+          approveFlow = 'idle'
           if (word === 'label-left-behind') {
-            approveFlow = 'settled'
             pendingFocus = 'approve-message|' + issue
             pendingFocusInfo = null
             refreshApproveView()
             return
           }
-          approveFlow = 'idle'
           var reloadWords = [
             'changed',
             'unclear',
@@ -3999,20 +4088,20 @@
               { timeoutMs: 180000 },
             )
           } catch (error) {
-            handleApproveAnswer({ state: 'unclear', issue: issue }, issue)
+            handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
             return
           }
           Promise.resolve(request)
             .then(function (result) {
               if (!approveIsObject(result) || !approveIsText(result.state)) {
-                handleApproveAnswer({ state: 'unclear', issue: issue }, issue)
+                handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
                 return
               }
               if (approveIsText(result.issue) && result.issue !== issue) return
-              handleApproveAnswer(result, issue)
+              handleApproveAnswer(result, issue, head)
             })
             .catch(function () {
-              handleApproveAnswer({ state: 'unclear', issue: issue }, issue)
+              handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
             })
         }
 
@@ -4100,6 +4189,7 @@
           initializeApproveForTicket(key)
           var localAnswer = reviewLocalAnswer()
           var remoteAnswer = reviewRemoteAnswerData()
+          approveSyncKeptAnswer(key, remoteAnswer)
           var availability = approveAvailabilityFor(ticket, snapshot)
           if (
             currentOptions &&
@@ -4162,7 +4252,7 @@
               approveButtonKeydown(event, openConfirm)
             })
             actions.appendChild(approveButton)
-          } else if (approveFlow === 'idle' || approveFlow === 'settled') {
+          } else if (approveFlow === 'idle') {
             var reasonNode = el('p', 'approve-reason', availability.reason)
             reasonNode.setAttribute('tabindex', '-1')
             reasonNode.setAttribute('data-focus-id', 'approve-reason|' + key)
@@ -4526,6 +4616,50 @@
           repoFilterSelect.value = normalizedFilter
         }
 
+        function approveDismissFocusTarget() {
+          var controls = []
+          collectFocusControls(notices, controls)
+          for (var controlIndex = 0; controlIndex < controls.length; controlIndex += 1) {
+            var controlId = controls[controlIndex].getAttribute('data-focus-id')
+            if (isText(controlId) && controlId.indexOf('approve-left-behind-dismiss|') === 0) {
+              return controls[controlIndex]
+            }
+          }
+          if (isText(selectedKey)) {
+            var ticketTargets = [
+              'approve|' + selectedKey,
+              'approve-read-again|' + selectedKey,
+              'approve-reason|' + selectedKey,
+              'approve-message|' + selectedKey,
+              'back|' + selectedKey,
+            ]
+            for (var ticketIndex = 0; ticketIndex < ticketTargets.length; ticketIndex += 1) {
+              var ticketTarget = findFocusTarget(content, ticketTargets[ticketIndex])
+              if (ticketTarget && typeof ticketTarget.focus === 'function') return ticketTarget
+            }
+          }
+          var firstControl = firstControlFocusTarget(content)
+          if (firstControl) return firstControl
+          return firstExistingControlFocusTarget(content)
+        }
+
+        function dismissApproveLeftBehind(key) {
+          if (!approveIsText(key)) return
+          delete approveLeftBehindNotices[key]
+          var saved = approveIsObject(approveLastAnswers[key]) ? approveLastAnswers[key] : null
+          if (saved && saved.word === 'label-left-behind') delete approveLastAnswers[key]
+          var clearNotice =
+            approveKey === key && approveNotice && approveNotice.word === 'label-left-behind'
+          if (clearNotice) approveNotice = null
+          renderNotices(currentFreshness, currentModel)
+          if (clearNotice) refreshApproveView()
+          var target = approveDismissFocusTarget()
+          if (target && typeof target.focus === 'function') {
+            target.focus()
+            bringFocusIntoView(target)
+          }
+        }
+
         function renderApproveLeftBehindNotices() {
           Object.keys(approveLeftBehindNotices).forEach(function (key) {
             var entry = approveLeftBehindNotices[key]
@@ -4538,8 +4672,7 @@
             dismiss.type = 'button'
             dismiss.setAttribute('data-focus-id', 'approve-left-behind-dismiss|' + key)
             dismiss.addEventListener('click', function () {
-              delete approveLeftBehindNotices[key]
-              renderNotices(currentFreshness, currentModel)
+              dismissApproveLeftBehind(key)
             })
             box.appendChild(dismiss)
             notices.appendChild(box)
@@ -5846,7 +5979,7 @@
           if (!active || typeof active.getAttribute !== 'function') return null
           var node = active
           while (node) {
-            if (node === content) {
+            if (node === content || node === notices) {
               var focusId = active.getAttribute('data-focus-id')
               if (!isText(focusId)) return null
               return focusInfoFromNode(active, focusId)
@@ -6283,6 +6416,14 @@
               savedFocus,
               surface === 'panel',
             )
+            if (!focusTarget) {
+              focusTarget = findFocusTargetWithFallback(
+                notices,
+                savedFocus.id,
+                savedFocus,
+                false,
+              )
+            }
             if (focusTarget && typeof focusTarget.focus === 'function') {
               focusTarget.focus({ preventScroll: true })
             }
