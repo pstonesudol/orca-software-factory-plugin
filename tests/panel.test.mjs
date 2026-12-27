@@ -11855,6 +11855,16 @@ function approveReadAgainIn(content) {
   return elements(section).find((node) => hasClass(node, 'approve-read-again')) || null
 }
 
+function focusNodeIn(root, focusId) {
+  return elements(root).find((node) => node.getAttribute('data-focus-id') === focusId) || null
+}
+
+function approveSendingIn(content) {
+  const section = approveSectionIn(content)
+  if (!section) return null
+  return elements(section).find((node) => hasClass(node, 'approve-sending')) || null
+}
+
 async function openApproveDetails(options = {}) {
   const snapshot = options.snapshot || approveSnapshot()
   const panelOptions = {
@@ -11903,6 +11913,14 @@ test('approve pure helpers map every fixed reason and result word without comman
   assert.equal(
     approveKit.approveResultMessage('unclear', null),
     'No clear answer. Check the pull request before you try again',
+  )
+  assert.equal(
+    approveKit.approveResultMessage('stale', null),
+    'The details need to be read again. Look at them before you approve.',
+  )
+  assert.doesNotMatch(
+    approveKit.approveResultMessage('stale', null),
+    /more than 10 minutes/,
   )
   assert.equal(
     approveKit.approveResultMessage('unclear', null).includes('<b>command'),
@@ -12278,9 +12296,9 @@ test('each approval answer shows its fixed message, re-reads only the named answ
     ['pull-request-merged', 'The pull request is already merged', false],
     ['pull-request-closed', 'The pull request is closed', false],
     ['busy', 'An approval is already running. Wait for it to finish', false],
-    ['not-ready', 'This ticket is not ready to approve', false],
-    ['head-mismatch', 'This change was updated. Look at it again before you approve.', false],
-    ['stale', 'This data is more than 10 minutes old. Read the details again.', false],
+    ['not-ready', 'This ticket is not ready to approve', true],
+    ['head-mismatch', 'This change was updated. Look at it again before you approve.', true],
+    ['stale', 'The details need to be read again. Look at them before you approve.', true],
     ['no-claim', 'No active work found for this ticket', false],
     ['ambiguous', 'This ticket is not ready to approve', false],
     ['unclear', 'No clear answer. Check the pull request before you try again', true],
@@ -12330,7 +12348,11 @@ test('each approval answer shows its fixed message, re-reads only the named answ
       await flush()
       titleButtonIn(panel.dom.content, 'AA-1').click()
       await flush(3)
-      assert.equal(approveMessageIn(panel.dom.content), null)
+      assert.equal(
+        approveMessageIn(panel.dom.content).textContent,
+        'The approval could not be taken back. The label must be removed on the pull request by hand.',
+      )
+      assert.equal(panel.approveRequests.length, 1)
     }
   }
 })
@@ -12528,6 +12550,419 @@ test('Approve the merge is a keyboard reachable button on list, board and detail
   assert.equal(queuePanel.dom.document.activeElement, queueHeading)
   assert.equal(queuePanel.approveRequests.length, 0)
   assert.equal(queuePanel.dom.statusLine.textContent, 'Factory status is current.')
+})
+
+test('two pages that share one remembered read recover from stale and head-mismatch with both presses again', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  const HEAD_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  const HEAD_C = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const heads = { 'AA-1': HEAD_A, 'BB-2': HEAD_B }
+  const prFor = { 'AA-1': 42, 'BB-2': 43 }
+  let remembered = null
+  function sharedLocalRead(args) {
+    return sampleReviewAnswer(args.issue, { prNumber: prFor[args.issue] })
+  }
+  function sharedRemoteRead(args) {
+    const issue = args.issue
+    const head = heads[issue]
+    remembered = { issue, head, ready: true }
+    return approveRemoteAnswer(issue, {
+      pullRequest: {
+        number: prFor[issue],
+        state: 'open',
+        headSha: head,
+        headShaShort: head.slice(0, 12),
+      },
+      approval: { ready: true, reason: null, headMatches: true },
+    })
+  }
+  function sharedApprove(args) {
+    if (!remembered || remembered.issue !== args.issue) {
+      return { state: 'stale', issue: args.issue }
+    }
+    if (remembered.ready !== true) return { state: 'not-ready', issue: args.issue }
+    if (remembered.head !== args.head) {
+      return { state: 'head-mismatch', issue: args.issue }
+    }
+    return { state: 'approved', issue: args.issue }
+  }
+  const snapshot = approveSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'An invented ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        ownerAction: 'Approve the merge',
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        pr: {
+          number: 42,
+          url: 'https://github.com/example-org/alpha/pull/42',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'BB-2',
+        title: 'Another invented ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        ownerAction: 'Approve the merge',
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        pr: {
+          number: 43,
+          url: 'https://github.com/example-org/alpha/pull/43',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const sharedOptions = {
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sharedLocalRead,
+    reviewRemoteRead: sharedRemoteRead,
+    approveRun: sharedApprove,
+    now: () => nowValue,
+  }
+  const sidePanel = await startPanel(sharedOptions)
+  titleButtonIn(sidePanel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(remembered.issue, 'AA-1')
+  const wideTab = await startPanel({ ...sharedOptions, surface: 'editor' })
+  titleButtonIn(wideTab.dom.content, 'BB-2').click()
+  await flush(3)
+  assert.equal(remembered.issue, 'BB-2')
+
+  const localBefore = sidePanel.reviewRequests.length
+  const remoteBefore = sidePanel.reviewRemoteRequests.length
+  approveButtonIn(sidePanel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(sidePanel.dom.content).click()
+  await flush(4)
+  assert.equal(sidePanel.approveRequests.length, 1)
+  assert.equal(sidePanel.approveRequests[0].args.issue, 'AA-1')
+  assert.equal(sidePanel.reviewRequests.length, localBefore + 1)
+  assert.equal(sidePanel.reviewRemoteRequests.length, remoteBefore + 1)
+  assert.equal(approveConfirmIn(sidePanel.dom.content), null)
+  assert.equal(
+    approveMessageIn(sidePanel.dom.content).textContent,
+    'The details need to be read again. Look at them before you approve.',
+  )
+  assert.equal(
+    approveMessageIn(sidePanel.dom.content).textContent.includes('more than 10 minutes'),
+    false,
+  )
+  assert.ok(approveButtonIn(sidePanel.dom.content))
+  assert.equal(remembered.issue, 'AA-1')
+
+  approveButtonIn(sidePanel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(sidePanel.dom.content).click()
+  await flush(4)
+  assert.equal(sidePanel.approveRequests.length, 2)
+  assert.deepEqual(sidePanel.approveRequests[1].args, { issue: 'AA-1', head: HEAD_A })
+  assert.equal(
+    approveMessageIn(sidePanel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+
+  heads['AA-1'] = HEAD_C
+  buttonByText(wideTab.dom.content, 'Back to the board').click()
+  await flush()
+  titleButtonIn(wideTab.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(remembered.issue, 'AA-1')
+  assert.equal(remembered.head, HEAD_C)
+
+  const localBeforeMismatch = sidePanel.reviewRequests.length
+  const remoteBeforeMismatch = sidePanel.reviewRemoteRequests.length
+  approveButtonIn(sidePanel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(sidePanel.dom.content).click()
+  await flush(4)
+  assert.equal(sidePanel.approveRequests.length, 3)
+  assert.deepEqual(sidePanel.approveRequests[2].args, { issue: 'AA-1', head: HEAD_A })
+  assert.equal(sidePanel.reviewRequests.length, localBeforeMismatch + 1)
+  assert.equal(sidePanel.reviewRemoteRequests.length, remoteBeforeMismatch + 1)
+  assert.equal(approveConfirmIn(sidePanel.dom.content), null)
+  assert.equal(
+    approveMessageIn(sidePanel.dom.content).textContent,
+    'This change was updated. Look at it again before you approve.',
+  )
+  assert.ok(approveButtonIn(sidePanel.dom.content))
+
+  approveButtonIn(sidePanel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(sidePanel.dom.content).click()
+  await flush(4)
+  assert.equal(sidePanel.approveRequests.length, 4)
+  assert.deepEqual(sidePanel.approveRequests[3].args, { issue: 'AA-1', head: HEAD_C })
+  assert.equal(
+    approveMessageIn(sidePanel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+})
+
+test('approve controls keep stable focus ids through status.changed, never jump to Confirm, and keep the delay', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  const snapshot = approveSnapshot()
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  const heading = focusNodeIn(panel.dom.content, 'approve-confirm-heading|AA-1')
+  assert.ok(heading)
+  assert.equal(panel.dom.document.activeElement, heading)
+  t.mock.timers.tick(400)
+  nowValue += 400
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush()
+  assert.equal(
+    panel.dom.document.activeElement,
+    focusNodeIn(panel.dom.content, 'approve-confirm-heading|AA-1'),
+  )
+  assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, true)
+  t.mock.timers.tick(599)
+  nowValue += 599
+  assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, true)
+  t.mock.timers.tick(1)
+  nowValue += 1
+  await flush()
+  assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, false)
+
+  const cancelId = 'approve-cancel|AA-1'
+  const confirmId = 'approve-confirm-button|AA-1'
+  const cancelBefore = focusNodeIn(panel.dom.content, cancelId)
+  assert.ok(cancelBefore)
+  cancelBefore.focus()
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush()
+  const cancelAfter = focusNodeIn(panel.dom.content, cancelId)
+  assert.ok(cancelAfter)
+  assert.notEqual(cancelAfter, cancelBefore)
+  assert.equal(panel.dom.document.activeElement, cancelAfter)
+
+  const confirmBefore = focusNodeIn(panel.dom.content, confirmId)
+  assert.ok(confirmBefore)
+  confirmBefore.focus()
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush()
+  const confirmAfter = focusNodeIn(panel.dom.content, confirmId)
+  assert.ok(confirmAfter)
+  assert.notEqual(confirmAfter, confirmBefore)
+  assert.equal(panel.dom.document.activeElement, confirmAfter)
+
+  confirmAfter.click()
+  await flush()
+  const sending = approveSendingIn(panel.dom.content)
+  assert.ok(sending)
+  assert.equal(panel.dom.document.activeElement, sending)
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(4)
+  const message = approveMessageIn(panel.dom.content)
+  assert.ok(message)
+  assert.equal(message.getAttribute('data-focus-id'), 'approve-message|AA-1')
+  assert.equal(panel.dom.document.activeElement, message)
+})
+
+test('Read again keeps focus through status.changed and moves focus to Approve when it returns', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = approveSnapshot()
+  const panel = await openApproveDetails({ snapshot, now: () => nowValue })
+  nowValue += 11 * 60 * 1000
+  const refreshed = approveSnapshot({ generatedAt: '2026-02-01T12:11:00Z' })
+  panel.handlers['status.changed'](okPayload(refreshed))
+  await flush(3)
+  const readAgainId = 'approve-read-again|AA-1'
+  const readAgainBefore = focusNodeIn(panel.dom.content, readAgainId)
+  assert.ok(readAgainBefore)
+  readAgainBefore.focus()
+  panel.handlers['status.changed'](okPayload(refreshed))
+  await flush(3)
+  const readAgainAfter = focusNodeIn(panel.dom.content, readAgainId)
+  assert.ok(readAgainAfter)
+  assert.notEqual(readAgainAfter, readAgainBefore)
+  assert.equal(panel.dom.document.activeElement, readAgainAfter)
+  readAgainAfter.click()
+  await flush(4)
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.ok(approveButton)
+  assert.equal(panel.dom.document.activeElement, approveButton)
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('Approve the merge buttons on cards and in the details keep focus through status.changed', async () => {
+  for (const surface of ['panel-list', 'panel-board', 'editor']) {
+    const snapshot = approveSnapshot()
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface: surface === 'editor' ? 'editor' : 'panel',
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    })
+    if (surface === 'panel-board') resizePanelWidth(panel, 700)
+    const card = cardByKey(panel.dom.content, 'AA-1')
+    const word = elements(card).find(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+    )
+    assert.ok(word, `${surface} word is a button`)
+    const focusId = word.getAttribute('data-focus-id')
+    assert.ok(focusId, `${surface} card button has a focus id`)
+    word.focus()
+    panel.handlers['status.changed'](okPayload(snapshot))
+    await flush(3)
+    const nextWord = focusNodeIn(panel.dom.content, focusId)
+    assert.ok(nextWord, `${surface} button still has its focus id`)
+    assert.notEqual(nextWord, word)
+    assert.equal(panel.dom.document.activeElement, nextWord)
+  }
+
+  const detailsPanel = await openApproveDetails()
+  const ownerButton = elements(detailsPanel.dom.content).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+  )
+  assert.ok(ownerButton)
+  const ownerFocusId = ownerButton.getAttribute('data-focus-id')
+  assert.ok(ownerFocusId)
+  ownerButton.focus()
+  detailsPanel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  const nextOwner = focusNodeIn(detailsPanel.dom.content, ownerFocusId)
+  assert.ok(nextOwner)
+  assert.notEqual(nextOwner, ownerButton)
+  assert.equal(detailsPanel.dom.document.activeElement, nextOwner)
+})
+
+test('a pending approval says and announces that it is sending until its answer arrives', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush()
+  const sendingText = 'Sending your approval. This can take a few minutes.'
+  assert.equal(approveSendingIn(panel.dom.content).textContent, sendingText)
+  assert.equal(panel.dom.sessionStatus.textContent, sendingText)
+  assert.equal(approveCancelButtonIn(panel.dom.content).disabled, true)
+  assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, true)
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush()
+  assert.equal(approveSendingIn(panel.dom.content).textContent, sendingText)
+  assert.equal(panel.approveRequests.length, 1)
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(4)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+  assert.equal(
+    panel.dom.sessionStatus.textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+})
+
+test('an answer after the details are closed is kept for reopening and starts nothing', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush()
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  assert.equal(Boolean(detailsIn(panel.dom.content)), false)
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+})
+
+test('label-left-behind stays in a top notice naming the ticket until dismissed and the last answer remains', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush()
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  pending.resolve({ state: 'label-left-behind', issue: 'AA-1' })
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1)
+  assert.equal(Boolean(detailsIn(panel.dom.content)), false)
+  const message =
+    'The approval could not be taken back. The label must be removed on the pull request by hand.'
+  assert.match(panel.dom.notices.textContent, /AA-1/)
+  assert.ok(panel.dom.notices.textContent.includes(message))
+  assert.ok(
+    elements(panel.dom.notices).some((node) => hasClass(node, 'notice-approve-left-behind')),
+  )
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(panel.dom.notices.textContent.includes(message))
+  const dismiss = elements(panel.dom.notices).find((node) =>
+    hasClass(node, 'approve-left-behind-dismiss'),
+  )
+  assert.ok(dismiss)
+  dismiss.click()
+  await flush()
+  assert.equal(panel.dom.notices.textContent.includes(message), false)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveMessageIn(panel.dom.content).textContent, message)
+  assert.equal(panel.approveRequests.length, 1)
+})
+
+test('the pressable Approve the merge target is at least 24 pixels and never overlaps the title button', () => {
+  const match = styleSource.match(/button\.approve-merge-button\s*\{([^}]*)\}/s)
+  assert.ok(match, 'the merge button style is present')
+  const body = match[1]
+  const minHeight = body.match(/min-height:\s*([0-9]+)px/)
+  const minWidth = body.match(/min-width:\s*([0-9]+)px/)
+  assert.ok(minHeight, 'the merge button sets min-height')
+  assert.ok(minWidth, 'the merge button sets min-width')
+  assert.ok(Number(minHeight[1]) >= 24)
+  assert.ok(Number(minWidth[1]) >= 24)
+  assert.doesNotMatch(body, /padding:\s*0\s*;/)
+  assert.doesNotMatch(body, /position:\s*(absolute|fixed)/)
+  assert.doesNotMatch(body, /margin[^;]*-\s*[0-9]/)
 })
 
 test('demo approve states show the button, the confirmation on load and the switch off reason without a worker', async () => {

@@ -476,6 +476,48 @@ test('approve.run needs the owner-approve feature, the switch, fresh data, one c
   assert.equal(extra.approveCalls.length, 0)
 })
 
+test('two surfaces share one remembered read and a stale answer recovers after reading the ticket again', async (t) => {
+  t.after(() => deactivate())
+  const h = makeHarness({
+    claims: [
+      {
+        issue: 'ZZ-101',
+        title: 'An invented ticket',
+        repository: 'example-app',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        pr: { number: 42 },
+      },
+      {
+        issue: 'ZZ-102',
+        title: 'Another invented ticket',
+        repository: 'example-app',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        pr: { number: 43 },
+      },
+    ],
+  })
+  await flush()
+  assert.equal((await h.call('review.remote.read', { issue: 'ZZ-101' })).state, 'ok')
+  assert.equal((await h.call('review.remote.read', { issue: 'ZZ-102' })).state, 'ok')
+  assert.deepEqual(await h.call('approve.run', { issue: 'ZZ-101', head: HEAD }), {
+    state: 'stale',
+    issue: 'ZZ-101',
+  })
+  assert.equal(h.approveCalls.length, 0)
+  assert.equal((await h.call('review.remote.read', { issue: 'ZZ-101' })).state, 'ok')
+  assert.deepEqual(await h.call('approve.run', { issue: 'ZZ-101', head: HEAD }), {
+    state: 'approved',
+    issue: 'ZZ-101',
+  })
+  assert.equal(h.approveCalls.length, 1)
+  assert.equal(h.approveCalls[0].issue, 'ZZ-101')
+  assert.equal(h.approveCalls[0].pullRequest, 42)
+})
+
 test('exactly the remembered commit, number and slug are sent and one confirmed press runs one child', async (t) => {
   t.after(() => deactivate())
   const pending = deferred()

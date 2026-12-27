@@ -926,11 +926,19 @@
         justify-items: start;
       }
       .approve-reason,
-      .approve-message {
+      .approve-message,
+      .approve-sending {
         margin-top: 3px;
         color: var(--sf-muted);
         font-size: 11px;
         line-height: 1.3;
+      }
+      .notice-approve-left-behind {
+        border-color: var(--sf-warn);
+        color: var(--sf-warn);
+      }
+      .approve-left-behind-dismiss {
+        margin-top: 4px;
       }
       .approve-message[data-state='ok'] {
         color: var(--sf-ok);
@@ -973,8 +981,13 @@
         font-weight: 600;
       }
       button.approve-merge-button {
-        min-height: 0;
-        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 24px;
+        min-width: 24px;
+        margin: 0;
+        padding: 4px 4px;
         border: 0;
         border-radius: 0;
         background: none;
@@ -990,7 +1003,8 @@
       }
       body.stale-data .approve .approve-title,
       body.stale-data .approve .approve-reason,
-      body.stale-data .approve .approve-message {
+      body.stale-data .approve .approve-message,
+      body.stale-data .approve .approve-sending {
         color: var(--sf-muted);
       }
       .meta,
@@ -3413,6 +3427,11 @@
           'pull-request-closed': 'The pull request is closed',
           busy: 'An approval is already running. Wait for it to finish',
         }
+        var APPROVE_SENDING_TEXT = 'Sending your approval. This can take a few minutes.'
+        var APPROVE_STALE_RESULT_TEXT =
+          'The details need to be read again. Look at them before you approve.'
+        var APPROVE_LAST_BEHIND_TEXT =
+          'The approval could not be taken back. The label must be removed on the pull request by hand.'
         var FAILED_VALUE_TEXT = 'could not read'
 
         function approveIsObject(value) {
@@ -3552,7 +3571,7 @@
             return 'This change was updated. Look at it again before you approve.'
           }
           if (word === 'stale') {
-            return 'This data is more than 10 minutes old. Read the details again.'
+            return APPROVE_STALE_RESULT_TEXT
           }
           if (word === 'no-claim') return 'No active work found for this ticket'
           if (word === 'ambiguous') {
@@ -3744,7 +3763,6 @@
         }
 
         function discardApprove() {
-          approveToken += 1
           approveClearTimer()
           approveKey = null
           approveFlow = 'idle'
@@ -3754,7 +3772,24 @@
           approveConfirmReadyAt = 0
           approveConfirmTimerFired = false
           approveConfirmNode = null
+          approveFocusAfterRead = null
           approveDemoOpened = false
+        }
+
+        function initializeApproveForTicket(key) {
+          if (approveKey === key) return
+          if (approveKey !== null) discardApprove()
+          approveKey = key
+          approveFlow = 'idle'
+          approveNotice = null
+          var saved =
+            approveIsText(key) && approveIsObject(approveLastAnswers[key])
+              ? approveLastAnswers[key]
+              : null
+          if (saved && approveIsText(saved.text)) {
+            approveNotice = { text: saved.text, state: saved.state || null }
+            if (saved.word === 'label-left-behind') approveFlow = 'settled'
+          }
         }
 
         function refreshApproveView() {
@@ -3845,17 +3880,38 @@
 
         function handleApproveAnswer(result, issue) {
           var word = approveIsObject(result) && approveIsText(result.state) ? result.state : 'unclear'
+          var open = selectedKey === issue && reviewKey === issue
           var currentTicket = null
-          if (currentModel) currentTicket = findModelTicket(currentModel, issue)
+          if (currentModel && approveIsText(issue)) currentTicket = findModelTicket(currentModel, issue)
           var availability =
-            currentTicket && currentSnapshot
+            open && currentTicket && currentSnapshot
               ? approveAvailabilityFor(currentTicket, currentSnapshot)
-              : { available: false, reason: 'This ticket is not ready to approve' }
+              : null
           var message = approveResultMessage(word, availability)
           announceSession(message)
           var tone = 'warn'
           if (word === 'approved' || word === 'already-approved') tone = 'ok'
           else if (word === 'label-left-behind' || word === 'unclear') tone = 'danger'
+          if (approveIsText(issue)) {
+            approveLastAnswers[issue] = { text: message, state: tone, word: word }
+            if (word === 'label-left-behind') {
+              approveLeftBehindNotices[issue] = {
+                key: issue,
+                text: message || APPROVE_LAST_BEHIND_TEXT,
+              }
+            }
+          }
+          if (!open) {
+            if (
+              word === 'label-left-behind' &&
+              currentSnapshot !== null &&
+              !renderingSnapshot
+            ) {
+              renderCurrentSnapshot()
+            }
+            return
+          }
+          approveKey = issue
           approveNotice = { text: message, state: tone }
           approveClearTimer()
           approveConfirmReadyAt = 0
@@ -3865,6 +3921,8 @@
           approveConfirmNode = null
           if (word === 'label-left-behind') {
             approveFlow = 'settled'
+            pendingFocus = 'approve-message|' + issue
+            pendingFocusInfo = null
             refreshApproveView()
             return
           }
@@ -3875,6 +3933,9 @@
             'wrong-pull-request',
             'approved',
             'already-approved',
+            'not-ready',
+            'head-mismatch',
+            'stale',
           ]
           var knownWords = [
             'approved',
@@ -3898,12 +3959,12 @@
             'unclear',
           ]
           var isUnclear = word === 'unclear' || knownWords.indexOf(word) === -1
+          pendingFocus = 'approve-message|' + issue
+          pendingFocusInfo = null
           if (
             (reloadWords.indexOf(word) !== -1 || isUnclear) &&
             reviewKey === issue
           ) {
-            pendingFocus = null
-            pendingFocusInfo = null
             reloadTicketDetails(issue)
           } else {
             refreshApproveView()
@@ -3911,7 +3972,6 @@
         }
 
         function sendApprove(issue, head) {
-          var token = approveToken
           if (currentOptions && currentOptions.demo === true) {
             approveFlow = 'idle'
             approveConfirmHead = null
@@ -3920,6 +3980,9 @@
             announceSession('Sample data (demo mode)')
             refreshApproveView()
             return
+          }
+          if (approveIsText(issue) && Object.prototype.hasOwnProperty.call(approveLastAnswers, issue)) {
+            delete approveLastAnswers[issue]
           }
           var request
           try {
@@ -3941,7 +4004,6 @@
           }
           Promise.resolve(request)
             .then(function (result) {
-              if (token !== approveToken) return
               if (!approveIsObject(result) || !approveIsText(result.state)) {
                 handleApproveAnswer({ state: 'unclear', issue: issue }, issue)
                 return
@@ -3950,7 +4012,6 @@
               handleApproveAnswer(result, issue)
             })
             .catch(function () {
-              if (token !== approveToken) return
               handleApproveAnswer({ state: 'unclear', issue: issue }, issue)
             })
         }
@@ -3987,11 +4048,33 @@
           var button = el('button', className + ' approve-merge-button', text)
           button.type = 'button'
           if (ticket && approveIsText(ticket.key)) {
+            var focusId = 'card-approve|' + ticket.key
+            if (ticket.inMergeLine === true) {
+              var mergeRepositoryKey =
+                ticket.mergeRepository === null || ticket.mergeRepository === undefined
+                  ? 'unknown'
+                  : ticket.mergeRepository
+              var mergePrNumber =
+                ticket.mergePr !== null && ticket.mergePr !== undefined
+                  ? ticket.mergePr
+                  : ticket.prNumber !== null && ticket.prNumber !== undefined
+                    ? ticket.prNumber
+                    : 'none'
+              focusId =
+                'merge-approve|' +
+                ticket.key +
+                '|' +
+                mergeRepositoryKey +
+                '|' +
+                String(mergePrNumber)
+            }
+            button.setAttribute('data-focus-id', focusId)
+            markFocusControl(button, 'button')
             var openReview = function () {
               chooseTicket(
                 ticket.key,
                 'title|' + ticket.key,
-                focusInfoFromNode(button, 'title|' + ticket.key),
+                focusInfoFromNode(button, focusId),
                 'review-heading|' + ticket.key,
               )
             }
@@ -4014,7 +4097,7 @@
 
         function renderApprove(ticket, snapshot) {
           var key = ticket.key
-          if (approveKey !== null && approveKey !== key) discardApprove()
+          initializeApproveForTicket(key)
           var localAnswer = reviewLocalAnswer()
           var remoteAnswer = reviewRemoteAnswerData()
           var availability = approveAvailabilityFor(ticket, snapshot)
@@ -4024,8 +4107,9 @@
             currentOptions.demoState === 'approve-confirm' &&
             key === 'ZZ-102' &&
             approveFlow === 'idle' &&
-            approveKey === null &&
+            approveKey === key &&
             !approveDemoOpened &&
+            !approveNotice &&
             availability.available === true
           ) {
             approveDemoOpened = true
@@ -4036,6 +4120,22 @@
             )
             pendingFocus = 'approve-confirm-heading|' + key
             pendingFocusInfo = null
+          }
+          if (
+            approveFocusAfterRead === key &&
+            availability.reason !== 'Reading the details...'
+          ) {
+            approveFocusAfterRead = null
+            if (availability.available === true && approveFlow === 'idle') {
+              pendingFocus = 'approve|' + key
+              pendingFocusInfo = null
+            } else if (approveNotice && approveIsText(approveNotice.text)) {
+              pendingFocus = 'approve-message|' + key
+              pendingFocusInfo = null
+            } else if (availability.available !== true) {
+              pendingFocus = 'approve-reason|' + key
+              pendingFocusInfo = null
+            }
           }
           var section = el('section', 'approve')
           section.setAttribute('data-approve', key)
@@ -4063,12 +4163,18 @@
             })
             actions.appendChild(approveButton)
           } else if (approveFlow === 'idle' || approveFlow === 'settled') {
-            actions.appendChild(el('p', 'approve-reason', availability.reason))
+            var reasonNode = el('p', 'approve-reason', availability.reason)
+            reasonNode.setAttribute('tabindex', '-1')
+            reasonNode.setAttribute('data-focus-id', 'approve-reason|' + key)
+            actions.appendChild(reasonNode)
             if (availability.readAgain === true) {
               var readAgain = el('button', 'approve-read-again', 'Read again')
               readAgain.type = 'button'
+              readAgain.setAttribute('data-focus-id', 'approve-read-again|' + key)
+              markFocusControl(readAgain, 'button')
               var readAgainAction = function () {
                 if (approveFlow === 'sending') return
+                approveFocusAfterRead = key
                 reloadTicketDetails(key)
               }
               readAgain.addEventListener('click', readAgainAction)
@@ -4101,6 +4207,8 @@
             confirmWrap.appendChild(factList)
             var cancelButton = el('button', 'approve-cancel', 'Cancel')
             cancelButton.type = 'button'
+            cancelButton.setAttribute('data-focus-id', 'approve-cancel|' + key)
+            markFocusControl(cancelButton, 'button')
             if (approveFlow === 'sending') {
               cancelButton.disabled = true
               cancelButton.setAttribute('disabled', 'disabled')
@@ -4120,6 +4228,8 @@
             confirmWrap.appendChild(cancelButton)
             var confirmButton = el('button', 'approve-confirm-button', 'Confirm')
             confirmButton.type = 'button'
+            confirmButton.setAttribute('data-focus-id', 'approve-confirm-button|' + key)
+            markFocusControl(confirmButton, 'button')
             var confirmReady =
               approveFlow === 'confirming' &&
               (approveConfirmTimerFired === true || nowMs() >= approveConfirmReadyAt)
@@ -4132,6 +4242,10 @@
               confirmButton.setAttribute('disabled', 'disabled')
               approveFlow = 'sending'
               approveClearTimer()
+              announceSession(APPROVE_SENDING_TEXT)
+              pendingFocus = 'approve-sending|' + key
+              pendingFocusInfo = null
+              refreshApproveView()
               sendApprove(key, approveConfirmHead)
             }
             confirmButton.addEventListener('keydown', function (event) {
@@ -4149,9 +4263,18 @@
             approveConfirmNode = null
           }
 
+          if (approveFlow === 'sending') {
+            var sendingNode = el('p', 'approve-sending', APPROVE_SENDING_TEXT)
+            sendingNode.setAttribute('tabindex', '-1')
+            sendingNode.setAttribute('data-focus-id', 'approve-sending|' + key)
+            section.appendChild(sendingNode)
+          }
+
           if (approveNotice && approveIsText(approveNotice.text)) {
             var notice = el('p', 'approve-message', approveNotice.text)
             if (approveNotice.state) notice.setAttribute('data-state', approveNotice.state)
+            notice.setAttribute('tabindex', '-1')
+            notice.setAttribute('data-focus-id', 'approve-message|' + key)
             section.appendChild(notice)
           }
           return section
@@ -4289,9 +4412,11 @@
         var localReadAt = null
         var remoteReadAt = null
         var approveKey = null
-        var approveToken = 0
         var approveFlow = 'idle'
         var approveNotice = null
+        var approveLastAnswers = {}
+        var approveLeftBehindNotices = {}
+        var approveFocusAfterRead = null
         var approveConfirmHead = null
         var approveConfirmFactsData = null
         var approveConfirmReadyAt = 0
@@ -4401,8 +4526,29 @@
           repoFilterSelect.value = normalizedFilter
         }
 
+        function renderApproveLeftBehindNotices() {
+          Object.keys(approveLeftBehindNotices).forEach(function (key) {
+            var entry = approveLeftBehindNotices[key]
+            if (!entry || !approveIsText(entry.text)) return
+            var box = el('div', 'notice notice-approve-left-behind')
+            box.setAttribute('data-approve-left-behind', key)
+            box.appendChild(el('p', 'notice-title', 'Approval label left behind: ' + key))
+            box.appendChild(el('p', null, entry.text))
+            var dismiss = el('button', 'approve-left-behind-dismiss', 'Dismiss')
+            dismiss.type = 'button'
+            dismiss.setAttribute('data-focus-id', 'approve-left-behind-dismiss|' + key)
+            dismiss.addEventListener('click', function () {
+              delete approveLeftBehindNotices[key]
+              renderNotices(currentFreshness, currentModel)
+            })
+            box.appendChild(dismiss)
+            notices.appendChild(box)
+          })
+        }
+
         function renderNotices(freshness, model) {
           clear(notices)
+          renderApproveLeftBehindNotices()
           if (!freshness) return
 
           if (freshness.notInstalled && !freshness.snapshot) {
@@ -5449,6 +5595,8 @@
           if (ownerText === 'Approve the merge') {
             var ownerApprove = el('button', 'owner-action approve-merge-button', ownerText)
             ownerApprove.type = 'button'
+            ownerApprove.setAttribute('data-focus-id', 'details-approve|' + ticket.key)
+            markFocusControl(ownerApprove, 'button')
             var ownerAction = function () {
               moveFocusToReview(ticket.key)
             }
@@ -5618,6 +5766,16 @@
               pr: '',
             }
           }
+          if (focusId.indexOf('merge-approve|') === 0) {
+            var approveParts = focusId.slice('merge-approve|'.length).split('|')
+            return {
+              id: focusId,
+              kind: 'button',
+              key: approveParts[0] || '',
+              repository: approveParts[1] === 'unknown' ? '' : approveParts[1] || '',
+              pr: approveParts[2] === 'none' ? '' : approveParts[2] || '',
+            }
+          }
           if (focusId.indexOf('approve-confirm-heading|') === 0) {
             return {
               id: focusId,
@@ -5627,11 +5785,38 @@
               pr: '',
             }
           }
-          if (focusId.indexOf('approve|') === 0) {
+          var approveButtonPrefixes = [
+            'approve|',
+            'approve-cancel|',
+            'approve-confirm-button|',
+            'approve-read-again|',
+            'card-approve|',
+            'details-approve|',
+            'approve-left-behind-dismiss|',
+          ]
+          for (var approveButtonIndex = 0; approveButtonIndex < approveButtonPrefixes.length; approveButtonIndex += 1) {
+            var approveButtonPrefix = approveButtonPrefixes[approveButtonIndex]
+            if (focusId.indexOf(approveButtonPrefix) !== 0) continue
             return {
               id: focusId,
               kind: 'button',
-              key: focusId.slice('approve|'.length),
+              key: focusId.slice(approveButtonPrefix.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          var approveMessagePrefixes = [
+            'approve-message|',
+            'approve-reason|',
+            'approve-sending|',
+          ]
+          for (var approveMessageIndex = 0; approveMessageIndex < approveMessagePrefixes.length; approveMessageIndex += 1) {
+            var approveMessagePrefix = approveMessagePrefixes[approveMessageIndex]
+            if (focusId.indexOf(approveMessagePrefix) !== 0) continue
+            return {
+              id: focusId,
+              kind: 'message',
+              key: focusId.slice(approveMessagePrefix.length),
               repository: '',
               pr: '',
             }
