@@ -12,6 +12,7 @@ import {
   REMOTE_TIMEOUT_MS,
   TIMEOUT_MS,
   resolveStatusPath,
+  runJsonCommand,
   runStatus,
 } from '../worker/run-status.mjs'
 
@@ -984,4 +985,60 @@ test('worker single-flight holds a timed-out read until the child closes', async
   const failure = await third
   assert.equal(failure.state, 'bad-output')
   assert.equal(failure.reason, 'exit-code')
+})
+
+test('exitCodeOnly keeps no stdout, maps 0, 1 and 2 and still enforces the byte cap', async () => {
+  for (const code of [0, 1, 2]) {
+    const { deps } = baseDeps({
+      behaviors: (child) => {
+        child.stdout.emit('data', 'plain text output that is never parsed\n')
+        child.stderr.emit('data', 'plain error text\n')
+        child.emit('close', code)
+      },
+    })
+    const result = await runJsonCommand({
+      ...deps,
+      commandPath: STATUS_PATH,
+      args: [],
+      exitCodeOnly: true,
+    })
+    assert.equal(result.state, 'ok')
+    assert.deepEqual(result.payload, { exitCode: code })
+    assert.equal(result.schemaVersion, null)
+    assert.equal(JSON.stringify(result).includes('plain text'), false)
+  }
+
+  const other = baseDeps({
+    behaviors: (child) => {
+      child.stdout.emit('data', '{}')
+      child.emit('close', 3)
+    },
+  })
+  const otherResult = await runJsonCommand({
+    ...other.deps,
+    commandPath: STATUS_PATH,
+    args: [],
+    exitCodeOnly: true,
+  })
+  assert.equal(otherResult.state, 'bad-output')
+  assert.equal(otherResult.reason, 'exit-code')
+
+  const large = baseDeps({
+    behaviors: (child) => {
+      child.stdout.emit('data', 'x'.repeat(20))
+      child.emit('close', 0)
+    },
+  })
+  const pending = runJsonCommand({
+    ...large.deps,
+    commandPath: STATUS_PATH,
+    args: [],
+    exitCodeOnly: true,
+    maxOutputBytes: 10,
+  })
+  await flush()
+  large.spawning.calls[0].child.emit('close', 0)
+  const largeResult = await pending
+  assert.equal(largeResult.state, 'bad-output')
+  assert.equal(largeResult.reason, 'output-too-large')
 })

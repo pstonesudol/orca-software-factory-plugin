@@ -79,6 +79,10 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /<select\s+id="repo-filter">/)
   assert.match(html, /orca\.plugin\.request\(\s*['"]status\.read['"]/)
   assert.match(html, /timeoutMs:\s*30000/)
+  assert.match(html, /<button\s+id="open-settings"[^>]*>Settings<\/button>/)
+  assert.match(html, /orca\.plugin\.request\(\s*['"]settings\.read['"]\s*,\s*null\s*,\s*\{\s*timeoutMs:\s*30000\s*\}\)/)
+  assert.match(html, /orca\.plugin\.request\(\s*['"]settings\.set['"]\s*,/)
+  assert.match(html, /orca\.plugin\.request\(\s*['"]pause\.run['"]\s*,/)
   assert.match(html, /orca\.plugin\.request\(\s*['"]surface\.read['"]\s*,\s*null\s*,\s*\{\s*timeoutMs:\s*5000\s*\}/)
   assert.match(html, /orca\.plugin\.on\(\s*['"]status\.changed['"]/)
   assert.match(html, /orca\.host\.call\(\s*['"]shell\.openExternal['"]/)
@@ -131,7 +135,10 @@ test('worker files import only Node built-ins from the allowed list and their ow
     'worker/review-shape.mjs',
     'worker/run-approve.mjs',
     'worker/run-detail.mjs',
+    'worker/run-pause.mjs',
+    'worker/run-settings.mjs',
     'worker/run-status.mjs',
+    'worker/settings-shape.mjs',
     'worker/shape.mjs',
     'worker/status-bar.mjs',
     'worker/titles.mjs',
@@ -179,7 +186,10 @@ test('preview server is development only, uses Node built-ins and is not referen
     'worker/review-shape.mjs',
     'worker/run-approve.mjs',
     'worker/run-detail.mjs',
+    'worker/run-pause.mjs',
+    'worker/run-settings.mjs',
     'worker/run-status.mjs',
+    'worker/settings-shape.mjs',
     'worker/shape.mjs',
     'worker/status-bar.mjs',
     'worker/titles.mjs',

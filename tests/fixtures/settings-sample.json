@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "actionsEnabled": true,
+  "message": "invented command message that must never reach the page",
+  "unknownTopLevel": "drop me",
+  "settings": [
+    {
+      "key": "limits.maxConcurrentImplementations",
+      "repository": null,
+      "type": "integer",
+      "min": 1,
+      "max": 20,
+      "value": 5,
+      "effective": 5,
+      "source": "policy",
+      "locked": false,
+      "editable": true,
+      "notEditableReason": null,
+      "message": "invented row message",
+      "unknownRowField": true
+    },
+    {
+      "key": "allowBotMerge",
+      "repository": { "slug": "example-app", "name": "Example App" },
+      "type": "boolean",
+      "options": [true, false, "true", 1],
+      "value": null,
+      "effective": false,
+      "source": "policy",
+      "locked": false,
+      "editable": true,
+      "notEditableReason": null
+    },
+    {
+      "key": "prScreenshots",
+      "repository": {
+        "slug": "example-site",
+        "name": "Example\u0007 Site with a name that is long enough to be cut at the documented limit of one hundred and twenty characters and keep going for a while longer to prove truncation works safely"
+      },
+      "type": "string",
+      "options": ["off", "ui-only", "always", "other", 7, "<b>bad</b>", "off", "always", "ui-only"],
+      "value": "wrong",
+      "effective": "ui-only",
+      "source": "repository",
+      "locked": "true",
+      "editable": 1,
+      "notEditableReason": "invented"
+    },
+    {
+      "key": "unknown.setting",
+      "repository": null,
+      "type": "integer",
+      "min": 1,
+      "max": 20,
+      "value": 1,
+      "effective": 1,
+      "source": "policy",
+      "locked": false,
+      "editable": true,
+      "notEditableReason": null
+    },
+    {
+      "key": "allowBotMerge",
+      "repository": { "slug": "/Users/example/bad", "name": "Bad Slug" },
+      "type": "boolean",
+      "options": [true, false],
+      "value": true,
+      "effective": true,
+      "source": "repository",
+      "locked": false,
+      "editable": true,
+      "notEditableReason": null
+    },
+    {
+      "key": "prScreenshots",
+      "repository": { "slug": "bad-type", "name": "Bad Type" },
+      "type": "mystery",
+      "options": [],
+      "value": "off",
+      "effective": "off",
+      "source": "default",
+      "locked": false,
+      "editable": true,
+      "notEditableReason": null
+    },
+    {
+      "key": "limits.maxRemediationAttempts",
+      "repository": null,
+      "type": "integer",
+      "min": 1,
+      "max": 5,
+      "value": "3",
+      "effective": "3",
+      "source": "default",
+      "locked": false,
+      "editable": false,
+      "notEditableReason": "missing"
+    },
+    {
+      "key": "limits.maxRemediationAttempts",
+      "repository": null,
+      "type": "integer",
+      "min": 1,
+      "max": 5,
+      "value": 0,
+      "effective": 3,
+      "source": "default",
+      "locked": false,
+      "editable": true,
+      "notEditableReason": null
+    }
+  ]
+}

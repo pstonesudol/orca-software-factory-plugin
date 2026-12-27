@@ -58,7 +58,7 @@ const FEATURE_NAMES = ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'o
 const MERGE_LINE_STATUSES = ['waiting', 'merging']
 const MERGE_LINE_MAX = 200
 
-function isPlainObject(value) {
+export function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
@@ -372,9 +372,24 @@ export function shapeStatus(raw) {
   const forgeHosts = forgeHostsFor(raw)
   const ownerQueueHosts = [...new Set([...OWNER_QUEUE_HOSTS, ...forgeHosts])]
 
+  const intakePauseSupported =
+    isPlainObject(raw.factory) && Object.prototype.hasOwnProperty.call(raw.factory, 'intakePause')
+  let intakePause = null
+  if (intakePauseSupported && factoryRaw.intakePause !== null) {
+    const pauseRaw = isPlainObject(factoryRaw.intakePause) ? factoryRaw.intakePause : {}
+    intakePause = {
+      owner: text(pauseRaw.owner, 200),
+      reason: text(pauseRaw.reason, 200),
+      setAt: isoTimestamp(pauseRaw.setAt),
+      expiresAt: isoTimestamp(pauseRaw.expiresAt),
+    }
+  }
+
   const factory = {
     enabled: boolOrNull(factoryRaw.enabled),
     templateCommit: slug(factoryRaw.templateCommit)?.slice(0, 12) ?? null,
+    intakePauseSupported,
+    intakePause,
   }
 
   const limits = {
