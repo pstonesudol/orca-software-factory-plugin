@@ -68,6 +68,17 @@ function loadReview() {
 
 const reviewKit = loadReview()
 
+function loadApprove() {
+  const region = scriptSource.match(/\/\/ BEGIN APPROVE([\s\S]*?)\/\/ END APPROVE/)
+  assert.ok(region, 'approve markers are present')
+  const factory = new Function(
+    `${region[1]}\nreturn { APPROVE_MAX_AGE_MS, APPROVE_REASON_TEXT, APPROVE_RESULT_TEXT, approveReasonText, approveReasonReadAgain, approveAvailability, approveResultMessage, approveConfirmFacts, renderApprove }`,
+  )
+  return factory()
+}
+
+const approveKit = loadApprove()
+
 function flush() {
   return new Promise((resolve) => setImmediate(resolve))
 }
@@ -175,6 +186,7 @@ async function startPanel(options = {}) {
   const sessionOpenRequests = []
   const reviewRequests = []
   const reviewRemoteRequests = []
+  const approveRequests = []
   function sessionReply(behavior, args, fallback) {
     if (typeof behavior === 'function') return behavior(args)
     if (Array.isArray(behavior)) {
@@ -279,6 +291,18 @@ async function startPanel(options = {}) {
                   issue: args && args.issue,
                   remote: null,
                   forgeOk: false,
+                  approval: null,
+                  pullRequest: null,
+                }),
+                requestOptions,
+              )
+            }
+            if (method === 'approve.run') {
+              approveRequests.push({ method, args, options: requestOptions })
+              return withRequestTimeout(
+                sessionReply(options.approveRun, args, {
+                  state: 'approved',
+                  issue: args && args.issue,
                 }),
                 requestOptions,
               )
@@ -355,6 +379,7 @@ async function startPanel(options = {}) {
     sessionOpenRequests,
     reviewRequests,
     reviewRemoteRequests,
+    approveRequests,
     windowListeners,
     resizeObservers,
     window: windowObject,
@@ -1561,7 +1586,8 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     assert.ok(
       block.selector.includes('.tone-alert') ||
         block.selector.includes(".status[data-state='error']") ||
-        block.selector.includes(".review-word[data-state='danger']"),
+        block.selector.includes(".review-word[data-state='danger']") ||
+        block.selector.includes(".approve-message[data-state='danger']"),
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
@@ -1875,6 +1901,7 @@ test('every control is a named native button or the one labelled select with no 
     }
   }
   for (const label of labels) {
+    if (label === 'Approve the merge') continue
     assert.doesNotMatch(label, /\b(approve|merge|retry|label)\b/i)
   }
 })
@@ -11674,4 +11701,817 @@ test('README names the side panel list view and board view for owner queue entri
   )
   assert.match(readme, /the grouped list in the side panel list view stays as it is/)
   assert.match(readme, /as the side panel list view line does/)
+})
+
+function approveSnapshot(overrides = {}) {
+  return baseSnapshot({
+    features: ['ticket-detail', 'ticket-detail-remote', 'owner-approve'],
+    actions: { approve: true },
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'An invented ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        ownerAction: 'Approve the merge',
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        pr: {
+          number: 42,
+          url: 'https://github.com/example-org/alpha/pull/42',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+    ...overrides,
+  })
+}
+
+function approveRemoteAnswer(issue, remoteOverrides = {}, answerOverrides = {}) {
+  const approval =
+    Object.prototype.hasOwnProperty.call(answerOverrides, 'approval')
+      ? answerOverrides.approval
+      : Object.prototype.hasOwnProperty.call(remoteOverrides, 'approval')
+        ? remoteOverrides.approval
+        : { ready: true, reason: null, headMatches: true }
+  const remote = sampleRemoteData({ ...remoteOverrides, approval })
+  const pullRequest =
+    Object.prototype.hasOwnProperty.call(answerOverrides, 'pullRequest')
+      ? answerOverrides.pullRequest
+      : remote.pullRequest
+  return {
+    state: 'ok',
+    issue,
+    remote,
+    forgeOk: true,
+    ...answerOverrides,
+    approval,
+    pullRequest,
+  }
+}
+
+function approveSectionIn(content) {
+  return elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'approve'),
+  )
+}
+
+function approveButtonIn(content) {
+  const section = approveSectionIn(content)
+  if (!section) return null
+  return elements(section).find((node) => hasClass(node, 'approve-button')) || null
+}
+
+function approveReasonIn(content) {
+  const section = approveSectionIn(content)
+  if (!section) return null
+  return elements(section).find((node) => hasClass(node, 'approve-reason')) || null
+}
+
+function approveMessageIn(content) {
+  const section = approveSectionIn(content)
+  if (!section) return null
+  return elements(section).find((node) => hasClass(node, 'approve-message')) || null
+}
+
+function approveConfirmIn(content) {
+  const section = approveSectionIn(content)
+  if (!section) return null
+  return elements(section).find((node) => hasClass(node, 'approve-confirm')) || null
+}
+
+function approveConfirmButtonIn(content) {
+  const confirm = approveConfirmIn(content)
+  if (!confirm) return null
+  return elements(confirm).find((node) => hasClass(node, 'approve-confirm-button')) || null
+}
+
+function approveCancelButtonIn(content) {
+  const confirm = approveConfirmIn(content)
+  if (!confirm) return null
+  return elements(confirm).find((node) => hasClass(node, 'approve-cancel')) || null
+}
+
+function approveReadAgainIn(content) {
+  const section = approveSectionIn(content)
+  if (!section) return null
+  return elements(section).find((node) => hasClass(node, 'approve-read-again')) || null
+}
+
+async function openApproveDetails(options = {}) {
+  const snapshot = options.snapshot || approveSnapshot()
+  const panelOptions = {
+    payload: okPayload(snapshot),
+    surface: options.surface || 'panel',
+    reviewRead: options.reviewRead || sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: options.reviewRemoteRead || approveRemoteAnswer('AA-1'),
+    approveRun: options.approveRun,
+  }
+  if (typeof options.now === 'number' || typeof options.now === 'function') {
+    panelOptions.now = options.now
+  }
+  const panel = await startPanel(panelOptions)
+  if (options.board) resizePanelWidth(panel, options.width || 700)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  return panel
+}
+
+test('approve pure helpers map every fixed reason and result word without command text', () => {
+  assert.equal(approveKit.approveReasonText('checks are failing'), 'Checks are failing')
+  assert.equal(
+    approveKit.approveReasonText('the head moved after the approval baseline'),
+    'This change was updated. Look at it again before you approve.',
+  )
+  assert.equal(
+    approveKit.approveReasonText('the forge read could not be completed'),
+    'The pull request could not be read. Read the details again.',
+  )
+  assert.equal(
+    approveKit.approveReasonText('the pull request merge state is unknown'),
+    'The pull request state is still being worked out. Read the details again.',
+  )
+  assert.equal(approveKit.approveReasonText('already approved'), 'Already approved')
+  assert.equal(approveKit.approveReasonText('<b>hostile reason</b>'), 'This ticket is not ready to approve')
+  assert.equal(approveKit.approveReasonText(null), 'This ticket is not ready to approve')
+  assert.equal(
+    approveKit.approveResultMessage('approved', null),
+    'Approved. The factory merges it when its checks pass',
+  )
+  assert.equal(approveKit.approveResultMessage('already-approved', null), 'Already approved')
+  assert.equal(
+    approveKit.approveResultMessage('label-left-behind', null),
+    'The approval could not be taken back. The label must be removed on the pull request by hand.',
+  )
+  assert.equal(
+    approveKit.approveResultMessage('unclear', null),
+    'No clear answer. Check the pull request before you try again',
+  )
+  assert.equal(
+    approveKit.approveResultMessage('unclear', null).includes('<b>command'),
+    false,
+  )
+  assert.equal(approveKit.approveResultMessage('not-ready', { reason: 'Checks are failing' }), 'Checks are failing')
+  assert.equal(approveKit.approveResultMessage('no-claim', null), 'No active work found for this ticket')
+  const availability = approveKit.approveAvailability({
+    featuresOk: true,
+    switchOn: true,
+    staleSnapshot: false,
+    localStatus: 'ok',
+    remoteStatus: 'ok',
+    localFresh: true,
+    remoteFresh: true,
+    approval: { ready: true, reason: null, headMatches: true },
+    headSha: '0123456789abcdef0123456789abcdef01234567',
+    pullRequestNumber: 42,
+    repository: 'alpha',
+    fromOwnerQueue: false,
+  })
+  assert.equal(availability.available, true)
+  assert.equal(availability.headSha, '0123456789abcdef0123456789abcdef01234567')
+  assert.equal(
+    approveKit.approveAvailability({
+      featuresOk: true,
+      switchOn: true,
+      localStatus: 'ok',
+      remoteStatus: 'ok',
+      localFresh: true,
+      remoteFresh: true,
+      approval: { ready: null, reason: 'the forge read could not be completed', headMatches: null },
+      headSha: '0123456789abcdef0123456789abcdef01234567',
+      pullRequestNumber: 42,
+      repository: 'alpha',
+    }).available,
+    false,
+  )
+  assert.equal(
+    approveKit.approveAvailability({
+      featuresOk: true,
+      switchOn: true,
+      localStatus: 'ok',
+      remoteStatus: 'ok',
+      localFresh: true,
+      remoteFresh: true,
+      approval: { ready: true, reason: null, headMatches: null },
+      headSha: '0123456789abcdef0123456789abcdef01234567',
+      pullRequestNumber: 42,
+      repository: 'alpha',
+    }).available,
+    false,
+  )
+  const facts = approveKit.approveConfirmFacts(
+    { key: 'AA-1', title: 'An invented ticket', repository: 'alpha' },
+    { state: 'ok', review: sampleReviewData() },
+    { state: 'ok', remote: sampleRemoteData(), pullRequest: sampleRemoteData().pullRequest },
+  )
+  const text = facts.map((item) => item.label + ': ' + item.value).join(' | ')
+  assert.match(text, /Repository: alpha/)
+  assert.match(text, /Ticket: AA-1, An invented ticket/)
+  assert.match(text, /Pull request: #42/)
+  assert.match(text, /Commit: 0123456789ab/)
+  assert.match(text, /Open findings: 1/)
+  assert.match(text, /Open comments: 1/)
+  assert.match(text, /Size: 3 files changed, 42 lines added, 7 lines removed/)
+  const unreadable = approveKit.approveConfirmFacts(
+    { key: 'AA-1', title: null, repository: 'alpha' },
+    { state: 'ok', review: null },
+    { state: 'read-failed', remote: null },
+  )
+  const unreadableText = unreadable.map((item) => item.value).join(' | ')
+  assert.match(unreadableText, /could not read/)
+})
+
+test('the Approve button appears only when the ticket is ready, fresh and switched on', async () => {
+  const on = await openApproveDetails()
+  assert.ok(approveSectionIn(on.dom.content))
+  const approveButton = approveButtonIn(on.dom.content)
+  assert.ok(approveButton)
+  assert.equal(approveButton.textContent, 'Approve')
+  assert.equal(approveButton.hidden, false)
+  assert.equal(approveReasonIn(on.dom.content), null)
+  assert.equal(
+    elements(on.dom.content).findIndex((node) => hasClass(node, 'review')) <
+      elements(on.dom.content).findIndex((node) => hasClass(node, 'approve')),
+    true,
+  )
+
+  const cases = [
+    [
+      { snapshot: approveSnapshot({ features: ['ticket-detail', 'ticket-detail-remote'] }) },
+      'Update the factory to use this',
+      false,
+    ],
+    [
+      { snapshot: approveSnapshot({ actions: { approve: false } }) },
+      'Approving from the dashboard is off',
+      false,
+    ],
+    [
+      { snapshot: approveSnapshot({ actions: undefined }) },
+      'Approving from the dashboard is off',
+      false,
+    ],
+    [
+      {
+        snapshot: approveSnapshot({ generatedAt: '2026-02-01T11:40:00Z' }),
+        now: Date.parse('2026-02-01T12:00:00Z'),
+      },
+      'This data is more than 10 minutes old. Read the details again.',
+      true,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: false, reason: 'checks are failing', headMatches: true },
+        }),
+      },
+      'Checks are failing',
+      true,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: false, reason: 'the head moved after the approval baseline', headMatches: true },
+        }),
+      },
+      'This change was updated. Look at it again before you approve.',
+      true,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: false, reason: 'review threads are unresolved', headMatches: true },
+        }),
+      },
+      'There are open comments on the pull request',
+      true,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: null, reason: 'the forge read could not be completed', headMatches: null },
+        }),
+      },
+      'The pull request could not be read. Read the details again.',
+      true,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: null, reason: 'the pull request merge state is unknown', headMatches: null },
+        }),
+      },
+      'The pull request state is still being worked out. Read the details again.',
+      true,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: false, reason: '<b>unknown reason</b>', headMatches: true },
+        }),
+      },
+      'This ticket is not ready to approve',
+      false,
+    ],
+    [
+      {
+        reviewRemoteRead: approveRemoteAnswer('AA-1', {
+          approval: { ready: true, reason: null, headMatches: false },
+        }),
+      },
+      'This ticket is not ready to approve',
+      true,
+    ],
+    [
+      { reviewRemoteRead: approveRemoteAnswer('AA-1', { approval: { ready: false, reason: 'already approved', headMatches: true } }) },
+      'Already approved',
+      false,
+    ],
+  ]
+  for (const [options, expectedReason, hasReadAgain] of cases) {
+    const panel = await openApproveDetails({
+      snapshot: options.snapshot,
+      reviewRemoteRead: options.reviewRemoteRead,
+      now: options.now,
+    })
+    assert.equal(approveButtonIn(panel.dom.content), null, expectedReason)
+    const reasonNode = approveReasonIn(panel.dom.content)
+    assert.ok(reasonNode, expectedReason)
+    assert.equal(reasonNode.textContent, expectedReason)
+    const readAgain = approveReadAgainIn(panel.dom.content)
+    if (hasReadAgain) assert.ok(readAgain, `${expectedReason} has Read again`)
+    else assert.equal(readAgain, null, `${expectedReason} has no Read again`)
+    assert.equal(panel.approveRequests.length, 0)
+  }
+})
+
+test('Read again reloads both detail reads after stale detail data and never starts an approval', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = approveSnapshot()
+  const panel = await openApproveDetails({ snapshot, now: () => nowValue })
+  assert.ok(approveButtonIn(panel.dom.content))
+  nowValue += 11 * 60 * 1000
+  const refreshed = approveSnapshot({ generatedAt: '2026-02-01T12:11:00Z' })
+  panel.handlers['status.changed'](okPayload(refreshed))
+  await flush(3)
+  assert.equal(
+    approveReasonIn(panel.dom.content).textContent,
+    'This data is more than 10 minutes old. Read the details again.',
+  )
+  assert.ok(approveReadAgainIn(panel.dom.content))
+  assert.equal(approveButtonIn(panel.dom.content), null)
+  const localBefore = panel.reviewRequests.length
+  const remoteBefore = panel.reviewRemoteRequests.length
+  approveReadAgainIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(panel.reviewRequests.length, localBefore + 1)
+  assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1)
+  assert.equal(panel.approveRequests.length, 0)
+  assert.ok(approveButtonIn(panel.dom.content))
+})
+
+test('the confirmation has the facts, Cancel before Confirm, a separate container, focus on the heading and a one second delay', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  const approveButton = approveButtonIn(panel.dom.content)
+  approveButton.click()
+  await flush()
+  const section = approveSectionIn(panel.dom.content)
+  const actions = elements(section).find((node) => hasClass(node, 'approve-actions'))
+  const confirm = approveConfirmIn(panel.dom.content)
+  assert.ok(actions)
+  assert.ok(confirm)
+  assert.notEqual(confirm.parentNode, actions)
+  assert.equal(actions.childNodes.includes(confirm), false)
+  assert.equal(approveButtonIn(panel.dom.content).hidden, true)
+  assert.equal(approveButtonIn(panel.dom.content).getAttribute('data-focus-id'), 'approve|AA-1')
+
+  const heading = elements(confirm).find((node) => hasClass(node, 'approve-confirm-title'))
+  assert.ok(heading)
+  assert.equal(heading.textContent, 'Are you sure?')
+  assert.equal(heading.getAttribute('tabindex'), '-1')
+  assert.equal(panel.dom.document.activeElement, heading)
+  const confirmChildren = confirm.children
+  assert.equal(confirmChildren[0], heading)
+  const factsList = elements(confirm).find((node) => hasClass(node, 'approve-confirm-facts'))
+  assert.ok(factsList)
+  assert.equal(confirmChildren[1], factsList)
+  const cancel = approveCancelButtonIn(panel.dom.content)
+  const confirmButton = approveConfirmButtonIn(panel.dom.content)
+  assert.equal(cancel.textContent, 'Cancel')
+  assert.equal(confirmButton.textContent, 'Confirm')
+  assert.equal(confirmChildren.indexOf(cancel) < confirmChildren.indexOf(confirmButton), true)
+  const factsText = confirm.textContent
+  assert.match(factsText, /Repository: alpha/)
+  assert.match(factsText, /Ticket: AA-1, An invented ticket/)
+  assert.match(factsText, /Pull request: #42/)
+  assert.match(factsText, /Commit: 0123456789ab/)
+  assert.match(factsText, /Open findings: 1/)
+  assert.match(factsText, /Open comments: 1/)
+  assert.match(factsText, /Size: 3 files changed, 42 lines added, 7 lines removed/)
+  assert.equal(factsText.includes('checks are failing'), false)
+
+  assert.equal(confirmButton.disabled, true)
+  confirmButton.click()
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 0, 'a forced early click sends nothing')
+
+  confirm.dispatchEvent('keydown', { type: 'keydown', key: 'Escape', preventDefault() {} })
+  await flush()
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.dom.document.activeElement, approveButtonIn(panel.dom.content))
+  assert.equal(approveButtonIn(panel.dom.content).hidden, false)
+
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, true)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, false)
+
+  const repeatEvent = {
+    type: 'click',
+    repeat: true,
+    target: null,
+    currentTarget: null,
+    preventDefault() {},
+    stopPropagation() {},
+  }
+  const liveConfirm = approveConfirmButtonIn(panel.dom.content)
+  repeatEvent.target = liveConfirm
+  repeatEvent.currentTarget = liveConfirm
+  liveConfirm.dispatchEvent('click', repeatEvent)
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 0, 'a repeated key event sends nothing')
+
+  liveConfirm.click()
+  liveConfirm.click()
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 1, 'a double click starts one request')
+  const request = panel.approveRequests[0]
+  assert.equal(request.method, 'approve.run')
+  assert.deepEqual(request.args, {
+    issue: 'AA-1',
+    head: '0123456789abcdef0123456789abcdef01234567',
+  })
+  assert.equal(request.options.timeoutMs, 180000)
+  assert.equal(Object.keys(request.args).sort().join(','), 'head,issue')
+
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(3)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+})
+
+test('Cancel closes the confirmation, returns focus to Approve, and closing or reopening details sends nothing', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openApproveDetails({ now: () => nowValue })
+  assert.ok(approveButtonIn(panel.dom.content))
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.ok(approveConfirmIn(panel.dom.content))
+  approveCancelButtonIn(panel.dom.content).click()
+  await flush()
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.dom.document.activeElement, approveButtonIn(panel.dom.content))
+
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.ok(approveConfirmIn(panel.dom.content))
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  assert.equal(panel.approveRequests.length, 0)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(approveButtonIn(panel.dom.content).hidden, false)
+  assert.equal(panel.approveRequests.length, 0, 'reopening details sends no approval')
+})
+
+test('each approval answer shows its fixed message, re-reads only the named answers and never shows command text', async () => {
+  const fixed = [
+    ['approved', 'Approved. The factory merges it when its checks pass', true],
+    ['already-approved', 'Already approved', true],
+    ['claim-busy', 'The factory is working on this ticket. Try again in a moment', false],
+    ['changed', 'This change was updated. Look at it again before you approve.', true],
+    [
+      'label-left-behind',
+      'The approval could not be taken back. The label must be removed on the pull request by hand.',
+      false,
+    ],
+    ['switch-off', 'Approving from the dashboard is off', false],
+    ['unsupported', 'Update the factory to use this', false],
+    ['bot-merge-off', 'This repository is merged by hand, so approving here does nothing', false],
+    ['wrong-stage', 'The factory is not waiting for your approval yet', false],
+    [
+      'wrong-pull-request',
+      'The factory has another pull request for this ticket. Read the details again.',
+      true,
+    ],
+    ['pull-request-merged', 'The pull request is already merged', false],
+    ['pull-request-closed', 'The pull request is closed', false],
+    ['busy', 'An approval is already running. Wait for it to finish', false],
+    ['not-ready', 'This ticket is not ready to approve', false],
+    ['head-mismatch', 'This change was updated. Look at it again before you approve.', false],
+    ['stale', 'This data is more than 10 minutes old. Read the details again.', false],
+    ['no-claim', 'No active work found for this ticket', false],
+    ['ambiguous', 'This ticket is not ready to approve', false],
+    ['unclear', 'No clear answer. Check the pull request before you try again', true],
+    ['anything-else', 'No clear answer. Check the pull request before you try again', true],
+  ]
+  for (const [word, expected, rereads] of fixed) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const panel = await openApproveDetails({
+      now: () => nowValue,
+      approveRun: (args) => ({
+        state: word,
+        issue: args.issue,
+        message: '<b>command message</b>',
+      }),
+    })
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    approveButtonIn(panel.dom.content).click()
+    await flush()
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(4)
+    assert.equal(panel.approveRequests.length, 1, `${word} one request`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${word} confirmation closed`)
+    const message = approveMessageIn(panel.dom.content)
+    assert.ok(message, `${word} message shown`)
+    assert.equal(message.textContent, expected, `${word} message`)
+    assert.equal(approveSectionIn(panel.dom.content).textContent.includes('command message'), false)
+    assert.equal(approveSectionIn(panel.dom.content).textContent.includes('<b>'), false)
+    if (rereads) {
+      assert.equal(panel.reviewRequests.length, localBefore + 1, `${word} local reread`)
+      assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${word} remote reread`)
+    } else {
+      assert.equal(panel.reviewRequests.length, localBefore, `${word} no local reread`)
+      assert.equal(panel.reviewRemoteRequests.length, remoteBefore, `${word} no remote reread`)
+    }
+    if (word === 'label-left-behind') {
+      const snapshot = approveSnapshot()
+      panel.handlers['status.changed'](okPayload(snapshot))
+      await flush(3)
+      assert.equal(
+        approveMessageIn(panel.dom.content).textContent,
+        'The approval could not be taken back. The label must be removed on the pull request by hand.',
+      )
+      assert.equal(approveButtonIn(panel.dom.content).hidden, true)
+      buttonByText(panel.dom.content, 'Back to the list').click()
+      await flush()
+      titleButtonIn(panel.dom.content, 'AA-1').click()
+      await flush(3)
+      assert.equal(approveMessageIn(panel.dom.content), null)
+    }
+  }
+})
+
+test('the confirmation shows unavailable values as could not read and hostile ticket text stays plain text', async () => {
+  const hostile =
+    '<b onclick=alert(1)>bold</b> <script>alert(1)<\/script> --head ffff --repo evil ; rm -rf /'
+  const snapshot = approveSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: hostile,
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        ownerAction: 'Approve the merge',
+        review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        pr: {
+          number: 42,
+          url: 'https://github.com/example-org/alpha/pull/42',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openApproveDetails({
+    snapshot,
+    now: () => nowValue,
+    reviewRead: sampleReviewAnswer('AA-1', {
+      review: sampleReviewData({
+        findings: [
+          {
+            id: 'F1',
+            blocking: true,
+            status: 'open',
+            text: hostile,
+            textShortened: false,
+            answer: null,
+            answerShortened: false,
+            note: null,
+            noteShortened: false,
+            firstRound: 1,
+            lastRound: 1,
+          },
+        ],
+      }),
+    }),
+    reviewRemoteRead: approveRemoteAnswer(
+      'AA-1',
+      {
+        threads: [
+          {
+            author: '<u onclick=alert(1)>author</u>',
+            authorIsBot: false,
+            path: 'src/<i>app</i>.js',
+            line: 7,
+            body: hostile,
+            bodyShortened: false,
+            replyCount: 0,
+            repliesOk: true,
+          },
+        ],
+        unresolvedThreads: 1,
+        diff: { files: 3, additions: 42, deletions: 7 },
+      },
+    ),
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  const confirm = approveConfirmIn(panel.dom.content)
+  const confirmText = confirm.textContent
+  assert.ok(confirmText.includes(hostile))
+  assert.match(confirmText, /Repository: alpha/)
+  assert.match(confirmText, /Pull request: #42/)
+  assert.match(confirmText, /Commit: 0123456789ab/)
+  assert.match(confirmText, /Open findings: 1/)
+  assert.match(confirmText, /Open comments: 1/)
+  assert.match(confirmText, /Size: 3 files changed, 42 lines added, 7 lines removed/)
+  for (const node of elements(confirm)) {
+    assert.equal(['A', 'IMG', 'SCRIPT', 'IFRAME', 'LINK', 'B', 'I', 'U'].includes(node.tagName), false)
+    for (const attr of ['href', 'src', 'onclick', 'onerror', 'onmouseover']) {
+      assert.equal(node.hasAttribute(attr), false)
+    }
+  }
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 1)
+  assert.deepEqual(panel.approveRequests[0].args, {
+    issue: 'AA-1',
+    head: '0123456789abcdef0123456789abcdef01234567',
+  })
+
+  const unreadablePanel = await openApproveDetails({
+    reviewRead: sampleReviewAnswer('AA-1', { review: null }),
+    reviewRemoteRead: approveRemoteAnswer('AA-1', {
+      threads: null,
+      threadsOmitted: null,
+      unresolvedThreads: null,
+      diff: null,
+    }),
+  })
+  approveButtonIn(unreadablePanel.dom.content).click()
+  await flush()
+  const unreadableText = approveConfirmIn(unreadablePanel.dom.content).textContent
+  assert.match(unreadableText, /Open findings: could not read/)
+  assert.match(unreadableText, /Open comments: could not read/)
+  assert.match(unreadableText, /Size: could not read files changed, could not read lines added, could not read lines removed/)
+})
+
+test('Approve the merge is a keyboard reachable button on list, board and details that opens Review and approves nothing', async () => {
+  const snapshot = approveSnapshot()
+  const statusBefore = 'Factory status is current.'
+
+  for (const surface of ['panel-list', 'panel-board', 'editor']) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface: surface === 'editor' ? 'editor' : 'panel',
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    })
+    if (surface === 'panel-board') resizePanelWidth(panel, 700)
+    const card = cardByKey(panel.dom.content, 'AA-1')
+    assert.ok(card)
+    const word = elements(card).find(
+      (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+    )
+    assert.ok(word, `${surface} word is a button`)
+    assert.equal(word.type, 'button')
+    word.click()
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content), `${surface} opens details`)
+    const heading = elements(panel.dom.content).find(
+      (node) => node.getAttribute('data-focus-id') === 'review-heading|AA-1',
+    )
+    assert.ok(heading)
+    assert.equal(heading.getAttribute('tabindex'), '-1')
+    assert.equal(panel.dom.document.activeElement, heading)
+    assert.equal(panel.approveRequests.length, 0)
+    assert.equal(panel.dom.statusLine.textContent, statusBefore)
+    assert.equal(panel.hostCalls.some((call) => call.name === 'statusBar.update' && /approve/i.test(JSON.stringify(call.args))), false)
+  }
+
+  const detailsPanel = await openApproveDetails()
+  const ownerButtons = elements(detailsPanel.dom.content).filter(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+  )
+  assert.equal(ownerButtons.length, 1)
+  assert.equal(hasClass(ownerButtons[0], 'owner-action'), true)
+  ownerButtons[0].click()
+  const reviewHeading = elements(detailsPanel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === 'review-heading|AA-1',
+  )
+  assert.equal(detailsPanel.dom.document.activeElement, reviewHeading)
+  assert.equal(detailsPanel.approveRequests.length, 0)
+
+  const queuePanel = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        features: ['ticket-detail', 'ticket-detail-remote', 'owner-approve'],
+        actions: { approve: true },
+        claims: [],
+        ownerQueue: [
+          {
+            type: 'approve-merge',
+            issue: 'QQ-7',
+            title: 'An owner queue entry',
+            since: '2026-02-01T11:00:00Z',
+            url: null,
+          },
+        ],
+      }),
+    ),
+    surface: 'panel',
+  })
+  const queueCard = cardByKey(queuePanel.dom.content, 'QQ-7')
+  assert.ok(queueCard)
+  const queueWord = elements(queueCard).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+  )
+  assert.ok(queueWord)
+  queueWord.click()
+  await flush(3)
+  assert.ok(detailsIn(queuePanel.dom.content))
+  assert.equal(
+    approveReasonIn(queuePanel.dom.content).textContent,
+    'No active work found for this ticket',
+  )
+  const queueHeading = elements(queuePanel.dom.content).find(
+    (node) => node.getAttribute('data-focus-id') === 'review-heading|QQ-7',
+  )
+  assert.equal(queuePanel.dom.document.activeElement, queueHeading)
+  assert.equal(queuePanel.approveRequests.length, 0)
+  assert.equal(queuePanel.dom.statusLine.textContent, 'Factory status is current.')
+})
+
+test('demo approve states show the button, the confirmation on load and the switch off reason without a worker', async () => {
+  async function demo(extra) {
+    const panel = await startPanel({
+      noOrca: true,
+      location: {
+        protocol: 'https:',
+        search: `?demo=1&width=320&open=ZZ-102${extra ? `&state=${extra}` : ''}`,
+      },
+    })
+    await flush(3)
+    return panel
+  }
+  const ready = await demo('approve-ready')
+  const readyButton = approveButtonIn(ready.dom.content)
+  assert.ok(readyButton)
+  assert.equal(readyButton.textContent, 'Approve')
+  assert.equal(readyButton.hidden, false)
+  assert.equal(approveConfirmIn(ready.dom.content), null)
+
+  const confirm = await demo('approve-confirm')
+  const confirmNode = approveConfirmIn(confirm.dom.content)
+  assert.ok(confirmNode)
+  assert.equal(approveButtonIn(confirm.dom.content).hidden, true)
+  const confirmText = confirmNode.textContent
+  assert.match(confirmText, /Repository: example-site/)
+  assert.match(confirmText, /Ticket: ZZ-102, Fix the footer link/)
+  assert.match(confirmText, /Pull request: #43/)
+  assert.match(confirmText, /Commit: abcdef012345/)
+  assert.match(confirmText, /Open findings: 1/)
+  assert.match(confirmText, /Open comments: 2/)
+  assert.match(confirmText, /Size: 4 files changed, 31 lines added, 9 lines removed/)
+  assert.equal(confirm.requests.length, 0)
+
+  const off = await demo('approve-off')
+  assert.equal(approveButtonIn(off.dom.content), null)
+  assert.equal(
+    approveReasonIn(off.dom.content).textContent,
+    'Approving from the dashboard is off',
+  )
+  assert.equal(off.requests.length, 0)
 })
