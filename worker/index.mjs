@@ -1486,6 +1486,7 @@ export default function activate(orca, deps = {}) {
 
   orca.panels.handle('status.read', () => readStatus())
   orca.panels.handle('status.refresh', () => readStatus())
+  orca.panels.handle('status.cached', () => (state.readAt === null ? null : buildPayload()))
   orca.panels.handle('surface.read', (_input, context) => {
     const surface = context && context.panel && context.panel.surface
     return surface === 'editor' ? 'editor' : 'panel'

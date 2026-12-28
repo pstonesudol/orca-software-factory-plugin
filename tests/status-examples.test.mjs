@@ -147,13 +147,28 @@ test('every copied status example shapes and renders in the panel', async (t) =>
       const stateMessages = elements(dom.content).filter((node) => hasClass(node, 'state-message'))
       assert.equal(stateMessages.length, 0, `${name} renders no state message box`)
 
-      const nav = elements(dom.content).find(
-        (node) => node.tagName === 'NAV' && node.getAttribute('aria-label') === 'Factory line',
+      const capacity = elements(dom.content).find((node) => hasClass(node, 'capacity'))
+      assert.ok(capacity, `${name} renders the places bar`)
+      assert.equal(capacity.getAttribute('role'), 'img')
+      assert.equal(
+        elements(dom.content).some((node) => node.tagName === 'OL' && hasClass(node, 'steps')),
+        false,
+        `${name} renders no old step boxes`,
       )
-      assert.ok(nav, `${name} renders the factory line nav`)
 
       for (const claim of shaped.claims) {
         assert.ok(claim.issue, `${name} shaped claim has an issue key`)
+        const finished =
+          claim.needsOwner !== true &&
+          (claim.status === 'done' || claim.stage === 'done' || claim.stage === 'released')
+        if (finished) {
+          assert.equal(
+            cardByKey(dom.content, claim.issue),
+            undefined,
+            `${name} keeps finished claim ${claim.issue} out of the active columns`,
+          )
+          continue
+        }
         assert.ok(cardByKey(dom.content, claim.issue), `${name} shows a card for ${claim.issue}`)
       }
     })

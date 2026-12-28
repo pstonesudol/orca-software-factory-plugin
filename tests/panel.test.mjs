@@ -194,6 +194,7 @@ async function startPanel(options = {}) {
   const hostCalls = []
   const documentGets = []
   const surfaceRequests = []
+  const cachedRequests = []
   const tabRequests = []
   const sessionsRequests = []
   const sessionOpenRequests = []
@@ -260,6 +261,17 @@ async function startPanel(options = {}) {
                 return Promise.resolve(options.surfaceResult)
               }
               return Promise.resolve(options.surface ?? 'panel')
+            }
+            if (method === 'status.cached') {
+              cachedRequests.push({ method, args, options: requestOptions })
+              if (!Object.prototype.hasOwnProperty.call(options, 'cachedPayload')) {
+                return Promise.resolve(null)
+              }
+              if (options.cachedPayload === 'PENDING') return new Promise(function () {})
+              if (options.cachedPayload instanceof Error) {
+                return Promise.reject(options.cachedPayload)
+              }
+              return Promise.resolve(options.cachedPayload)
             }
             if (method === 'tab.open') {
               tabRequests.push({ method, args, options: requestOptions })
@@ -372,6 +384,7 @@ async function startPanel(options = {}) {
             const next = payloads.length > 1 ? payloads.shift() : payloads[0]
             if (next === 'PENDING') return new Promise(function () {})
             if (next instanceof Error) return Promise.reject(next)
+            if (next && typeof next.then === 'function') return next
             return Promise.resolve(next)
           },
           on: function (name, handler) {
@@ -442,6 +455,7 @@ async function startPanel(options = {}) {
     hostCalls,
     documentGets,
     surfaceRequests,
+    cachedRequests,
     tabRequests,
     sessionsRequests,
     sessionOpenRequests,
@@ -488,22 +502,67 @@ function cardByKey(content, key) {
   })
 }
 
-function navSteps(content) {
-  const nav = elements(content).find((node) => node.tagName === 'NAV')
-  assert.ok(nav, 'factory line nav is present')
-  assert.equal(nav.getAttribute('aria-label'), 'Factory line')
-  return elements(nav)
-    .filter((node) => node.tagName === 'LI')
-    .map((item) => {
-      const nameNode = elements(item).find((node) => hasClass(node, 'step-name'))
-      const countNode = elements(item).find((node) => hasClass(node, 'step-count'))
-      const keysNode = elements(item).find((node) => hasClass(node, 'step-keys'))
-      return {
-        name: nameNode ? nameNode.textContent : '',
-        count: countNode ? Number(countNode.textContent) : NaN,
-        keys: keysNode ? keysNode.textContent : '',
-      }
-    })
+function accessibleText(node) {
+  if (node.nodeType === 3) return node.textContent
+  if (node.hidden) return ''
+  if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return ''
+  return node.childNodes.map(accessibleText).join('')
+}
+
+function accessibleName(node) {
+  const text = accessibleText(node).replace(/\s+/g, ' ').trim()
+  return text || node.getAttribute('title') || ''
+}
+
+function zeroBadges(content) {
+  return elements(content).filter(
+    (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+  )
+}
+
+function capacityNode(content) {
+  return elements(content).find((node) => hasClass(node, 'capacity'))
+}
+
+function capacityInfo(content) {
+  const node = capacityNode(content)
+  assert.ok(node, 'places bar is present')
+  const filled = elements(node).filter((child) => hasClass(child, 'capacity-slot-filled'))
+  const empty = elements(node).filter((child) => hasClass(child, 'capacity-slot-empty'))
+  const used = elements(node).find((child) => hasClass(child, 'capacity-used'))
+  const free = elements(node).find((child) => hasClass(child, 'capacity-free'))
+  const unknown = elements(node).find((child) => hasClass(child, 'capacity-unknown'))
+  return {
+    node,
+    ariaLabel: node.getAttribute('aria-label'),
+    filled: filled.length,
+    empty: empty.length,
+    used: used ? used.textContent : null,
+    free: free ? free.textContent : null,
+    unknown: unknown ? unknown.textContent : null,
+    proportional: elements(node).filter((child) => hasClass(child, 'capacity-bar-proportional')).length,
+    fill: elements(node).find((child) => hasClass(child, 'capacity-fill')) || null,
+  }
+}
+
+function listSection(content, key) {
+  return elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group') && hasClass(node, 'group-' + key),
+  )
+}
+
+function listSectionCount(content, key) {
+  const section = listSection(content, key)
+  assert.ok(section, `list section ${key} is present`)
+  const badge = elements(section).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(badge, `list section ${key} has a count badge`)
+  return Number(badge.textContent)
+}
+
+function listSectionKeys(content, key) {
+  const section = listSection(content, key)
+  if (!section) return []
+  return cardsIn(section).map((card) => card.getAttribute('data-ticket-key'))
 }
 
 function relativeLuminance(hex) {
@@ -649,11 +708,23 @@ test('every shaper stage maps to one of the seven factory line steps or to none'
 test('groups render in the fixed order, hide empty groups, and collapse Done', async () => {
   const snapshot = baseSnapshot({
     claims: [
-      claim({ issue: 'N-1', status: 'needs-you-decision', stage: 'awaiting-approval' }),
-      claim({ issue: 'S-1', status: 'at-risk', stage: 'review' }),
-      claim({ issue: 'W-1', status: 'working', stage: 'dev' }),
-      claim({ issue: 'T-1', status: 'waiting-reviews', stage: 'review' }),
-      claim({ issue: 'D-1', status: 'done', stage: 'done', worker: { role: null, live: false, model: null } }),
+      claim({
+        issue: 'N-1',
+        status: 'needs-you-decision',
+        stage: 'awaiting-approval',
+        needsOwner: true,
+      }),
+      claim({ issue: 'P-1', status: 'working', stage: 'architect' }),
+      claim({ issue: 'B-1', status: 'working', stage: 'dev' }),
+      claim({ issue: 'C-1', status: 'at-risk', stage: 'review' }),
+      claim({ issue: 'M-1', status: 'merging', stage: 'merging' }),
+      claim({ issue: 'U-1', status: 'working', stage: 'mystery' }),
+      claim({
+        issue: 'D-1',
+        status: 'done',
+        stage: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
     ],
   })
   const first = await startPanel({ payload: okPayload(snapshot) })
@@ -669,17 +740,20 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
     const heading = elements(node).find((child) => child.tagName === 'H2')
     return heading.textContent
   })
-  assert.deepEqual(labels, ['Needs you', 'Stuck or at risk', 'Working', 'Waiting', 'Done'])
+  assert.deepEqual(labels, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other', 'Done'])
   const headings = elements(first.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Merge line', 'Needs you', 'Stuck or at risk', 'Working', 'Waiting'])
+  assert.deepEqual(headings, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other'])
   const details = elements(first.dom.content).filter((node) => node.tagName === 'DETAILS')
   assert.equal(details.length, 1)
   const summary = elements(details[0]).find((node) => node.tagName === 'SUMMARY')
   assert.equal(summary.textContent, 'Done 1')
+  assert.equal(summary.getAttribute('data-focus-id'), 'summary|done')
   assert.equal(details[0].open, false)
   assert.equal(details[0].hasAttribute('open'), false)
+  assert.ok(cardByKey(details[0], 'D-1'))
+  assert.equal(cardByKey(first.dom.content, 'D-1'), cardByKey(details[0], 'D-1'))
 
   const onlyWorking = await startPanel({
     payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'W-1' })] })),
@@ -687,10 +761,17 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   const sections = elements(onlyWorking.dom.content).filter(
     (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
   )
-  assert.equal(sections.length, 1)
-  assert.equal(elements(sections[0]).find((node) => node.tagName === 'H2').textContent, 'Working')
+  assert.deepEqual(
+    sections.map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
+    ['Building', 'Merging'],
+  )
+  const emptyNote = elements(onlyWorking.dom.content).find((node) =>
+    hasClass(node, 'empty-columns-note'),
+  )
+  assert.ok(emptyNote)
+  assert.equal(emptyNote.textContent, 'Nothing in Needs you, Planning or Checking')
   assert.equal(elements(onlyWorking.dom.content).filter((node) => node.tagName === 'DETAILS').length, 0)
-  for (const hiddenKey of ['needs-you', 'stuck', 'waiting', 'done']) {
+  for (const hiddenKey of ['needs-you', 'planning', 'checking', 'done']) {
     assert.equal(
       elements(onlyWorking.dom.content).some((node) => hasClass(node, 'group-' + hiddenKey)),
       false,
@@ -791,7 +872,7 @@ test('repository filter narrows the line and the list and falls back to all', as
   assert.equal(panel.dom.filterRow.hidden, false)
   assert.deepEqual(
     select.options.map((option) => option.textContent),
-    ['All repositories', 'Alpha Repo', 'Beta Repo'],
+    ['All projects', 'Alpha Repo', 'Beta Repo'],
   )
   assert.deepEqual(
     select.options.map((option) => option.value),
@@ -812,17 +893,17 @@ test('repository filter narrows the line and the list and falls back to all', as
   assert.doesNotMatch(panel.dom.content.textContent, /QQ-1/)
   assert.match(
     panel.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
-  assert.equal(navSteps(panel.dom.content).find((step) => step.name === 'QA Validator').keys, 'BB-1')
-  assert.equal(navSteps(panel.dom.content).find((step) => step.name === 'Developer').keys, '')
+  assert.deepEqual(listSectionKeys(panel.dom.content, 'checking'), ['BB-1'])
+  assert.equal(listSection(panel.dom.content, 'building'), undefined)
 
   select.value = ''
   select.dispatchEvent('change')
   assert.match(panel.dom.content.textContent, /AA-1/)
   assert.match(panel.dom.content.textContent, /BB-1/)
   assert.match(panel.dom.content.textContent, /QQ-1/)
-  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the project filter/)
 
   select.value = 'vanished-repo'
   select.dispatchEvent('change')
@@ -864,13 +945,13 @@ test('a matched claim in another repository counts as hidden under a repository 
   assert.doesNotMatch(panel.dom.content.textContent, /BB-1/)
   assert.match(
     panel.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
 
   select.value = 'beta'
   select.dispatchEvent('change')
   assert.match(panel.dom.content.textContent, /BB-1/)
-  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the project filter/)
 })
 
 test('an owner queue item whose only claim is done or released in another repository counts once as hidden', async () => {
@@ -914,7 +995,7 @@ test('an owner queue item whose only claim is done or released in another reposi
     assert.doesNotMatch(panel.dom.content.textContent, /Beta decision/)
     assert.match(
       panel.dom.content.textContent,
-      /1 owner queue item is hidden by the repository filter\./,
+      /1 owner queue item is hidden by the project filter\./,
     )
     assert.doesNotMatch(panel.dom.content.textContent, /2 owner queue items/)
   }
@@ -952,7 +1033,7 @@ test('two owner queue entries for one issue with a claim in another repository c
   assert.doesNotMatch(panel.dom.content.textContent, /Beta decision|Beta approval/)
   assert.match(
     panel.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
   assert.doesNotMatch(panel.dom.content.textContent, /2 owner queue items are hidden/)
 })
@@ -975,7 +1056,7 @@ test('an owner queue item without a usable issue is hidden under a filter and sh
     const select = panel.dom.select
     assert.equal(cardsIn(panel.dom.content).length, 1)
     assert.match(panel.dom.content.textContent, /Unkeyed queue item/)
-    assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+    assert.doesNotMatch(panel.dom.content.textContent, /hidden by the project filter/)
 
     select.value = 'beta'
     select.dispatchEvent('change')
@@ -983,12 +1064,12 @@ test('an owner queue item without a usable issue is hidden under a filter and sh
     assert.doesNotMatch(panel.dom.content.textContent, /Unkeyed queue item/)
     assert.match(
       panel.dom.content.textContent,
-      /1 owner queue item is hidden by the repository filter\./,
+      /1 owner queue item is hidden by the project filter\./,
     )
   }
 })
 
-test('hidden items note and Nothing active in this repository appear together', async () => {
+test('hidden items note and Nothing active in this project appear together', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
@@ -1007,10 +1088,10 @@ test('hidden items note and Nothing active in this repository appear together', 
   const select = panel.dom.select
   select.value = 'beta'
   select.dispatchEvent('change')
-  assert.match(panel.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(panel.dom.notices.textContent, /Nothing active in this project\./)
   assert.match(
     panel.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
   assert.equal(cardsIn(panel.dom.content).length, 0)
   assert.doesNotMatch(panel.dom.content.textContent, /AA-1/)
@@ -1029,7 +1110,8 @@ test('an unreadable owner queue says so while readable claims still show tickets
     ownerQueue: null,
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(panel.dom.statusLine.textContent, 'Incomplete, updated just now')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.match(panel.dom.content.textContent, /Owner queue is unavailable/)
   assert.doesNotMatch(panel.dom.content.textContent, /Tickets unavailable/)
   assert.ok(cardByKey(panel.dom.content, 'AA-1'))
@@ -1052,10 +1134,56 @@ test('an unreadable owner queue says so while readable claims still show tickets
   })
   assert.match(unreadable.dom.content.textContent, /Tickets unavailable/)
   assert.match(unreadable.dom.content.textContent, /Owner queue is unavailable/)
-  assert.equal(unreadable.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(unreadable.dom.statusLine.textContent, 'Incomplete, updated just now')
 })
 
-test('factory line has seven steps with keys and counts, and finished or unknown stages sit nowhere', async () => {
+test('the narrow list treats unreadable claims and owner queue as unknown, not empty or zero', async () => {
+  const claimsUnreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: [] })),
+  })
+  assert.match(claimsUnreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(claimsUnreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(claimsUnreadable.dom.content.textContent, /Nothing in /)
+  assert.equal(zeroBadges(claimsUnreadable.dom.content).length, 0)
+
+  const claimsUnreadableWithNotes = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: null,
+        ownerQueue: [],
+        ownerNeeds: { state: 'ok', count: 0, countKnown: true, byIssue: {}, unlinked: [] },
+      }),
+    ),
+  })
+  assert.doesNotMatch(claimsUnreadableWithNotes.dom.content.textContent, /Nothing in /)
+  const needsSection = listSection(claimsUnreadableWithNotes.dom.content, 'needs-you')
+  assert.ok(needsSection)
+  assert.equal(
+    elements(needsSection).some((node) => hasClass(node, 'count-badge')),
+    false,
+    'the Needs you heading shows no zero badge while claims are unreadable',
+  )
+  assert.equal(zeroBadges(claimsUnreadableWithNotes.dom.content).length, 0)
+
+  const ownerQueueUnreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: [], ownerQueue: null })),
+  })
+  assert.match(ownerQueueUnreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(ownerQueueUnreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(ownerQueueUnreadable.dom.content.textContent, /Nothing in Needs you/)
+  assert.doesNotMatch(ownerQueueUnreadable.dom.content.textContent, /Nothing in [^.]*\bNeeds you\b/)
+  assert.equal(zeroBadges(ownerQueueUnreadable.dom.content).length, 0)
+
+  const bothUnreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: null })),
+  })
+  assert.match(bothUnreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.match(bothUnreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(bothUnreadable.dom.content.textContent, /Nothing in /)
+  assert.equal(zeroBadges(bothUnreadable.dom.content).length, 0)
+})
+
+test('places bar shows used and free places in words and matches the status bar', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', stage: 'dev', status: 'working' }),
@@ -1075,25 +1203,183 @@ test('factory line has seven steps with keys and counts, and finished or unknown
       },
     ],
   })
+  const snapshotWithLimits = baseSnapshot({
+    limits: {
+      slots: 7,
+      slotsUsed: 3,
+      held: 0,
+      maxHeld: 2,
+      stageTimeoutMinutes: 240,
+      ciWaitMaxMinutes: 60,
+      maxAttempts: 3,
+    },
+    claims: [
+      claim({ issue: 'AA-1', stage: 'dev', status: 'working' }),
+      claim({ issue: 'AA-2', stage: 'qa', status: 'working' }),
+      claim({ issue: 'AA-3', stage: 'merging', status: 'merging' }),
+      claim({ issue: 'AA-4', stage: 'done', status: 'done' }),
+    ],
+  })
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startPanel({ payload: okPayload(snapshotWithLimits), now })
+  const capacity = capacityInfo(panel.dom.content)
+  assert.equal(capacity.used, '3 of 7 places in use')
+  assert.equal(capacity.free, '4 free')
+  assert.equal(capacity.ariaLabel, '3 of 7 places in use, 4 free')
+  assert.equal(capacity.filled, 3)
+  assert.equal(capacity.empty, 4)
+  const statusText = statusBarItemFor(okPayload(snapshotWithLimits), now).text
+  assert.match(statusText, /3\/7/)
+  assert.match(capacity.used, new RegExp(statusText.match(/(\d+)\/(\d+)/)[1] + ' of ' + statusText.match(/(\d+)\/(\d+)/)[2]))
+  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'OL'), false)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'step')), false)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'step-name')), false)
+
+  const unusable = await startPanel({
+    payload: okPayload(baseSnapshot({ limits: { slots: 'many', slotsUsed: 1 } })),
+    now,
+  })
+  const unknown = capacityInfo(unusable.dom.content)
+  assert.equal(unknown.unknown, 'Places in use are unknown')
+  assert.equal(unknown.ariaLabel, 'Places in use are unknown')
+  assert.equal(unknown.filled, 0)
+  assert.equal(unknown.empty, 0)
+  assert.equal(unknown.used, null)
+  assert.doesNotMatch(statusBarItemFor(okPayload(baseSnapshot({ limits: { slots: 'many', slotsUsed: 1 } })), now).text, /\d/)
+
+  const many = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        limits: { slots: 60, slotsUsed: 30, held: 0, maxHeld: 2, stageTimeoutMinutes: 240, ciWaitMaxMinutes: 60, maxAttempts: 3 },
+        claims: [claim({ issue: 'AA-1' })],
+      }),
+    ),
+    now,
+  })
+  const proportional = capacityInfo(many.dom.content)
+  assert.equal(proportional.proportional, 1)
+  assert.equal(proportional.filled, 0)
+  assert.equal(proportional.fill.getAttribute('style') === null, true)
+  assert.equal(proportional.fill.style.getPropertyValue('width'), '50%')
+
+  const overLimits = baseSnapshot({
+    limits: {
+      slots: 3,
+      slotsUsed: 5,
+      held: 0,
+      maxHeld: 2,
+      stageTimeoutMinutes: 240,
+      ciWaitMaxMinutes: 60,
+      maxAttempts: 3,
+    },
+    claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })],
+  })
+  const overPanel = await startPanel({ payload: okPayload(overLimits), now })
+  const overCapacity = capacityInfo(overPanel.dom.content)
+  assert.equal(overCapacity.used, '5 of 3 places in use')
+  assert.equal(overCapacity.free, '0 free')
+  assert.equal(overCapacity.ariaLabel, '5 of 3 places in use, 0 free')
+  assert.equal(overCapacity.filled, 3)
+  assert.equal(overCapacity.empty, 0)
+  const overStatusText = statusBarItemFor(okPayload(overLimits), now).text
+  assert.match(overStatusText, /5\/3/)
+  const overMatch = overStatusText.match(/(\d+)\/(\d+)/)
+  assert.equal(overCapacity.used, overMatch[1] + ' of ' + overMatch[2] + ' places in use')
+})
+
+test('finished tickets sit in the Done group while unknown stages and queue entries stay in Other', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', stage: 'dev', status: 'working' }),
+      claim({ issue: 'AA-5', stage: 'done', status: 'done', worker: { role: null, live: false, model: null } }),
+      claim({ issue: 'AA-6', stage: 'mystery-stage', status: 'working' }),
+    ],
+    ownerQueue: [
+      {
+        type: 'approve-merge',
+        issue: 'QQ-9',
+        title: 'Queue only ticket',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/QQ-9',
+      },
+    ],
+  })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  const steps = navSteps(panel.dom.content)
-  assert.deepEqual(
-    steps.map((step) => step.name),
-    ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer', 'Merging', 'You'],
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
   )
-  assert.deepEqual(
-    steps.map((step) => step.count),
-    [0, 0, 2, 0, 1, 1, 0],
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, false)
+  assert.ok(cardByKey(doneDetails, 'AA-5'))
+  assert.equal(cardByKey(panel.dom.content, 'AA-5'), cardByKey(doneDetails, 'AA-5'))
+  const activeSections = elements(panel.dom.content).filter(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
   )
-  assert.deepEqual(
-    steps.map((step) => step.keys),
-    ['', '', 'AA-1, AA-2', '', 'AA-4', 'AA-3', ''],
-  )
-  const nav = elements(panel.dom.content).find((node) => node.tagName === 'NAV')
-  assert.doesNotMatch(nav.textContent, /AA-5/)
-  assert.doesNotMatch(nav.textContent, /AA-6/)
-  assert.doesNotMatch(nav.textContent, /QQ-9/)
+  for (const section of activeSections) {
+    assert.equal(cardByKey(section, 'AA-5'), undefined)
+  }
+  assert.ok(cardByKey(panel.dom.content, 'AA-6'))
   assert.ok(cardByKey(panel.dom.content, 'QQ-9'))
+  assert.deepEqual(
+    activeSections.map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
+    ['Building', 'Merging', 'Other'],
+  )
+})
+
+test('the wide tab keeps a finished ticket reachable through its merge line card and out of active columns otherwise', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished merge line ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+        pr: {
+          number: 12,
+          url: 'https://github.com/example-org/alpha/pull/12',
+          state: 'merged',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'DONE-2',
+        title: 'Finished plain ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    features: ['ticket-detail', 'merge-line'],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'DONE-1',
+        repository: 'alpha',
+        pr: 12,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.equal(cardByKey(wide.dom.content, 'DONE-2'), undefined)
+  const merging = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(merging)
+  const doneCard = cardByKey(merging, 'DONE-1')
+  assert.ok(doneCard)
+  const title = elements(doneCard).find(
+    (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+  )
+  assert.ok(title)
+  title.click()
+  const details = detailsIn(wide.dom.content)
+  assert.ok(details)
+  assert.match(details.textContent, /Finished merge line ticket/)
+  assert.match(details.textContent, /Open pull request #12/)
 })
 
 test('approved tickets in the merge line count under Merging and never under You', async () => {
@@ -1126,25 +1412,20 @@ test('approved tickets in the merge line count under Merging and never under You
   })
   const now = Date.parse('2026-02-01T12:00:00Z')
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  const steps = navSteps(panel.dom.content)
-  const youBox = steps.find((step) => step.name === 'You')
-  const mergingBox = steps.find((step) => step.name === 'Merging')
-  assert.equal(youBox.count, 0)
-  assert.equal(youBox.keys, '')
-  assert.equal(mergingBox.count, 3)
-  assert.equal(mergingBox.keys, 'MQ-1, MQ-2, MQ-3')
+  assert.equal(listSectionCount(panel.dom.content, 'merging'), 3)
+  assert.deepEqual(listSectionKeys(panel.dom.content, 'merging'), ['MQ-1', 'MQ-2', 'MQ-3'])
+  assert.equal(listSection(panel.dom.content, 'needs-you'), undefined)
   for (const key of ['MQ-1', 'MQ-2', 'MQ-3']) {
     const card = cardByKey(panel.dom.content, key)
     assert.ok(card, `card for ${key}`)
     const meta = elements(card).find((node) => hasClass(node, 'meta'))
-    assert.ok(meta, `meta for ${key}`)
-    assert.doesNotMatch(meta.textContent, /You/)
+    assert.ok(meta, `project for ${key}`)
+    assert.equal(meta.textContent, 'alpha')
   }
   const statusText = statusBarItemFor(okPayload(snapshot), now).text
   const match = statusText.match(/(\d+) needs? you/)
   assert.ok(match, `status bar count in ${statusText}`)
-  assert.equal(Number(match[1]), youBox.count)
-  assert.equal(youBox.count, 0)
+  assert.equal(Number(match[1]), 0)
 })
 
 test('owner claims count under You even in the merge queue or after the factory gave up', async () => {
@@ -1161,15 +1442,11 @@ test('owner claims count under You even in the merge queue or after the factory 
     ownerQueue: [],
   })
   const queuedPanel = await startPanel({ payload: okPayload(queuedOwner) })
-  const queuedSteps = navSteps(queuedPanel.dom.content)
-  const queuedYou = queuedSteps.find((step) => step.name === 'You')
-  const queuedMerging = queuedSteps.find((step) => step.name === 'Merging')
-  assert.equal(queuedYou.count, 1)
-  assert.equal(queuedYou.keys, 'OWN-1')
-  assert.equal(queuedMerging.count, 0)
-  assert.equal(queuedMerging.keys, '')
+  assert.equal(listSectionCount(queuedPanel.dom.content, 'needs-you'), 1)
+  assert.deepEqual(listSectionKeys(queuedPanel.dom.content, 'needs-you'), ['OWN-1'])
+  assert.deepEqual(listSectionKeys(queuedPanel.dom.content, 'merging'), [])
   const queuedStatus = statusBarItemFor(okPayload(queuedOwner), now).text
-  assert.equal(Number(queuedStatus.match(/(\d+) needs? you/)[1]), queuedYou.count)
+  assert.equal(Number(queuedStatus.match(/(\d+) needs? you/)[1]), 1)
 
   const gaveUp = baseSnapshot({
     claims: [
@@ -1183,15 +1460,11 @@ test('owner claims count under You even in the merge queue or after the factory 
     ownerQueue: [],
   })
   const gaveUpPanel = await startPanel({ payload: okPayload(gaveUp) })
-  const gaveUpSteps = navSteps(gaveUpPanel.dom.content)
-  const gaveUpYou = gaveUpSteps.find((step) => step.name === 'You')
-  const gaveUpDeveloper = gaveUpSteps.find((step) => step.name === 'Developer')
-  assert.equal(gaveUpYou.count, 1)
-  assert.equal(gaveUpYou.keys, 'OWN-2')
-  assert.equal(gaveUpDeveloper.count, 0)
-  assert.equal(gaveUpDeveloper.keys, '')
+  assert.equal(listSectionCount(gaveUpPanel.dom.content, 'needs-you'), 1)
+  assert.deepEqual(listSectionKeys(gaveUpPanel.dom.content, 'needs-you'), ['OWN-2'])
+  assert.equal(listSection(gaveUpPanel.dom.content, 'building'), undefined)
   const gaveUpStatus = statusBarItemFor(okPayload(gaveUp), now).text
-  assert.equal(Number(gaveUpStatus.match(/(\d+) needs? you/)[1]), gaveUpYou.count)
+  assert.equal(Number(gaveUpStatus.match(/(\d+) needs? you/)[1]), 1)
 })
 
 test('a released or stage-less claim that needs the owner counts under You and agrees with the status bar', async () => {
@@ -1208,16 +1481,14 @@ test('a released or stage-less claim that needs the owner counts under You and a
     ownerQueue: [],
   })
   const releasedPanel = await startPanel({ payload: okPayload(releasedOwner) })
-  const releasedSteps = navSteps(releasedPanel.dom.content)
-  const releasedYou = releasedSteps.find((step) => step.name === 'You')
-  assert.equal(releasedYou.count, 1)
-  assert.equal(releasedYou.keys, 'REL-1')
+  assert.equal(listSectionCount(releasedPanel.dom.content, 'needs-you'), 1)
+  assert.deepEqual(listSectionKeys(releasedPanel.dom.content, 'needs-you'), ['REL-1'])
   const releasedCard = cardByKey(releasedPanel.dom.content, 'REL-1')
   assert.ok(releasedCard)
-  const releasedMeta = elements(releasedCard).find((node) => hasClass(node, 'meta'))
-  assert.match(releasedMeta.textContent, /You/)
+  assert.match(releasedCard.textContent, /Stopped, needs you/)
+  assert.doesNotMatch(releasedCard.textContent, /Needs the owner/)
   const releasedStatus = statusBarItemFor(okPayload(releasedOwner), now).text
-  assert.equal(Number(releasedStatus.match(/(\d+) needs? you/)[1]), releasedYou.count)
+  assert.equal(Number(releasedStatus.match(/(\d+) needs? you/)[1]), 1)
 
   const unknownOwner = baseSnapshot({
     claims: [
@@ -1237,12 +1508,13 @@ test('a released or stage-less claim that needs the owner counts under You and a
     ownerQueue: [],
   })
   const unknownPanel = await startPanel({ payload: okPayload(unknownOwner) })
-  const unknownSteps = navSteps(unknownPanel.dom.content)
-  const unknownYou = unknownSteps.find((step) => step.name === 'You')
-  assert.equal(unknownYou.count, 2)
-  assert.equal(unknownYou.keys, 'UNK-OWN-1, NOSTAGE-OWN-1')
+  assert.equal(listSectionCount(unknownPanel.dom.content, 'needs-you'), 2)
+  assert.deepEqual(listSectionKeys(unknownPanel.dom.content, 'needs-you'), [
+    'UNK-OWN-1',
+    'NOSTAGE-OWN-1',
+  ])
   const unknownStatus = statusBarItemFor(okPayload(unknownOwner), now).text
-  assert.equal(Number(unknownStatus.match(/(\d+) needs? you/)[1]), unknownYou.count)
+  assert.equal(Number(unknownStatus.match(/(\d+) needs? you/)[1]), 2)
 })
 
 test('details end an approved merging claim without a worker at Merging and an owner approval at You', async () => {
@@ -1320,15 +1592,11 @@ test('an owner queue item that moves an approved claim keeps Merging on its card
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const steps = navSteps(panel.dom.content)
-  const youBox = steps.find((step) => step.name === 'You')
-  const mergingBox = steps.find((step) => step.name === 'Merging')
-  assert.equal(youBox.count, 0)
-  assert.equal(youBox.keys, '')
-  assert.equal(mergingBox.count, 2)
-  assert.equal(mergingBox.keys, 'OM-1, OM-2')
+  assert.equal(listSectionCount(panel.dom.content, 'merging'), 2)
+  assert.deepEqual(listSectionKeys(panel.dom.content, 'merging'), ['OM-1', 'OM-2'])
+  assert.equal(listSection(panel.dom.content, 'needs-you'), undefined)
   const statusText = statusBarItemFor(okPayload(snapshot), now).text
-  assert.equal(Number(statusText.match(/(\d+) needs? you/)[1]), youBox.count)
+  assert.equal(Number(statusText.match(/(\d+) needs? you/)[1]), 0)
   const currentRoleLabel = () => {
     const details = detailsIn(panel.dom.content)
     assert.ok(details)
@@ -1342,8 +1610,8 @@ test('an owner queue item that moves an approved claim keeps Merging on its card
     const card = cardByKey(panel.dom.content, key)
     assert.ok(card, `card for ${key}`)
     const meta = elements(card).find((node) => hasClass(node, 'meta'))
-    assert.match(meta.textContent, /Merging/)
-    assert.doesNotMatch(meta.textContent, /You/)
+    assert.ok(meta)
+    assert.equal(meta.textContent, 'alpha')
     titleButtonIn(panel.dom.content, key).click()
     assert.equal(currentRoleLabel(), 'Merging')
     backButtonIn(panel.dom.content).click()
@@ -1507,12 +1775,10 @@ test('a handover says Handing over and that the role is starting, and a stuck ti
   )
   assert.ok(shaped)
   const panel = await startPanel({ payload: okPayload(shaped) })
-  const workingSection = elements(panel.dom.content).find((node) =>
-    hasClass(node, 'group-working'),
-  )
-  assert.ok(workingSection, 'Working group is present')
-  const handoverCard = cardByKey(workingSection, 'HO-1')
-  assert.ok(handoverCard, 'handover card is in the Working group')
+  const buildingSection = listSection(panel.dom.content, 'building')
+  assert.ok(buildingSection, 'Building section is present')
+  const handoverCard = cardByKey(buildingSection, 'HO-1')
+  assert.ok(handoverCard, 'handover card is in the Building section')
   const handoverWord = elements(handoverCard).find((node) => hasClass(node, 'status-word'))
   assert.equal(handoverWord.textContent, 'Handing over')
   const handoverRoleLines = elements(handoverCard)
@@ -1520,10 +1786,8 @@ test('a handover says Handing over and that the role is starting, and a stuck ti
     .map((node) => node.textContent)
   assert.deepEqual(handoverRoleLines, ['Developer is starting'])
 
-  const stuckSection = elements(panel.dom.content).find((node) => hasClass(node, 'group-stuck'))
-  assert.ok(stuckSection, 'Stuck group is present')
-  const stuckCard = cardByKey(stuckSection, 'STK-1')
-  assert.ok(stuckCard, 'stuck card is in the Stuck or at risk group')
+  const stuckCard = cardByKey(buildingSection, 'STK-1')
+  assert.ok(stuckCard, 'stuck card is in the Building section')
   const stuckWord = elements(stuckCard).find((node) => hasClass(node, 'status-word'))
   assert.equal(stuckWord.textContent, 'Stuck')
 })
@@ -1601,6 +1865,7 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     const card = cardByKey(panel.dom.content, key)
     assert.ok(card, `card for ${key}`)
     const word = elements(card).find((node) => hasClass(node, 'status-word'))
+    if (!word) return null
     return {
       owner: hasClass(word, 'tone-owner'),
       alert: hasClass(word, 'tone-alert'),
@@ -1622,11 +1887,24 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     assert.equal(toneFor(key).alert, true)
     assert.equal(toneFor(key).text, key === 'UNK-1' ? 'Unknown' : key === 'STK-1' ? 'Stuck' : 'At risk')
   }
-  for (const key of ['WRK-1', 'MRG-1', 'WAI-1', 'DON-1']) {
-    assert.equal(toneFor(key).owner, false)
-    assert.equal(toneFor(key).alert, false)
-    assert.ok(toneFor(key).text.length > 0)
-  }
+  assert.equal(toneFor('WRK-1'), null, 'Working inside Building is dropped')
+  assert.equal(toneFor('MRG-1'), null, 'Merging inside Merging is dropped')
+  assert.deepEqual(toneFor('WAI-1'), {
+    owner: false,
+    alert: false,
+    text: 'Waiting for review',
+  })
+  assert.deepEqual(toneFor('DON-1'), {
+    owner: false,
+    alert: false,
+    text: 'Done',
+  })
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, false)
+  assert.ok(cardByKey(doneDetails, 'DON-1'))
   const headings = elements(panel.dom.content).filter((node) => node.tagName === 'H2')
   for (const heading of headings) {
     const owner = hasClass(heading, 'tone-owner')
@@ -1634,14 +1912,14 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     if (heading.textContent === 'Needs you') {
       assert.equal(owner, true)
       assert.equal(alert, false)
-    } else if (heading.textContent === 'Stuck or at risk') {
-      assert.equal(alert, true)
-      assert.equal(owner, false)
     } else {
       assert.equal(owner, false)
       assert.equal(alert, false)
     }
   }
+  const needsYouCard = cardByKey(panel.dom.content, 'OWN-1')
+  assert.equal(hasClass(needsYouCard, 'card-needs-you'), true)
+  assert.match(styleSource, /\.card\.card-needs-you\s*\{[^}]*border-color:\s*var\(--sf-warn\)/s)
 
   const blocks = Array.from(styleSource.matchAll(/([^{}]+)\{([^{}]*)\}/g)).map((match) => ({
     selector: match[1].trim(),
@@ -1701,7 +1979,7 @@ test('released claims sit in Done and requeued claims carry a word without orang
   const headings = elements(panel.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Merge line', 'Waiting'])
+  assert.deepEqual(headings, ['Merging', 'Other'])
   const requeuedCard = cardByKey(panel.dom.content, 'REQ-1')
   assert.ok(requeuedCard)
   const requeuedWord = elements(requeuedCard).find((node) => hasClass(node, 'status-word'))
@@ -2113,7 +2391,7 @@ test('unavailable claims, stale last good snapshots, and failed first reads rend
     payload: okPayload(baseSnapshot({ claims: null })),
   })
   assert.match(unavailable.dom.content.textContent, /Tickets unavailable/)
-  assert.equal(unavailable.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(unavailable.dom.statusLine.textContent, 'Incomplete, updated just now')
 
   const good = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
   const stale = await startPanel({
@@ -2125,12 +2403,11 @@ test('unavailable claims, stale last good snapshots, and failed first reads rend
       lastGood: { snapshot: good, readAt: '2026-02-01T12:00:00Z' },
     },
   })
-  assert.equal(stale.dom.statusLine.textContent, 'Out of date')
+  assert.match(stale.dom.statusLine.textContent, /^Out of date, updated /)
   assert.equal(stale.dom.statusLine.getAttribute('data-state'), 'warning')
-  assert.match(stale.dom.lastUpdated.textContent, /^Last updated /)
   assert.doesNotMatch(stale.dom.content.textContent, /Last good read at/)
   assert.match(stale.dom.content.textContent, /AA-1/)
-  assert.ok(elements(stale.dom.content).some((node) => node.tagName === 'NAV'))
+  assert.ok(capacityNode(stale.dom.content))
 
   const failed = await startPanel({
     payload: {
@@ -2147,7 +2424,7 @@ test('unavailable claims, stale last good snapshots, and failed first reads rend
     failed.dom.notices.textContent,
     /Its status command was not found\. The factory may be missing or too old for this dashboard\./,
   )
-  assert.equal(elements(failed.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(capacityNode(failed.dom.content), undefined)
   assert.equal(cardsIn(failed.dom.content).length, 0)
 })
 
@@ -2177,7 +2454,7 @@ test('owner queue items with a null issue key are not collapsed into one', async
   assert.match(panel.dom.content.textContent, /Second invented queue item/)
 })
 
-test('an owner queue action moves its matching claim into Needs you without losing its step', async () => {
+test('an owner queue action shows its exact reason word without a generic owner kind and keeps its step column', async () => {
   const raw = baseSnapshot({
     claims: [
       claim({
@@ -2205,15 +2482,92 @@ test('an owner queue action moves its matching claim into Needs you without losi
   const headings = elements(panel.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Merge line', 'Needs you'])
+  assert.deepEqual(headings, ['Building', 'Merging'])
   const card = cardByKey(panel.dom.content, 'AA-55')
   assert.ok(card)
+  assert.deepEqual(cardsIn(panel.dom.content).map((item) => item.getAttribute('data-ticket-key')), ['AA-55'])
   const word = elements(card).find((node) => hasClass(node, 'status-word'))
+  assert.ok(word)
   assert.equal(word.textContent, 'Needs a decision')
   assert.equal(hasClass(word, 'tone-owner'), true)
-  assert.equal(cardsIn(panel.dom.content).length, 1)
-  const developer = navSteps(panel.dom.content).find((step) => step.name === 'Developer')
-  assert.equal(developer.keys, 'AA-55')
+  assert.deepEqual(
+    elements(card)
+      .filter((node) => hasClass(node, 'needs-kind'))
+      .map((node) => node.textContent),
+    [],
+  )
+  assert.doesNotMatch(card.textContent, /Needs the owner/)
+  assert.deepEqual(listSectionKeys(panel.dom.content, 'building'), ['AA-55'])
+})
+
+test('the exact owner queue reason words show on the card in the list and on the board', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DEC-1',
+        title: 'Invented decision ticket',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: false,
+      }),
+      claim({
+        issue: 'QDEC-2',
+        title: 'Invented owner decision ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+      claim({
+        issue: 'APR-1',
+        title: 'Invented approval ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'DEC-1',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+    ],
+  })
+  const expected = [
+    ['DEC-1', 'Needs a decision', []],
+    ['QDEC-2', 'Needs a decision', []],
+    ['APR-1', 'Approve the merge', ['Approval']],
+  ]
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface })
+    for (const [key, wordText, kindTexts] of expected) {
+      const card = cardByKey(page.dom.content, key)
+      assert.ok(card, `${surface} card ${key}`)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word'))
+        .map((node) => node.textContent)
+      assert.deepEqual(words, [wordText], `${surface} card ${key} shows the exact reason`)
+      assert.deepEqual(
+        elements(card)
+          .filter((node) => hasClass(node, 'needs-kind'))
+          .map((node) => node.textContent),
+        kindTexts,
+        `${surface} card ${key} shows only its exact reason and needed kinds`,
+      )
+      if (kindTexts.length === 0) {
+        assert.doesNotMatch(
+          card.textContent,
+          /Needs the owner/,
+          `${surface} card ${key} does not repeat Needs the owner`,
+        )
+      }
+    }
+  }
 })
 
 test('an unreadable claims list still renders readable owner queue actions', async () => {
@@ -2230,7 +2584,7 @@ test('an unreadable claims list still renders readable owner queue actions', asy
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(panel.dom.statusLine.textContent, 'Incomplete, updated just now')
   assert.match(panel.dom.content.textContent, /Tickets unavailable/)
   const card = cardByKey(panel.dom.content, 'Q-88')
   assert.ok(card)
@@ -2240,7 +2594,7 @@ test('an unreadable claims list still renders readable owner queue actions', asy
   const headings = elements(panel.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
-  assert.deepEqual(headings, ['Merge line', 'Needs you'])
+  assert.deepEqual(headings, ['Merging', 'Other'])
 })
 
 test('owner queue entries without a claim appear in Needs you with a word and no step', async () => {
@@ -2260,7 +2614,7 @@ test('owner queue entries without a claim appear in Needs you with a word and no
   const card = cardByKey(panel.dom.content, 'QQ-7')
   assert.ok(card)
   const heading = elements(panel.dom.content).find(
-    (node) => node.tagName === 'H2' && node.textContent === 'Needs you',
+    (node) => node.tagName === 'H2' && node.textContent === 'Other',
   )
   assert.ok(heading)
   assert.equal(
@@ -2271,10 +2625,7 @@ test('owner queue entries without a claim appear in Needs you with a word and no
     elements(card).find((node) => hasClass(node, 'role-line')).textContent,
     'No one is working on it',
   )
-  assert.deepEqual(
-    navSteps(panel.dom.content).map((step) => step.keys),
-    ['', '', '', '', '', '', ''],
-  )
+  assert.equal(capacityNode(panel.dom.content).getAttribute('aria-label'), '2 of 4 places in use, 2 free')
 })
 
 test('a shaped needs-human owner queue item shows a true word instead of Unknown', async () => {
@@ -2309,13 +2660,12 @@ test('a file URL falls back to the demo view without a worker', async () => {
   })
   assert.equal(panel.dom.demoBanner.hidden, false)
   assert.equal(panel.dom.refresh.disabled, true)
-  assert.equal(panel.dom.statusLine.textContent, 'Factory status is current.')
-  assert.match(panel.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
-  assert.doesNotMatch(panel.dom.lastUpdated.textContent, /ago\)$/)
+  assert.match(panel.dom.statusLine.textContent, /^Live, updated Jan 15, /)
+  assert.doesNotMatch(panel.dom.statusLine.textContent, /ago/)
   assert.equal(panel.dom.filterRow.hidden, false)
   assert.match(panel.dom.content.textContent, /ZZ-101/)
-  assert.match(panel.dom.content.textContent, /Stuck or at risk/)
-  assert.match(panel.dom.content.textContent, /Done \d/)
+  assert.match(panel.dom.content.textContent, /Needs you/)
+  assert.match(panel.dom.content.textContent, /Merging/)
 })
 
 function titleButtonIn(content, key) {
@@ -2408,14 +2758,19 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   assert.ok(buttonByText(urlOnly.dom.content, 'Open the wide tab'))
 })
 
-test('a surface.read request that never settles falls back to the side panel layout', async (t) => {
+test('a surface.read request that never settles keeps the side panel layout while status loads', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
   const panel = await startPanel({ payload: okPayload(snapshot), surfaceNever: true })
   assert.equal(panel.surfaceRequests.length, 1)
   assert.equal(panel.surfaceRequests[0].method, 'surface.read')
   assert.equal(panel.surfaceRequests[0].options.timeoutMs, 5000)
-  assert.equal(panel.requests.some((item) => item.method === 'status.read'), false)
+  assert.equal(panel.cachedRequests.length, 1)
+  assert.equal(panel.cachedRequests[0].options.timeoutMs, 2000)
+  assert.equal(panel.requests.filter((item) => item.method === 'status.read').length, 1)
+  assert.ok(titleButtonIn(panel.dom.content, 'AA-1'))
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
+  assert.ok(buttonByText(panel.dom.content, 'Open the wide tab'))
   t.mock.timers.tick(5000)
   await flush()
   assert.ok(titleButtonIn(panel.dom.content, 'AA-1'))
@@ -3629,9 +3984,10 @@ test('an unknown last update time is stale with truthful wording and never claim
   assert.equal(freshness.lastUpdateText, 'Last update time unknown')
   assert.equal(freshness.staleReason, 'The last update time is unknown.')
   assert.doesNotMatch(freshness.staleReason, /more than 10 minutes/)
+  assert.equal(freshness.signWord, 'Out of date')
+  assert.equal(freshness.signText, 'Out of date, last update time unknown')
   const panel = await startPanel({ payload, now })
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
-  assert.equal(panel.dom.lastUpdated.textContent, 'Last update time unknown')
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, last update time unknown')
   assert.match(
     panel.dom.notices.textContent,
     /Out of date\. The last update time is unknown\./,
@@ -3704,6 +4060,8 @@ test('failed sources are named by label, not-requested sources are never reporte
   assert.equal(failedFreshness.stale, false)
   assert.equal(failedFreshness.statusText, 'Factory status is incomplete.')
   assert.equal(failedFreshness.statusTone, 'warning')
+  assert.equal(failedFreshness.signWord, 'Incomplete')
+  assert.equal(failedFreshness.signText, 'Incomplete, updated just now')
 
   const missingFreshness = freshnessKit.freshnessFor(
     okPayload(baseSnapshot({ sources: null })),
@@ -3712,9 +4070,10 @@ test('failed sources are named by label, not-requested sources are never reporte
   assert.equal(missingFreshness.sourcesMissing, true)
   assert.deepEqual(missingFreshness.failedSources, [])
   assert.equal(missingFreshness.statusText, 'Factory status is incomplete.')
+  assert.equal(missingFreshness.signWord, 'Incomplete')
 
   const panel = await startPanel({ payload: okPayload(failedSnapshot), now })
-  assert.equal(panel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(panel.dom.statusLine.textContent, 'Incomplete, updated just now')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.notEqual(panel.dom.statusLine.getAttribute('data-state'), 'ok')
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
@@ -3726,7 +4085,7 @@ test('failed sources are named by label, not-requested sources are never reporte
     payload: okPayload(baseSnapshot({ sources: null })),
     now,
   })
-  assert.equal(missingPanel.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(missingPanel.dom.statusLine.textContent, 'Incomplete, updated just now')
   assert.match(missingPanel.dom.content.textContent, /Source information is missing\./)
 
   const notRequested = baseSnapshot({
@@ -3738,7 +4097,7 @@ test('failed sources are named by label, not-requested sources are never reporte
     ],
   })
   const cleanPanel = await startPanel({ payload: okPayload(notRequested), now })
-  assert.equal(cleanPanel.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(cleanPanel.dom.statusLine.textContent, 'Live, updated just now')
   assert.equal(cleanPanel.dom.statusLine.getAttribute('data-state'), 'ok')
   assert.doesNotMatch(cleanPanel.dom.document.body.textContent, /Could not read:|Some data is unavailable\./)
   assert.equal(elements(cleanPanel.dom.content).some((node) => hasClass(node, 'footer')), false)
@@ -3770,22 +4129,18 @@ test('stale data is marked at once, mutes the line and list, drops the active st
     now,
   })
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 5 minutes ago')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.notEqual(panel.dom.statusLine.getAttribute('data-state'), 'ok')
-  assert.equal(
-    panel.dom.lastUpdated.textContent,
-    freshnessKit.lastUpdateText('2026-02-01T12:00:00Z', now),
-  )
   const staleNotice = elements(panel.dom.notices).find((node) => hasClass(node, 'notice-stale'))
   assert.ok(staleNotice)
   assert.match(
     staleNotice.textContent,
     /Out of date\. The factory status read timed out\. Showing data from /,
   )
-  const nav = elements(panel.dom.content).find((node) => node.tagName === 'NAV')
-  assert.ok(nav)
-  assert.equal(hasClass(nav, 'muted'), true)
+  const capacity = capacityNode(panel.dom.content)
+  assert.ok(capacity)
+  assert.equal(hasClass(capacity, 'muted'), true)
   const list = elements(panel.dom.content).find(
     (node) => node.tagName === 'UL' && hasClass(node, 'tickets'),
   )
@@ -3813,7 +4168,7 @@ test('stale data is marked at once, mutes the line and list, drops the active st
   assert.ok(soFar)
   assert.match(soFar.textContent, /so far$/)
   assert.ok(backButtonIn(panel.dom.content))
-  assert.equal(panel.dom.lastUpdated.textContent, freshnessKit.lastUpdateText('2026-02-01T12:00:00Z', now))
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 5 minutes ago')
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
 })
 
@@ -3955,7 +4310,7 @@ test('notices respect the fixed order and the exclusions for not installed, old 
   )
   assert.equal(
     elements(notInstalledWithGood.dom.content).some(
-      (node) => node.tagName === 'NAV' && hasClass(node, 'muted'),
+      (node) => hasClass(node, 'capacity') && hasClass(node, 'muted'),
     ),
     true,
   )
@@ -3989,7 +4344,7 @@ test('not installed with no snapshot shows a dashed empty box with two lines and
     },
     now,
   })
-  assert.equal(panel.dom.lastUpdated.textContent, 'Last update time unknown')
+  assert.equal(panel.dom.statusLine.textContent, "The factory's status command was not found.")
   const boxes = elements(panel.dom.notices).filter((node) =>
     hasClass(node, 'notice-not-installed'),
   )
@@ -3999,7 +4354,7 @@ test('not installed with no snapshot shows a dashed empty box with two lines and
     'Factory not installed',
     'Its status command was not found. The factory may be missing or too old for this dashboard.',
   ])
-  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(capacityNode(panel.dom.content), undefined)
   assert.equal(cardsIn(panel.dom.content).length, 0)
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
   assert.match(styleSource, /\.notice-not-installed\s*\{[^}]*border:\s*1px dashed var\(--sf-border\)/s)
@@ -4017,7 +4372,7 @@ test('nothing active is neutral, needs readable lists, ignores done work, counts
   assert.match(idleNotices[0].textContent, /Nothing active/)
   assert.match(idleNotices[0].textContent, /The factory is on and has no work in progress\./)
   assert.equal(hasClass(idle.dom.document.body, 'stale-data'), false)
-  assert.equal(idle.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(idle.dom.statusLine.textContent, 'Live, updated just now')
 
   const doneOnly = baseSnapshot({
     claims: [
@@ -4038,7 +4393,7 @@ test('nothing active is neutral, needs readable lists, ignores done work, counts
   })
   const donePanel = await startPanel({ payload: okPayload(doneOnly), now })
   assert.match(donePanel.dom.notices.textContent, /Nothing active/)
-  assert.doesNotMatch(donePanel.dom.notices.textContent, /Nothing active in this repository/)
+  assert.doesNotMatch(donePanel.dom.notices.textContent, /Nothing active in this project/)
 
   const nullClaims = await startPanel({
     payload: okPayload(baseSnapshot({ claims: null, ownerQueue: [] })),
@@ -4046,7 +4401,7 @@ test('nothing active is neutral, needs readable lists, ignores done work, counts
   })
   assert.match(nullClaims.dom.content.textContent, /Tickets unavailable/)
   assert.doesNotMatch(nullClaims.dom.notices.textContent, /Nothing active/)
-  assert.equal(nullClaims.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.equal(nullClaims.dom.statusLine.textContent, 'Incomplete, updated just now')
 
   const queueOnly = await startPanel({
     payload: okPayload(
@@ -4098,7 +4453,7 @@ test('nothing active is neutral, needs readable lists, ignores done work, counts
   const hidden = await startPanel({ payload: okPayload(onlyAlphaActive), now })
   hidden.dom.select.value = 'beta'
   hidden.dom.select.dispatchEvent('change')
-  assert.match(hidden.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(hidden.dom.notices.textContent, /Nothing active in this project\./)
   assert.doesNotMatch(
     hidden.dom.notices.textContent,
     /The factory is on and has no work in progress\./,
@@ -4119,30 +4474,28 @@ test('a failed request to the worker keeps the last snapshot marked old and bare
   })
   assert.match(panel.dom.content.textContent, /AA-1/)
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), false)
-  const lastUpdatedBefore = panel.dom.lastUpdated.textContent
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
   panel.dom.refresh.click()
   await flush()
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated just now')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.match(
     panel.dom.notices.textContent,
     /Out of date\. Cannot reach the plugin worker\. Showing data from /,
   )
-  assert.equal(panel.dom.lastUpdated.textContent, lastUpdatedBefore)
   assert.match(panel.dom.content.textContent, /AA-1/)
   assert.equal(
     elements(panel.dom.content).some(
-      (node) => node.tagName === 'NAV' && hasClass(node, 'muted'),
+      (node) => hasClass(node, 'capacity') && hasClass(node, 'muted'),
     ),
     true,
   )
 
   const bare = await startPanel({ payload: new Error('worker down'), now })
-  assert.equal(bare.dom.lastUpdated.textContent, 'Last update time unknown')
   assert.equal(bare.dom.statusLine.textContent, 'Cannot reach the plugin worker.')
   assert.match(bare.dom.content.textContent, /Cannot reach the plugin worker\./)
-  assert.equal(elements(bare.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(capacityNode(bare.dom.content), undefined)
   assert.equal(hasClass(bare.dom.document.body, 'stale-data'), false)
 })
 
@@ -4170,13 +4523,9 @@ test('a failed read with no lastGood keeps the snapshot already on screen marked
   panel.dom.refresh.click()
   await flush()
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 2 minutes ago')
   assert.match(panel.dom.content.textContent, /Kept on screen/)
   assert.notEqual(panel.dom.content.textContent.trim(), 'The factory status read timed out.')
-  assert.equal(
-    panel.dom.lastUpdated.textContent,
-    freshnessKit.lastUpdateText('2026-02-01T11:58:00Z', now),
-  )
   assert.match(
     panel.dom.notices.textContent,
     /Out of date\. The factory status read timed out\. Showing data from /,
@@ -4214,7 +4563,6 @@ test('first load shows only Reading factory status and a refresh keeps the old m
   const first = await startPanel({ payload: 'PENDING', now })
   assert.equal(first.dom.content.textContent, 'Reading factory status...')
   assert.equal(first.dom.content.children.length, 1)
-  assert.equal(first.dom.lastUpdated.textContent, '')
   assert.equal(first.dom.statusLine.textContent, 'Reading factory status...')
   assert.equal(first.dom.notices.textContent, '')
 
@@ -4232,23 +4580,21 @@ test('first load shows only Reading factory status and a refresh keeps the old m
     ],
     now,
   })
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.match(panel.dom.statusLine.textContent, /^Out of date, updated /)
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
-  const headerBefore = panel.dom.lastUpdated.textContent
+  const headerBefore = panel.dom.statusLine.textContent
   const noticeBefore = panel.dom.notices.textContent
-  assert.match(headerBefore, /^Last updated /)
   panel.dom.refresh.click()
   await flush()
   assert.equal(panel.dom.refresh.disabled, true)
-  assert.equal(panel.dom.lastUpdated.textContent, headerBefore)
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(panel.dom.statusLine.textContent, headerBefore)
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
   assert.equal(panel.dom.notices.textContent, noticeBefore)
   assert.doesNotMatch(panel.dom.content.textContent, /Reading factory status\.\.\./)
   assert.match(panel.dom.content.textContent, /AA-1/)
 })
 
-test('the age timer updates only header, status, notices and stale marking while keeping content nodes, open groups and focus', async () => {
+test('the age timer updates only the header, status, notices and stale marking while keeping content nodes and focus', async () => {
   let now = Date.parse('2026-02-01T12:00:00Z')
   const intervals = []
   const snapshot = baseSnapshot({
@@ -4286,15 +4632,12 @@ test('the age timer updates only header, status, notices and stale marking while
   workingTitle.focus()
   assert.equal(panel.dom.document.activeElement, workingTitle)
   const contentChildrenBefore = panel.dom.content.children.slice()
-  const headerBefore = panel.dom.lastUpdated.textContent
-  assert.doesNotMatch(headerBefore, /11 min ago/)
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
 
   now += 11 * 60 * 1000
   intervals[0].fn()
-  assert.notEqual(panel.dom.lastUpdated.textContent, headerBefore)
-  assert.match(panel.dom.lastUpdated.textContent, /11 min ago/)
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 11 minutes ago')
   assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.match(
     panel.dom.notices.textContent,
@@ -4323,14 +4666,22 @@ test('the role=status line is written only when its text or state changes across
       return 1
     },
   })
-  assert.equal(panel.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'ok')
+  const liveRegion = elements(panel.dom.statusLine).find(
+    (node) => node.getAttribute('role') === 'status',
+  )
+  assert.ok(liveRegion)
+  assert.equal(liveRegion.textContent, 'Live')
+  assert.equal(panel.dom.statusAge.textContent, ', updated just now')
+  assert.equal(panel.dom.statusAge.parentNode, panel.dom.statusLine)
+  assert.doesNotMatch(liveRegion.textContent, /updated|minute|ago/)
   const descriptor = Object.getOwnPropertyDescriptor(
-    Object.getPrototypeOf(panel.dom.statusLine),
+    Object.getPrototypeOf(liveRegion),
     'textContent',
   )
   let writes = 0
-  Object.defineProperty(panel.dom.statusLine, 'textContent', {
+  Object.defineProperty(liveRegion, 'textContent', {
     configurable: true,
     get: function () {
       return descriptor.get.call(this)
@@ -4340,18 +4691,23 @@ test('the role=status line is written only when its text or state changes across
       descriptor.set.call(this, value)
     },
   })
-  now += 30 * 1000
+  now += 60 * 1000
   intervals[0].fn()
   assert.equal(writes, 0)
-  assert.equal(panel.dom.statusLine.textContent, 'Factory status is current.')
-  now += 11 * 60 * 1000
+  assert.equal(liveRegion.textContent, 'Live')
+  assert.equal(panel.dom.statusAge.textContent, ', updated 1 minute ago')
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated 1 minute ago')
+  now = Date.parse('2026-02-01T12:11:10Z')
   intervals[0].fn()
   assert.equal(writes, 1)
-  assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+  assert.equal(liveRegion.textContent, 'Out of date')
+  assert.equal(panel.dom.statusAge.textContent, ', updated 11 minutes ago')
+  assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 11 minutes ago')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
-  now += 30 * 1000
+  now = Date.parse('2026-02-01T12:11:40Z')
   intervals[0].fn()
   assert.equal(writes, 1)
+  assert.equal(liveRegion.textContent, 'Out of date')
 })
 
 test('both side panel and wide tab show the same header, notices and stale marking', async () => {
@@ -4366,8 +4722,7 @@ test('both side panel and wide tab show the same header, notices and stale marki
   }
   for (const surface of ['panel', 'editor']) {
     const panel = await startPanel({ payload, surface, now })
-    assert.match(panel.dom.lastUpdated.textContent, /^Last updated /)
-    assert.equal(panel.dom.statusLine.textContent, 'Out of date')
+    assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 5 minutes ago')
     assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
     assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
     assert.match(
@@ -4375,9 +4730,9 @@ test('both side panel and wide tab show the same header, notices and stale marki
       /Out of date\. The factory status read timed out\. Showing data from /,
     )
     assert.match(panel.dom.content.textContent, /AA-1/)
-    const nav = elements(panel.dom.content).find((node) => node.tagName === 'NAV')
-    assert.ok(nav)
-    assert.equal(hasClass(nav, 'muted'), true)
+    const capacity = capacityNode(panel.dom.content)
+    assert.ok(capacity)
+    assert.equal(hasClass(capacity, 'muted'), true)
     assert.equal(
       elements(panel.dom.content).some((node) => hasClass(node, 'wide-layout')),
       surface === 'editor',
@@ -4392,20 +4747,19 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
   })
   assert.equal(stale.dom.demoBanner.hidden, false)
   assert.equal(stale.dom.refresh.disabled, true)
-  assert.equal(stale.dom.statusLine.textContent, 'Out of date')
+  assert.match(stale.dom.statusLine.textContent, /^Out of date, updated Jan 15, /)
   assert.equal(stale.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.equal(hasClass(stale.dom.document.body, 'stale-data'), true)
   assert.match(stale.dom.notices.textContent, /The factory status read timed out\./)
   assert.match(stale.dom.notices.textContent, /Showing data from Jan 15, /)
-  assert.match(stale.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
-  assert.doesNotMatch(stale.dom.lastUpdated.textContent, /ago\)$/)
+  assert.doesNotMatch(stale.dom.statusLine.textContent, /ago/)
   assert.match(stale.dom.content.textContent, /ZZ-101/)
 
   const sourceFailed = await startPanel({
     noOrca: true,
     location: { protocol: 'https:', search: '?demo=1&state=source-failed' },
   })
-  assert.equal(sourceFailed.dom.statusLine.textContent, 'Factory status is incomplete.')
+  assert.match(sourceFailed.dom.statusLine.textContent, /^Incomplete, updated Jan 15, /)
   assert.equal(sourceFailed.dom.statusLine.getAttribute('data-state'), 'warning')
   assert.equal(hasClass(sourceFailed.dom.document.body, 'stale-data'), false)
   assert.match(sourceFailed.dom.content.textContent, /Could not read: Factory files, Orca\./)
@@ -4416,7 +4770,7 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
     noOrca: true,
     location: { protocol: 'https:', search: '?demo=1&state=off' },
   })
-  assert.equal(off.dom.statusLine.textContent, 'Factory status is current.')
+  assert.match(off.dom.statusLine.textContent, /^Live, updated Jan 15, /)
   assert.equal(elements(off.dom.notices).some((node) => hasClass(node, 'notice-off')), true)
   assert.match(off.dom.notices.textContent, /Factory is off/)
   assert.match(off.dom.notices.textContent, /It will not start new work\./)
@@ -4427,7 +4781,7 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
     noOrca: true,
     location: { protocol: 'https:', search: '?demo=1&state=not-installed' },
   })
-  assert.equal(notInstalled.dom.lastUpdated.textContent, 'Last update time unknown')
+  assert.equal(notInstalled.dom.statusLine.textContent, "The factory's status command was not found.")
   assert.equal(
     elements(notInstalled.dom.notices).some((node) =>
       hasClass(node, 'notice-not-installed'),
@@ -4439,7 +4793,7 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
     notInstalled.dom.notices.textContent,
     /Its status command was not found\. The factory may be missing or too old for this dashboard\./,
   )
-  assert.equal(elements(notInstalled.dom.content).some((node) => node.tagName === 'NAV'), false)
+  assert.equal(capacityNode(notInstalled.dom.content), undefined)
   assert.equal(cardsIn(notInstalled.dom.content).length, 0)
   assert.equal(hasClass(notInstalled.dom.document.body, 'stale-data'), false)
 
@@ -4463,9 +4817,8 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
     noOrca: true,
     location: { protocol: 'https:', search: '?demo=1' },
   })
-  assert.equal(demo.dom.statusLine.textContent, 'Factory status is current.')
-  assert.match(demo.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
-  assert.doesNotMatch(demo.dom.lastUpdated.textContent, /ago\)$/)
+  assert.match(demo.dom.statusLine.textContent, /^Live, updated Jan 15, /)
+  assert.doesNotMatch(demo.dom.statusLine.textContent, /ago/)
   assert.equal(hasClass(demo.dom.document.body, 'stale-data'), false)
   assert.match(demo.dom.content.textContent, /ZZ-101/)
 
@@ -4497,7 +4850,7 @@ test('demo variants show stale, source failed, off, not installed, nothing activ
     true,
   )
   assert.equal(hasClass(wideStale.dom.document.body, 'stale-data'), true)
-  assert.match(wideStale.dom.lastUpdated.textContent, /^Last updated Jan 15, /)
+  assert.match(wideStale.dom.statusLine.textContent, /^Out of date, updated Jan 15, /)
 })
 
 test('demo parameters pick a theme, open a ticket and cap the panel width', async () => {
@@ -4513,6 +4866,7 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   assert.equal(hasClass(tokyoHtml, 'light'), true)
   assert.equal(hasClass(tokyoHtml, 'dark'), false)
   assert.equal(tokyo.dom.document.body.style.getPropertyValue('max-width'), '320px')
+  assert.equal(tokyo.dom.document.body.style.getPropertyValue('width'), '320px')
   const details = detailsIn(tokyo.dom.content)
   assert.ok(details, 'open opens the named ticket details')
   assert.equal(details.getAttribute('data-ticket'), 'ZZ-101')
@@ -4527,6 +4881,18 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   assert.equal(defaultsHtml.getAttribute('data-demo-theme'), 'orca')
   assert.equal(hasClass(defaultsHtml, 'light'), true)
   assert.equal(defaults.dom.document.body.style.getPropertyValue('max-width'), '')
+  assert.equal(defaults.dom.document.body.style.getPropertyValue('width'), '')
+
+  const wide = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&width=1280' },
+  })
+  assert.equal(
+    elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')),
+    true,
+  )
+  assert.equal(wide.dom.document.body.style.getPropertyValue('max-width'), '1280px')
+  assert.equal(wide.dom.document.body.style.getPropertyValue('width'), '1280px')
 
   const unknown = await startPanel({
     noOrca: true,
@@ -4534,6 +4900,7 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   })
   assert.equal(unknown.dom.document.documentElement.getAttribute('data-demo-theme'), 'orca')
   assert.equal(unknown.dom.document.body.style.getPropertyValue('max-width'), '')
+  assert.equal(unknown.dom.document.body.style.getPropertyValue('width'), '')
   assert.equal(detailsIn(unknown.dom.content), undefined, 'an unknown demo open key opens no ticket')
   assert.match(unknown.dom.content.textContent, /ZZ-101/)
 })
@@ -4601,7 +4968,7 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   const headingRow = elements(section).find((node) => hasClass(node, 'group-heading-row'))
   assert.ok(headingRow)
   const heading = elements(headingRow).find((node) => node.tagName === 'H2')
-  assert.equal(heading.textContent, 'Working')
+  assert.equal(heading.textContent, 'Building')
   const badge = elements(headingRow).find((node) => hasClass(node, 'count-badge'))
   assert.ok(badge)
   assert.equal(badge.textContent, '1')
@@ -4613,13 +4980,23 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   const summaryBadge = elements(summary).find((node) => hasClass(node, 'count-badge'))
   assert.ok(summaryBadge)
   assert.equal(summaryBadge.textContent, '1')
-
+  const doneCard = cardByKey(details, 'AA-2')
+  assert.ok(doneCard)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'board')), false)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'list-pane')), false)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'details-pane')), false)
   const card = cardByKey(panel.dom.content, 'AA-1')
   assert.ok(card)
   assert.equal(hasClass(card.children[0], 'title'), true)
+  const metaRow = elements(card).find((node) => hasClass(node, 'card-meta-row'))
+  assert.ok(metaRow)
+  assert.equal(elements(metaRow).find((node) => hasClass(node, 'meta')).textContent, 'alpha')
+  const roleLine = elements(metaRow).find((node) => hasClass(node, 'role-line'))
+  assert.match(roleLine.textContent, /Developer/)
+  const roleDot = elements(roleLine).find((node) => hasClass(node, 'role-dot'))
+  assert.ok(roleDot)
+  assert.equal(roleDot.getAttribute('aria-hidden'), 'true')
+  assert.equal(elements(card).some((node) => hasClass(node, 'status-word')), false)
   const top = elements(card).find((node) => hasClass(node, 'card-top'))
   assert.ok(top)
   assert.equal(elements(top).some((node) => hasClass(node, 'title')), false)
@@ -4630,12 +5007,10 @@ test('group headings have count badges and ticket rows carry the compact Orca st
     styleSource,
     /button\.link::after\s*\{[^}]*content:\s*"\\2197"/s,
   )
-  assert.match(elements(top).find((node) => hasClass(node, 'meta')).textContent, /alpha/)
-  assert.equal(elements(top).find((node) => hasClass(node, 'status-word')).textContent, 'Working')
-  assert.match(elements(top).find((node) => hasClass(node, 'role-line')).textContent, /Developer/)
   assert.ok(
     elements(top).some((node) => node.tagName === 'BUTTON' && node.textContent === 'PR #7'),
   )
+  assert.doesNotMatch(card.textContent, /Developer is working on it.*Developer is working on it/)
 
   const restingTitle = titleButtonIn(panel.dom.content, 'AA-1')
   assert.equal(restingTitle.getAttribute('aria-current'), null)
@@ -4665,6 +5040,15 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   assert.ok(selectedMatch, 'selected card rule is present')
   assert.match(selectedMatch[1], /border-color:\s*var\(--sf-hover-text\)/)
   assert.match(selectedMatch[1], /box-shadow:\s*inset\s+\d+px\s+0\s+0\s+0\s+var\(--sf-hover-text\)/)
+  const needsYouHover = styleSource.match(
+    /\.card\.card-needs-you:hover,\s*\.card\.card-needs-you\.selected\s*\{([^}]*)\}/s,
+  )
+  assert.ok(needsYouHover, 'needs you cards restore the hover and selected border')
+  assert.match(needsYouHover[1], /border-color:\s*var\(--sf-hover-text\)/)
+  assert.ok(
+    needsYouHover.index > styleSource.indexOf('.card.card-needs-you {'),
+    'the needs you hover rule follows the needs you border rule',
+  )
   assert.match(styleSource, /\.card\.selected\s+\.title\s*\{[^}]*font-weight:\s*600/s)
   const ticketsBlock = tokenBlock(styleSource, '.tickets {')
   assert.match(ticketsBlock, /gap:\s*6px/)
@@ -4684,39 +5068,23 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   }
 })
 
-// The 48 pixel limit is for a one line title and one meta line. The title and
-// the card-top line can wrap at narrow widths, which makes a card taller.
-test('ticket card styles work out to at most 48 pixels high for a one line title and one meta line', () => {
-  const cardBlock = tokenBlock(styleSource, '.card {')
-  const padding = cardBlock.match(/padding:\s*(\d+)px\s+(\d+)px/)
-  assert.ok(padding, 'card padding is present')
-  const border = cardBlock.match(/border:\s*(\d+)px solid var\(--sf-border\)/)
-  assert.ok(border, 'card border is present')
+test('calm card rows use theme tokens, wrap long text and keep a compact gap', () => {
+  const metaBlock = tokenBlock(styleSource, '.card-meta-row {')
+  assert.match(metaBlock, /color:\s*var\(--sf-card-muted\)/)
+  assert.match(metaBlock, /font-size:\s*11px/)
+  const statusBlock = tokenBlock(styleSource, '.card-status-row {')
+  assert.match(statusBlock, /color:\s*var\(--sf-card-muted\)/)
+  const roleDotBlock = tokenBlock(styleSource, '.role-dot {')
+  assert.match(roleDotBlock, /background:\s*currentColor/)
+  assert.match(roleDotBlock, /border-radius:\s*var\(--sf-radius\)/)
   const titleBlock = tokenBlock(styleSource, '.card .title {')
-  const titleSize = Number(titleBlock.match(/font-size:\s*([\d.]+)px/)[1])
-  const titleLineHeight = Number(titleBlock.match(/line-height:\s*([\d.]+)/)[1])
-  const topBlock = tokenBlock(styleSource, '.card-top {')
-  const topSize = Number(topBlock.match(/font-size:\s*([\d.]+)px/)[1])
-  const topLineHeight = Number(topBlock.match(/line-height:\s*([\d.]+)/)[1])
-  const topMargin = Number(topBlock.match(/margin-top:\s*([\d.]+)px/)[1])
-  const cardHeight =
-    Number(padding[1]) * 2 +
-    Number(border[1]) * 2 +
-    titleSize * titleLineHeight +
-    topMargin +
-    topSize * topLineHeight
-  assert.ok(
-    cardHeight <= 48,
-    `worked out height for a one line title and one meta line ${cardHeight.toFixed(2)}px is at most 48px`,
-  )
+  assert.match(titleBlock, /overflow-wrap:\s*anywhere/)
+  assert.match(titleBlock, /color:\s*var\(--sf-card-text\)/)
   const ticketsBlock = tokenBlock(styleSource, '.tickets {')
-  const gap = Number(ticketsBlock.match(/gap:\s*([\d.]+)px/)[1])
-  assert.equal(gap, 6)
-  const eightCards = cardHeight * 8 + gap * 7
-  assert.ok(
-    200 + eightCards <= 720,
-    `eight cards take ${eightCards.toFixed(2)}px, fitting in 720px below a 200px start`,
-  )
+  assert.match(ticketsBlock, /gap:\s*6px/)
+  for (const block of [metaBlock, statusBlock, roleDotBlock, titleBlock]) {
+    assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}|font-family|border-radius:\s*[0-9]/)
+  }
 })
 
 function sessionsSectionText(content) {
@@ -5722,10 +6090,10 @@ test('board columns follow factory order and put every active ticket in exactly 
   assert.deepEqual(
     model.columns.map((column) => [column.key, column.title]),
     [
+      ['needs-you', 'Needs you'],
       ['planning', 'Planning'],
       ['building', 'Building'],
-      ['checking', 'Checking and fixing'],
-      ['needs-you', 'Needs you'],
+      ['checking', 'Checking'],
       ['merging', 'Merging'],
       ['other', 'Other'],
     ],
@@ -5929,7 +6297,7 @@ test('Needs you column follows the status bar when the panel infers owner need f
   assert.equal(placement['Q-ONLY'], 'other')
 })
 
-test('a queue entry without a claim that the status bar does not count stays in Other and says it needs the owner', async () => {
+test('a queue entry without a claim that the status bar does not count stays in Other and shows its exact reason', async () => {
   const now = Date.parse('2026-02-01T12:00:00Z')
   const snapshot = baseSnapshot({
     claims: [claim({ issue: 'B-1', stage: 'dev', status: 'working', needsOwner: false })],
@@ -5962,28 +6330,64 @@ test('a queue entry without a claim that the status bar does not count stays in 
     elements(needsYou).find((node) => hasClass(node, 'count-badge')).textContent,
     '0',
   )
-  assert.equal(elements(needsYou).some((node) => node.textContent === 'No tickets'), true)
+  assert.equal(hasClass(needsYou, 'board-column-empty'), true)
+  assert.equal(elements(needsYou).some((node) => node.textContent === 'No tickets'), false)
+  assert.equal(elements(needsYou).some((node) => node.textContent === 'Needs you'), true)
   const other = columns.find((column) => column.getAttribute('data-column') === 'other')
   assert.ok(other)
   assert.match(other.textContent, /Choose an invented option/)
   assert.match(other.textContent, /Approve an invented merge/)
-  for (const key of ['Q-1', 'Q-2']) {
+  for (const [key, reason] of [
+    ['Q-1', 'Needs a decision'],
+    ['Q-2', 'Approve the merge'],
+  ]) {
     const card = cardByKey(other, key)
     assert.ok(card, `queue card ${key} is in Other`)
     assert.equal(
+      elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+      reason,
+      `queue card ${key} shows its exact reason in words`,
+    )
+    assert.equal(
       elements(card).some((node) => node.textContent === 'Needs the owner'),
+      false,
+      `queue card ${key} does not repeat Needs the owner`,
+    )
+  }
+  const genericQueue = baseSnapshot({
+    claims: [],
+    ownerQueue: [
+      { type: 'needs-human', issue: 'Q-HUMAN', title: 'Generic queue ticket', since: null, url: null },
+      { type: null, issue: 'Q-NONE', title: 'Unnamed queue ticket', since: null, url: null },
+    ],
+  })
+  const genericWide = await startPanel({ payload: okPayload(genericQueue), surface: 'editor' })
+  const genericOther = boardColumns(genericWide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'other',
+  )
+  for (const key of ['Q-HUMAN', 'Q-NONE']) {
+    const card = cardByKey(genericOther, key)
+    assert.ok(card, `generic queue card ${key} is in Other`)
+    assert.equal(
+      elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+      'Needs you',
+    )
+    assert.equal(
+      elements(card).some(
+        (node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner',
+      ),
       true,
-      `queue card ${key} says in words that it needs the owner`,
+      `generic queue card ${key} still says Needs the owner`,
     )
   }
 })
 
 test('every claim status and owner queue combination keeps its board column, status word and note', async () => {
   const statusRows = [
-    { status: 'working', stage: 'dev', column: 'building', word: 'Working' },
+    { status: 'working', stage: 'dev', column: 'building', word: 'Working', dropped: true },
     { status: 'at-risk', stage: 'qa', column: 'checking', word: 'At risk' },
     { status: 'stuck', stage: 'dev', column: 'building', word: 'Stuck' },
-    { status: 'merging', stage: 'merging', column: 'merging', word: 'Merging' },
+    { status: 'merging', stage: 'merging', column: 'merging', word: 'Merging', dropped: true },
     { status: 'waiting-reviews', stage: 'review', column: 'checking', word: 'Waiting for review' },
     {
       status: 'waiting-other-work',
@@ -6031,6 +6435,47 @@ test('every claim status and owner queue combination keeps its board column, sta
           : row.status === 'done' && queueType === null
             ? null
             : row.column
+        const ownerStatus =
+          row.status === 'needs-you-approve-merge' ||
+          row.status === 'needs-you-decision' ||
+          row.status === 'needs-you-gave-up'
+        const queueWord =
+          queueType === 'decision'
+            ? 'Needs a decision'
+            : queueType === 'approve-merge'
+              ? 'Approve the merge'
+              : 'Needs you'
+        const repeatsColumn = (word) =>
+          (expectedColumn === 'building' && word === 'Working') ||
+          (expectedColumn === 'merging' && word === 'Merging')
+        const queueReason =
+          queueType === 'decision'
+            ? 'Needs a decision'
+            : queueType === 'approve-merge'
+              ? 'Approve the merge'
+              : null
+        let expectedWords
+        if (counted || ownerStatus) {
+          const words = [row.word]
+          if (queueReason !== null && words.indexOf(queueReason) === -1) words.push(queueReason)
+          expectedWords = expectedColumn === null ? [] : words
+        } else if (queueType === null) {
+          expectedWords =
+            expectedColumn === null || (row.dropped === true && expectedColumn === row.column)
+              ? []
+              : [row.word]
+        } else {
+          const words = [row.word, queueWord]
+          expectedWords = words.filter(
+            (word, index) => words.indexOf(word) === index && !repeatsColumn(word),
+          )
+        }
+        const hasExactReason = expectedWords.some(
+          (word) =>
+            word === 'Needs a decision' ||
+            word === 'Approve the merge' ||
+            word === 'Stopped, needs you',
+        )
         cases.push({
           key,
           claim: claim({
@@ -6045,8 +6490,10 @@ test('every claim status and owner queue combination keeps its board column, sta
               ? null
               : { type: queueType, issue: key, title: null, since: null, url: null },
           expectedColumn,
-          expectedWord: row.word,
-          expectedNote: !counted && (row.inferredOwner === true || queueType !== null),
+          expectedWords,
+          hasExactReason,
+          expectedNote:
+            !hasExactReason && !counted && (row.inferredOwner === true || queueType !== null),
         })
       }
     }
@@ -6063,8 +6510,10 @@ test('every claim status and owner queue combination keeps its board column, sta
       claim: null,
       queue: { type: item.type, issue: item.key, title: 'Invented queue ' + item.key, since: null, url: null },
       expectedColumn: 'other',
-      expectedWord: item.word,
-      expectedNote: true,
+      expectedWords: [item.word],
+      hasExactReason: item.word === 'Needs a decision' || item.word === 'Approve the merge',
+      expectedNote:
+        item.word !== 'Needs a decision' && item.word !== 'Approve the merge',
     })
   }
 
@@ -6102,18 +6551,25 @@ test('every claim status and owner queue combination keeps its board column, sta
     const modelEntry = modelTickets.get(item.key)
     assert.ok(modelEntry, `${item.key} is in the model columns`)
     assert.equal(modelEntry.column, item.expectedColumn, `${item.key} model column`)
-    assert.equal(modelEntry.ticket.word, item.expectedWord, `${item.key} model status word`)
     const found = rendered.get(item.key)
     assert.ok(found, `${item.key} appears on the board`)
     assert.equal(found.column, item.expectedColumn, `${item.key} column`)
     const words = elements(found.card).filter((node) => hasClass(node, 'status-word'))
     const mainWords = words.filter((node) => !hasClass(node, 'owner-note'))
-    assert.equal(mainWords.length, 1, `${item.key} has one status word`)
-    assert.equal(mainWords[0].textContent, item.expectedWord, `${item.key} status word`)
-    const notes = words.filter((node) => hasClass(node, 'owner-note'))
-    assert.equal(notes.length, item.expectedNote ? 1 : 0, `${item.key} owner note presence`)
+    assert.deepEqual(
+      mainWords.map((node) => node.textContent),
+      item.expectedWords,
+      `${item.key} status words`,
+    )
+    const ownerTexts = elements(found.card).filter(
+      (node) =>
+        (hasClass(node, 'owner-note') || hasClass(node, 'needs-kind')) &&
+        node.textContent === 'Needs the owner',
+    )
     if (item.expectedNote) {
-      assert.equal(notes[0].textContent, 'Needs the owner', `${item.key} owner note text`)
+      assert.equal(ownerTexts.length, 1, `${item.key} says Needs the owner once`)
+    } else if (item.hasExactReason) {
+      assert.equal(ownerTexts.length, 0, `${item.key} shows its exact owner reason without Needs the owner`)
     }
   }
   assert.equal(rendered.size, cases.filter((item) => item.expectedColumn !== null).length)
@@ -6162,9 +6618,15 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   const mainWords = words.filter((node) => !hasClass(node, 'owner-note'))
   assert.equal(mainWords.length, 1)
   assert.equal(mainWords[0].textContent, 'Stopped, needs you')
-  const notes = words.filter((node) => hasClass(node, 'owner-note'))
-  assert.equal(notes.length, 1)
-  assert.equal(notes[0].textContent, 'Needs the owner')
+  assert.equal(
+    elements(card).filter(
+      (node) =>
+        (hasClass(node, 'owner-note') || hasClass(node, 'needs-kind')) &&
+        node.textContent === 'Needs the owner',
+    ).length,
+    0,
+    'Stopped, needs you is the exact owner reason so Needs the owner is not repeated',
+  )
   const renderedNeedsYou = columns.find(
     (column) => column.getAttribute('data-column') === 'needs-you',
   )
@@ -6173,30 +6635,28 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
     elements(renderedNeedsYou).find((node) => hasClass(node, 'count-badge')).textContent,
     '0',
   )
+  assert.equal(hasClass(renderedNeedsYou, 'board-column-empty'), true)
   assert.equal(
     elements(renderedNeedsYou).some((node) => node.textContent === 'No tickets'),
-    true,
+    false,
   )
   assert.equal(
     columns.some((column) => column.getAttribute('data-column') === 'other'),
     false,
   )
-  const youStep = navSteps(wide.dom.content).find((step) => step.name === 'You')
-  assert.equal(youStep.count, 1)
-  assert.equal(youStep.keys, 'NO-OWNER')
+  assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'step')), false)
 
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
   assert.equal(boardIn(panel.dom.content), undefined)
-  const listNeedsYou = elements(panel.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
-  )
-  assert.ok(listNeedsYou)
-  const listCard = cardByKey(listNeedsYou, 'NO-OWNER')
+  assert.equal(listSection(panel.dom.content, 'needs-you'), undefined)
+  const listBuilding = listSection(panel.dom.content, 'building')
+  assert.ok(listBuilding)
+  const listCard = cardByKey(listBuilding, 'NO-OWNER')
   assert.ok(listCard)
-  assert.equal(elements(listCard).some((node) => hasClass(node, 'owner-note')), false)
   const listWords = elements(listCard).filter((node) => hasClass(node, 'status-word'))
   assert.equal(listWords.length, 1)
   assert.equal(listWords[0].textContent, 'Stopped, needs you')
+  assert.equal(elements(listCard).some((node) => node.textContent === 'Needs the owner'), false)
 
   resizePanelWidth(panel, 700)
   const panelBuilding = boardColumns(panel.dom.content).find(
@@ -6205,12 +6665,12 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   assert.ok(panelBuilding)
   const panelCard = cardByKey(panelBuilding, 'NO-OWNER')
   assert.ok(panelCard)
-  assert.equal(elements(panelCard).some((node) => node.textContent === 'Needs the owner'), true)
+  assert.equal(elements(panelCard).some((node) => node.textContent === 'Needs the owner'), false)
 
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(
     readme,
-    /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
+    /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and, when that word is not already an exact owner reason, the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
   )
 })
 
@@ -6303,30 +6763,40 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
   assert.equal(boardIn(panel.dom.content), undefined)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'owner-note')), false)
   const words = {}
+  const expectedWords = {
+    'SP-STUCK': ['Stuck', 'Needs you'],
+    'SP-INFERRED': ['Needs a decision'],
+    'Q-ONLY': ['Needs a decision'],
+  }
+  const expectedKinds = {
+    'SP-STUCK': ['Needs the owner'],
+    'SP-INFERRED': [],
+    'Q-ONLY': [],
+  }
   for (const key of ['SP-STUCK', 'SP-INFERRED', 'Q-ONLY']) {
     const card = cardByKey(panel.dom.content, key)
     assert.ok(card, `panel card for ${key}`)
     const statusWords = elements(card).filter((node) => hasClass(node, 'status-word'))
-    assert.equal(statusWords.length, 1, `panel card ${key} has one status word`)
-    words[key] = statusWords[0].textContent
+    assert.deepEqual(
+      statusWords.map((node) => node.textContent),
+      expectedWords[key],
+      `panel card ${key} keeps its state word and owner word`,
+    )
+    words[key] = statusWords.map((node) => node.textContent)
     assert.deepEqual(
       elements(card)
         .filter((node) => hasClass(node, 'needs-kind'))
         .map((node) => node.textContent),
-      ['Needs the owner'],
-      `panel card ${key} uses the neutral owner kind`,
+      expectedKinds[key],
+      `panel card ${key} keeps Needs the owner only without an exact reason`,
     )
   }
-  assert.deepEqual(words, {
-    'SP-STUCK': 'Needs you',
-    'SP-INFERRED': 'Needs a decision',
-    'Q-ONLY': 'Needs a decision',
-  })
+  assert.deepEqual(words, expectedWords)
   assert.deepEqual(
     elements(panel.dom.content)
       .filter((node) => node.tagName === 'H2')
       .map((node) => node.textContent),
-    ['Merge line', 'Needs you'],
+    ['Building', 'Merging', 'Other'],
   )
 
   const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
@@ -6340,11 +6810,15 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     elements(stuckCard)
       .filter((node) => hasClass(node, 'status-word'))
       .map((node) => node.textContent),
-    ['Stuck', 'Needs the owner'],
+    ['Stuck', 'Needs you'],
+  )
+  assert.equal(
+    elements(stuckCard).some((node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner'),
+    true,
   )
 })
 
-test('wide tab renders board columns with headings, counts, empty column text and no drag attributes', async () => {
+test('wide tab renders board columns in order with slim empty strips and no drag attributes', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({
@@ -6364,7 +6838,7 @@ test('wide tab renders board columns with headings, counts, empty column text an
   const columns = boardColumns(wide.dom.content)
   assert.deepEqual(
     columns.map((column) => column.getAttribute('data-column')),
-    ['planning', 'building', 'checking', 'needs-you', 'merging'],
+    ['needs-you', 'planning', 'building', 'checking', 'merging'],
   )
   for (const column of columns) {
     const heading = elements(column).find((node) => node.tagName === 'H2' && hasClass(node, 'column-heading'))
@@ -6372,15 +6846,24 @@ test('wide tab renders board columns with headings, counts, empty column text an
     const badge = elements(column).find((node) => hasClass(node, 'count-badge'))
     assert.ok(badge, 'column has a count badge')
     assert.equal(badge.textContent, heading.textContent === 'Building' ? '1' : '0')
+    const hasMessage = column.getAttribute('data-column') === 'merging'
+    assert.equal(
+      hasClass(column, 'board-column-empty'),
+      heading.textContent !== 'Building' && !hasMessage,
+    )
+    assert.equal(heading.getAttribute('tabindex'), '-1')
+    assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|' + column.getAttribute('data-column'))
   }
   const building = columns.find((column) => column.getAttribute('data-column') === 'building')
   const planning = columns.find((column) => column.getAttribute('data-column') === 'planning')
   assert.match(building.textContent, /A building invented ticket/)
-  assert.equal(elements(planning).some((node) => node.textContent === 'No tickets'), true)
-  assert.equal(
-    elements(planning).some((node) => hasClass(node, 'column-empty') && node.textContent === 'No tickets'),
-    true,
+  assert.equal(elements(planning).some((node) => node.textContent === 'No tickets'), false)
+  assert.equal(elements(planning).some((node) => node.textContent === 'Planning'), true)
+  assert.match(
+    tokenBlock(styleSource, '.board-column-empty .column-heading-row {'),
+    /writing-mode:\s*vertical-rl/,
   )
+
   assert.equal(
     elements(wide.dom.content).some((node) => node.getAttribute('data-column') === 'other'),
     false,
@@ -6590,7 +7073,7 @@ test('board shows repository filter, hidden owner queue note, out of date, off, 
   assert.deepEqual(boardKeys(filtered.dom.content), ['AA-1'])
   assert.match(
     filtered.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
 
   const staleSnapshot = baseSnapshot({
@@ -6669,11 +7152,18 @@ test('board shows repository filter, hidden owner queue note, out of date, off, 
   const idleBoard = boardIn(nothingActive.dom.content)
   assert.ok(idleBoard)
   assert.equal(cardsIn(nothingActive.dom.content).length, 0)
-  assert.equal(
-    elements(idleBoard).filter((node) => hasClass(node, 'column-empty')).length,
-    5,
-    'all five named columns say No tickets',
+  const idleColumns = boardColumns(nothingActive.dom.content)
+  assert.deepEqual(
+    idleColumns.map((column) => column.getAttribute('data-column')),
+    ['needs-you', 'planning', 'building', 'checking', 'merging'],
   )
+  assert.equal(
+    idleColumns.filter((column) => hasClass(column, 'board-column-empty')).length,
+    4,
+    'the four truly empty columns are slim strips',
+  )
+  assert.match(idleColumns[4].textContent, /Nothing is merging/)
+  assert.doesNotMatch(nothingActive.dom.content.textContent, /No tickets/)
 })
 
 test('demo unknown-stage state puts an invented claim in the Other column', async () => {
@@ -6690,7 +7180,9 @@ test('demo unknown-stage state puts an invented claim in the Other column', asyn
 
 function mergeLineSection(content) {
   return elements(content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'merge-line'),
+    (node) =>
+      node.tagName === 'SECTION' &&
+      (hasClass(node, 'merge-line') || hasClass(node, 'group-merging')),
   )
 }
 
@@ -6918,7 +7410,7 @@ test('mergeWaitingText counts from waitingSince to generatedAt and never invents
   )
 })
 
-test('side panel renders the merge line section with repository groups, places, words, links and waiting times', async () => {
+test('side panel draws the merge line as cards in the Merging section with places, words, links and waiting times', async () => {
   const snapshot = mergeLineSnapshot({
     claims: [
       claim({
@@ -6963,24 +7455,12 @@ test('side panel renders the merge line section with repository groups, places, 
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  const section = mergeLineSection(panel.dom.content)
+  const section = listSection(panel.dom.content, 'merging')
   assert.ok(section)
-  assert.equal(section.hasAttribute('data-merge-line'), true)
-  const heading = elements(section).find((node) => node.tagName === 'H2')
-  assert.equal(heading.textContent, 'Merge line')
+  assert.equal(elements(section).find((node) => node.tagName === 'H2').textContent, 'Merging')
   assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '3')
-  assert.match(
-    section.textContent,
-    /Waiting time is counted from when the change was ready for approval\./,
-  )
   assert.equal(elements(section).some((node) => hasClass(node, 'merge-line-message')), false)
-  const repoHeadings = elements(section)
-    .filter((node) => node.tagName === 'H3' && hasClass(node, 'merge-line-repo'))
-    .map((node) => [node.textContent, node.getAttribute('data-merge-line-repo')])
-  assert.deepEqual(repoHeadings, [
-    ['alpha', 'alpha'],
-    ['beta', 'beta'],
-  ])
+  assert.equal(elements(section).some((node) => node.tagName === 'H3'), false)
   const cards = mergeLineCards(section)
   assert.equal(cards.length, 3)
   assert.deepEqual(
@@ -6988,11 +7468,12 @@ test('side panel renders the merge line section with repository groups, places, 
       elements(card).find((node) => hasClass(node, 'place')).textContent,
       elements(card).find((node) => hasClass(node, 'status-word')).textContent,
       elements(card).find((node) => hasClass(node, 'waiting')).textContent,
+      elements(card).find((node) => hasClass(node, 'meta')).textContent,
     ]),
     [
-      ['Place 1 of 2', 'Merging now', 'waiting 2 h'],
-      ['Place 2 of 2', 'Waiting', 'waiting 1 h'],
-      ['Place 1 of 1', 'Merging now', 'Waiting time unknown'],
+      ['Place 1 of 2', 'Merging now', 'waiting 2 h', 'alpha'],
+      ['Place 2 of 2', 'Waiting for review', 'waiting 1 h', 'alpha'],
+      ['Place 1 of 1', 'Merging now', 'Waiting time unknown', 'beta'],
     ],
   )
   const firstWaiting = elements(cards[0]).find((node) => hasClass(node, 'waiting'))
@@ -7021,7 +7502,7 @@ test('side panel renders the merge line section with repository groups, places, 
   const empty = await startPanel({
     payload: okPayload(baseSnapshot({ features: ['merge-line'], mergeLine: [] })),
   })
-  const emptySection = mergeLineSection(empty.dom.content)
+  const emptySection = listSection(empty.dom.content, 'merging')
   assert.equal(elements(emptySection).find((node) => hasClass(node, 'count-badge')).textContent, '0')
   const emptyMessage = elements(emptySection).find((node) => hasClass(node, 'merge-line-message'))
   assert.ok(emptyMessage)
@@ -7038,7 +7519,7 @@ test('side panel renders the merge line section with repository groups, places, 
       }),
     ),
   })
-  const idleSection = mergeLineSection(idle.dom.content)
+  const idleSection = listSection(idle.dom.content, 'merging')
   const idleMessage = elements(idleSection).find((node) => hasClass(node, 'merge-line-message'))
   assert.equal(idleMessage.textContent, 'Nothing is merging')
   assert.equal(hasClass(idleMessage, 'muted'), true)
@@ -7047,11 +7528,8 @@ test('side panel renders the merge line section with repository groups, places, 
   const unknown = await startPanel({
     payload: okPayload(baseSnapshot({ features: ['merge-line'], mergeLine: null })),
   })
-  const unknownSection = mergeLineSection(unknown.dom.content)
-  assert.equal(
-    elements(unknownSection).some((node) => hasClass(node, 'count-badge')),
-    false,
-  )
+  const unknownSection = listSection(unknown.dom.content, 'merging')
+  assert.equal(elements(unknownSection).some((node) => hasClass(node, 'count-badge')), false)
   const unknownMessage = elements(unknownSection).find((node) => hasClass(node, 'merge-line-message'))
   assert.equal(unknownMessage.textContent, 'The merge line could not be read')
   assert.equal(hasClass(unknownMessage, 'merge-line-unknown'), true)
@@ -7062,11 +7540,7 @@ test('side panel renders the merge line section with repository groups, places, 
   const unsupported = await startPanel({
     payload: okPayload(baseSnapshot({ features: [], mergeLine: null })),
   })
-  const unsupportedSection = mergeLineSection(unsupported.dom.content)
-  assert.equal(
-    elements(unsupportedSection).some((node) => hasClass(node, 'count-badge')),
-    false,
-  )
+  const unsupportedSection = listSection(unsupported.dom.content, 'merging')
   const unsupportedMessage = elements(unsupportedSection).find((node) =>
     hasClass(node, 'merge-line-message'),
   )
@@ -7074,12 +7548,12 @@ test('side panel renders the merge line section with repository groups, places, 
   assert.equal(hasClass(unsupportedMessage, 'muted'), true)
 
   const legacy = await startPanel({ payload: okPayload(baseSnapshot()) })
-  const legacySection = mergeLineSection(legacy.dom.content)
+  const legacySection = listSection(legacy.dom.content, 'merging')
   const legacyMessage = elements(legacySection).find((node) => hasClass(node, 'merge-line-message'))
   assert.equal(legacyMessage.textContent, 'Update the factory to use this')
 })
 
-test('side panel merge line groups a null repository under Repository unknown and filters without renumbering', async () => {
+test('side panel merge line cards name Repository unknown and filter without renumbering', async () => {
   const snapshot = mergeLineSnapshot({
     claims: [
       claim({ issue: 'AA-1', repository: 'alpha', title: 'Alpha one' }),
@@ -7093,22 +7567,21 @@ test('side panel merge line groups a null repository under Repository unknown an
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  const section = mergeLineSection(panel.dom.content)
-  const headings = elements(section)
-    .filter((node) => node.tagName === 'H3')
-    .map((node) => node.textContent)
-  assert.deepEqual(headings, ['alpha', 'Repository unknown'])
+  const section = listSection(panel.dom.content, 'merging')
+  assert.deepEqual(
+    elements(section)
+      .filter((node) => hasClass(node, 'meta'))
+      .map((node) => node.textContent),
+    ['alpha', 'alpha', 'alpha'],
+  )
   const unknownCard = mergeLineCards(section)[2]
   assert.equal(elements(unknownCard).find((node) => hasClass(node, 'place')).textContent, 'Place 1 of 1')
   assert.equal(elements(unknownCard).find((node) => hasClass(node, 'title')).textContent, 'Unknown repo ticket')
 
   panel.dom.select.value = 'alpha'
   panel.dom.select.dispatchEvent('change')
-  const filteredSection = mergeLineSection(panel.dom.content)
-  const filteredHeadings = elements(filteredSection)
-    .filter((node) => node.tagName === 'H3')
-    .map((node) => node.textContent)
-  assert.deepEqual(filteredHeadings, ['alpha'])
+  const filteredSection = listSection(panel.dom.content, 'merging')
+  assert.equal(elements(filteredSection).some((node) => node.tagName === 'H3'), false)
   const filteredCards = mergeLineCards(filteredSection)
   assert.equal(filteredCards.length, 2)
   assert.deepEqual(
@@ -7116,12 +7589,12 @@ test('side panel merge line groups a null repository under Repository unknown an
     ['Place 1 of 2', 'Place 2 of 2'],
   )
   assert.match(
-    filteredSection.textContent,
-    /1 merge line entry is hidden by the repository filter\./,
+    panel.dom.content.textContent,
+    /1 merge line entry is hidden by the project filter\./,
   )
 })
 
-test('side panel merge line on stale data keeps places, words and messages and hides waiting times', async () => {
+test('side panel merge line on stale data keeps places, words and hides waiting times', async () => {
   const snapshot = mergeLineSnapshot({
     claims: [claim({ issue: 'AA-1', repository: 'alpha', title: 'Stale merging ticket' })],
   })
@@ -7135,7 +7608,7 @@ test('side panel merge line on stale data keeps places, words and messages and h
     },
     now: Date.parse('2026-02-01T12:05:00Z'),
   })
-  const section = mergeLineSection(stale.dom.content)
+  const section = listSection(stale.dom.content, 'merging')
   assert.ok(section)
   const cards = mergeLineCards(section)
   assert.equal(cards.length, 3)
@@ -7361,9 +7834,10 @@ test('board on the working sample shows ENG-105 then ENG-104 only in the Merging
     elements(checkingColumn).find((node) => hasClass(node, 'count-badge')).textContent,
     '0',
   )
+  assert.equal(hasClass(checkingColumn, 'board-column-empty'), true)
   assert.equal(
-    elements(checkingColumn).some((node) => hasClass(node, 'column-empty') && node.textContent === 'No tickets'),
-    true,
+    elements(checkingColumn).some((node) => node.textContent === 'No tickets'),
+    false,
   )
   for (const column of columns) {
     if (column.getAttribute('data-column') === 'merging') continue
@@ -7379,7 +7853,7 @@ test('board Merging column shows the merge line message and hides entries under 
   let merging = boardColumns(unsupported.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  let note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  let note = elements(merging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.ok(note)
   assert.equal(note.textContent, 'Update the factory to use this')
   assert.equal(hasClass(note, 'muted'), true)
@@ -7392,7 +7866,7 @@ test('board Merging column shows the merge line message and hides entries under 
   merging = boardColumns(unreadable.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  note = elements(merging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.equal(note.textContent, 'The merge line could not be read')
   assert.equal(hasClass(note, 'merge-line-unknown'), true)
   assert.equal(hasClass(note, 'muted'), false)
@@ -7404,7 +7878,7 @@ test('board Merging column shows the merge line message and hides entries under 
   merging = boardColumns(empty.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  note = elements(merging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.equal(note.textContent, 'Nothing is merging')
   assert.equal(hasClass(note, 'muted'), true)
 
@@ -7420,7 +7894,7 @@ test('board Merging column shows the merge line message and hides entries under 
   merging = boardColumns(filtered.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  assert.equal(elements(merging).some((node) => hasClass(node, 'column-note')), false)
+  assert.equal(elements(merging).some((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')), false)
   assert.equal(
     elements(merging).find((node) => hasClass(node, 'count-badge')).textContent,
     '2',
@@ -7440,7 +7914,7 @@ test('board Merging column shows the merge line message and hides entries under 
   )
   assert.match(
     filtered.dom.content.textContent,
-    /1 merge line entry is hidden by the repository filter\./,
+    /1 merge line entry is hidden by the project filter\./,
   )
 })
 
@@ -7503,7 +7977,7 @@ test('board keeps old column placement and its message when mergeLine is null or
   )
   assert.match(unreadableMerging.textContent, /Merging claim/)
   assert.equal(
-    elements(unreadableMerging).find((node) => hasClass(node, 'column-note')).textContent,
+    elements(unreadableMerging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
     'The merge line could not be read',
   )
 
@@ -7519,7 +7993,7 @@ test('board keeps old column placement and its message when mergeLine is null or
   )
   assert.match(missingMerging.textContent, /Merging claim/)
   assert.equal(
-    elements(missingMerging).find((node) => hasClass(node, 'column-note')).textContent,
+    elements(missingMerging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
     'Update the factory to use this',
   )
   const missingNeedsYou = missingColumns.find(
@@ -7753,10 +8227,10 @@ test('merge line entries without claims count as active work without double coun
   const hidden = await startPanel({ payload: okPayload(betaOnly), now })
   hidden.dom.select.value = 'alpha'
   hidden.dom.select.dispatchEvent('change')
-  assert.match(hidden.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(hidden.dom.notices.textContent, /Nothing active in this project\./)
   assert.match(
-    mergeLineSection(hidden.dom.content).textContent,
-    /1 merge line entry is hidden by the repository filter\./,
+    hidden.dom.content.textContent,
+    /1 merge line entry is hidden by the project filter\./,
   )
 
   const matched = mergeLineSnapshot({
@@ -7884,43 +8358,20 @@ test('merge line and list cards keep separate focus ids without place and refres
     ],
     surface: 'panel',
   })
-  assert.ok(
-    elements(side.dom.content).some(
-      (node) => node.tagName === 'SECTION' && hasClass(node, 'group-working'),
-    ),
-    'the side panel keeps the grouped list card',
-  )
   const mergeButton = byFocusId(side.dom.content, mergeTitleId)
-  const listButton = byFocusId(side.dom.content, 'title|AA-1')
   assert.ok(mergeButton)
-  assert.ok(listButton)
   assert.equal(mergeButton.textContent, 'Both cards ticket')
-  assert.equal(listButton.textContent, 'Both cards ticket')
-  assert.notEqual(mergeButton, listButton)
+  assert.equal(byFocusId(side.dom.content, 'title|AA-1'), undefined)
   assert.equal(
-    byFocusId(side.dom.content, mergePrId).textContent,
-    'PR #10',
+    elements(side.dom.content).filter((node) => node.getAttribute('data-ticket-key') === 'AA-1').length,
+    1,
+    'the side panel draws the merge line ticket once',
   )
-  assert.notEqual(
-    byFocusId(side.dom.content, mergePrId),
-    byFocusId(
-      side.dom.content,
-      'PR #10|https://github.com/example-org/alpha/pull/10',
-    ),
+  assert.equal(byFocusId(side.dom.content, mergePrId).textContent, 'PR #10')
+  assert.equal(
+    byFocusId(side.dom.content, 'PR #10|https://github.com/example-org/alpha/pull/10'),
+    undefined,
   )
-
-  listButton.focus()
-  side.dom.refresh.click()
-  await flush()
-  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
-
-  byFocusId(side.dom.content, 'title|AA-1').click()
-  assert.ok(detailsIn(side.dom.content))
-  side.dom.refresh.click()
-  await flush()
-  assert.ok(detailsIn(side.dom.content))
-  backButtonIn(side.dom.content).click()
-  assert.equal(side.dom.document.activeElement, byFocusId(side.dom.content, 'title|AA-1'))
 
   byFocusId(side.dom.content, mergeTitleId).focus()
   side.dom.refresh.click()
@@ -8025,12 +8476,11 @@ test('every data-focus-id on the page with a ticket in the line and in a list gr
   for (const surface of ['panel', 'editor']) {
     const page = await startPanel({ payloads: [okPayload(snapshot)], surface })
     if (surface === 'panel') {
-      assert.ok(mergeLineSection(page.dom.content), 'the side panel shows the merge line')
-      assert.ok(
-        elements(page.dom.content).some(
-          (node) => node.tagName === 'SECTION' && hasClass(node, 'group-working'),
-        ),
-        'the side panel shows the same ticket in its list group',
+      assert.ok(mergeLineSection(page.dom.content), 'the side panel shows the Merging section')
+      assert.equal(
+        elements(page.dom.content).filter((node) => node.getAttribute('data-ticket-key') === 'AA-1').length,
+        1,
+        'the side panel shows the merge line ticket once',
       )
     } else {
       const merging = boardColumns(page.dom.content).find(
@@ -8187,15 +8637,15 @@ test('side panel merge line focus falls back to the same control on the list car
   focusById(enterExact.dom.content, listTitleId).focus()
   enterExact.dom.refresh.click()
   await flush()
-  assert.equal(activeFocusId(enterExact), listTitleId)
-  focusById(enterExact.dom.content, listTicketId).focus()
+  assert.equal(activeFocusId(enterExact), mergeTitleId)
+  focusById(enterExact.dom.content, 'merge-ticket|AA-1|alpha|10').focus()
   enterExact.dom.refresh.click()
   await flush()
-  assert.equal(activeFocusId(enterExact), listTicketId)
-  focusById(enterExact.dom.content, listPrId).focus()
+  assert.equal(activeFocusId(enterExact), 'merge-ticket|AA-1|alpha|10')
+  focusById(enterExact.dom.content, mergePrId).focus()
   enterExact.dom.refresh.click()
   await flush()
-  assert.equal(activeFocusId(enterExact), listPrId)
+  assert.equal(activeFocusId(enterExact), mergePrId)
 
   const backAfterLeave = await startPanel({
     payloads: [okPayload(inLine), okPayload(out)],
@@ -8455,7 +8905,7 @@ test('a ticket that needs approval and is approved into the merge line returns f
   await flush()
   assert.ok(detailsIn(side.dom.content))
   buttonByText(side.dom.content, 'Back to the list').click()
-  assert.equal(activeFocusId(side), 'title|AP-1')
+  assert.equal(activeFocusId(side), mergeTitleId)
 
   const wide = await startPanel({
     payloads: [okPayload(waiting), okPayload(joining)],
@@ -8517,7 +8967,7 @@ test('merge line focus covers an entry without a claim and an entry with an unkn
     await flush()
     assert.equal(
       activeFocusId(enterTitle),
-      surface === 'editor' ? unknownTitleId : listTitleId,
+      unknownTitleId,
       `${surface} entering with unknown repository`,
     )
 
@@ -8579,7 +9029,7 @@ test('merge line focus covers an entry without a claim and an entry with an unkn
     await flush()
     assert.equal(
       activeFocusId(enter),
-      surface === 'editor' ? queueMergeTitleId : 'title|QQ-1',
+      queueMergeTitleId,
       `${surface} queue entry without claim entering the line`,
     )
 
@@ -8712,7 +9162,6 @@ test('merge card words do not repeat the line word and keep words with their own
   assert.deepEqual(wordsFor('APPROVE-1'), [
     ['Merging now', false, false],
     ['Approve the merge', true, false],
-    ['Needs the owner', true, false],
   ])
 })
 
@@ -8745,7 +9194,7 @@ test('board merge line cards keep the neutral line word and show the ticket own 
       }),
       ownWord: 'Approve the merge',
       ownTone: 'tone-owner',
-      ownerNote: true,
+      ownerNote: false,
     },
     {
       key: 'STUCK-1',
@@ -8914,7 +9363,6 @@ test('an owner queue entry without a claim that is in the merge line appears onc
   assert.deepEqual(words, [
     ['Merging now', false, false, false],
     ['Approve the merge', true, false, false],
-    ['Needs the owner', true, false, true],
   ])
 
   const ambiguous = mergeLineSnapshot({
@@ -9010,9 +9458,8 @@ test('a claimless owner queue entry matching a unique line entry keeps its owner
   assert.deepEqual(words, [
     ['Merging now', false, false],
     ['Approve the merge', true, false],
-    ['Needs the owner', true, true],
   ])
-  assert.doesNotMatch(wide.dom.content.textContent, /owner queue item is hidden by the repository filter/)
+  assert.doesNotMatch(wide.dom.content.textContent, /owner queue item is hidden by the project filter/)
 
   const betaModel = viewModel.buildViewModel(snapshot, 'beta')
   assert.equal(betaModel.ownerQueueHidden, 1)
@@ -9098,15 +9545,21 @@ test('a claimless owner queue question keeps its owner wording under a filter wh
   assert.deepEqual(words, [
     ['Merging now', false, false],
     ['Needs a decision', true, false],
-    ['Needs the owner', true, true],
   ])
+  assert.equal(
+    elements(wideCard).some(
+      (node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner',
+    ),
+    false,
+    'Needs a decision is the exact owner reason so Needs the owner is not repeated',
+  )
   assert.doesNotMatch(
     wide.dom.content.textContent,
-    /owner queue item is hidden by the repository filter/,
+    /owner queue item is hidden by the project filter/,
   )
   assert.match(
     wide.dom.content.textContent,
-    /1 merge line entry is hidden by the repository filter\./,
+    /1 merge line entry is hidden by the project filter\./,
   )
   assert.doesNotMatch(wide.dom.notices.textContent, /Nothing active/)
 
@@ -9178,7 +9631,7 @@ test('board renders readable merge line cards when claims are unavailable and ke
     ['merging'],
   )
   const emptyMerging = emptyColumns[0]
-  const emptyNote = elements(emptyMerging).find((node) => hasClass(node, 'column-note'))
+  const emptyNote = elements(emptyMerging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.equal(emptyNote.textContent, 'Nothing is merging')
   assert.equal(
     elements(emptyPage.dom.content).some(
@@ -9224,11 +9677,8 @@ test('claims unavailable keeps the side panel to readable data without zero coun
       ),
       false,
     )
-    const steps = navSteps(linePage.dom.content)
-    assert.equal(steps.length, 7)
-    for (const node of elements(linePage.dom.content)) {
-      if (hasClass(node, 'step-count')) assert.equal(node.textContent, '?')
-    }
+    assert.equal(capacityNode(linePage.dom.content).getAttribute('aria-label'), 'Places in use are unknown')
+    assert.equal(elements(linePage.dom.content).some((node) => hasClass(node, 'step')), false)
     if (surface === 'panel') {
       assert.ok(mergeLineSection(linePage.dom.content))
       assert.equal(mergeLineCards(mergeLineSection(linePage.dom.content)).length, 3)
@@ -9270,7 +9720,7 @@ test('claims unavailable keeps the side panel to readable data without zero coun
         ['merging'],
       )
       assert.equal(
-        elements(columns[0]).find((node) => hasClass(node, 'column-note')).textContent,
+        elements(columns[0]).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
         'Nothing is merging',
       )
     }
@@ -9377,7 +9827,6 @@ test('readable owner queue entries keep wording on board merge cards and explain
       assert.deepEqual(words, [
         ['Merging now', false, false],
         ['Approve the merge', true, false],
-        ['Needs the owner', true, true],
       ])
       assert.match(
         page.dom.content.textContent,
@@ -9404,11 +9853,11 @@ test('readable owner queue entries keep wording on board merge cards and explain
   )
   assert.match(
     filtered.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
   assert.match(
     filtered.dom.content.textContent,
-    /1 merge line entry is hidden by the repository filter\./,
+    /1 merge line entry is hidden by the project filter\./,
   )
   assert.doesNotMatch(filtered.dom.content.textContent, /not shown while tickets are unavailable/)
   assert.doesNotMatch(filtered.dom.content.textContent, /No tickets/)
@@ -9428,7 +9877,7 @@ test('readable owner queue entries keep wording on board merge cards and explain
   assert.equal(cardByKey(filteredPanel.dom.content, 'Q-EXTRA'), undefined)
   assert.match(
     filteredPanel.dom.content.textContent,
-    /1 owner queue item is hidden by the repository filter\./,
+    /1 owner queue item is hidden by the project filter\./,
   )
   assert.doesNotMatch(filteredPanel.dom.content.textContent, /No tickets/)
 })
@@ -9480,7 +9929,7 @@ test('unreadable claims and owner queue show both warnings on both surfaces with
           )
           if (mergeLine.length === 0) {
             assert.equal(
-              elements(columns[0]).find((node) => hasClass(node, 'column-note')).textContent,
+              elements(columns[0]).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
               'Nothing is merging',
             )
           }
@@ -9694,22 +10143,16 @@ test('board and side panel show the line PR number when a claim names another an
       (node) => node.tagName === 'SPAN' && node.textContent === 'PR #42',
     ),
   )
-  const listCard = elements(panel.dom.content)
-    .filter((node) => node.tagName === 'LI' && hasClass(node, 'card'))
-    .find((node) =>
-      elements(node).some(
-        (child) => child.tagName === 'BUTTON' && child.textContent === 'PR #99',
-      ),
-    )
-  assert.ok(listCard, 'side panel list card still links the claim PR 99')
-  assert.equal(mergeLineCards(section).includes(listCard), false)
-  const listPrLink = elements(listCard).find(
-    (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #99',
-  )
   assert.equal(
-    listPrLink.getAttribute('data-focus-id'),
-    'PR #99|https://github.com/example-org/alpha/pull/99',
+    elements(panel.dom.content).filter((node) => node.getAttribute('data-ticket-key') === 'AA-1').length,
+    1,
+    'the side panel shows the line card once',
   )
+  assert.doesNotMatch(panel.dom.content.textContent, /PR #99/)
+  const listPrLink = elements(panel.dom.content).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'Pull request',
+  )
+  assert.equal(listPrLink, undefined)
 
   const listPrFocus = 'PR #99|https://github.com/example-org/alpha/pull/99'
   const mergeTitleFocus = 'merge-title|AA-1|alpha|42'
@@ -9754,8 +10197,9 @@ test('demo merge-line states show the update hint, unreadable and empty messages
     elements(section).find((node) => hasClass(node, 'merge-line-message')).textContent,
     'Update the factory to use this',
   )
-  assert.equal(elements(section).some((node) => hasClass(node, 'count-badge')), false)
+  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '1')
   assert.equal(mergeLineCards(section).length, 0)
+  assert.ok(cardByKey(section, 'ZZ-109'))
 
   const unknown = await startPanel({
     noOrca: true,
@@ -9765,7 +10209,7 @@ test('demo merge-line states show the update hint, unreadable and empty messages
   const unknownMessage = elements(section).find((node) => hasClass(node, 'merge-line-message'))
   assert.equal(unknownMessage.textContent, 'The merge line could not be read')
   assert.equal(hasClass(unknownMessage, 'merge-line-unknown'), true)
-  assert.equal(elements(section).some((node) => hasClass(node, 'count-badge')), false)
+  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '1')
 
   const empty = await startPanel({
     noOrca: true,
@@ -9776,7 +10220,8 @@ test('demo merge-line states show the update hint, unreadable and empty messages
     elements(section).find((node) => hasClass(node, 'merge-line-message')).textContent,
     'Nothing is merging',
   )
-  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '0')
+  assert.ok(cardByKey(section, 'ZZ-109'))
+  assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '1')
 
   const demo = await startPanel({
     noOrca: true,
@@ -9784,12 +10229,7 @@ test('demo merge-line states show the update hint, unreadable and empty messages
   })
   section = mergeLineSection(demo.dom.content)
   assert.equal(elements(section).find((node) => hasClass(node, 'count-badge')).textContent, '4')
-  assert.deepEqual(
-    elements(section)
-      .filter((node) => node.tagName === 'H3' && hasClass(node, 'merge-line-repo'))
-      .map((node) => node.textContent),
-    ['example-app', 'example-site'],
-  )
+  assert.equal(elements(section).some((node) => node.tagName === 'H3'), false)
   const cards = mergeLineCards(section)
   assert.equal(cards.length, 4)
   assert.equal(
@@ -11034,24 +11474,24 @@ test('the panel shows the list at 699 pixels and the same board as the wide tab 
   })
   const side = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
   assert.equal(contentWidthObserver(side).observed[0], side.dom.content)
-  assert.ok(elements(side.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.ok(listSection(side.dom.content, 'building'))
   assert.equal(boardIn(side.dom.content), undefined)
   assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'panel-board')), false)
 
   resizePanelWidth(side, 699)
   assert.equal(boardIn(side.dom.content), undefined)
-  assert.ok(elements(side.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.ok(listSection(side.dom.content, 'building'))
 
   resizePanelWidth(side, 700)
   assert.ok(boardIn(side.dom.content))
   assert.ok(elements(side.dom.content).some((node) => hasClass(node, 'panel-board')))
   assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'wide-layout')), false)
-  assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'group-working')), false)
+  assert.equal(listSection(side.dom.content, 'building'), undefined)
   assert.deepEqual(boardColumns(side.dom.content).map((node) => node.getAttribute('data-column')), [
+    'needs-you',
     'planning',
     'building',
     'checking',
-    'needs-you',
     'merging',
   ])
 
@@ -11072,7 +11512,7 @@ test('a showing panel board stays until the width drops below 680 pixels', async
   assert.ok(boardIn(panel.dom.content))
   resizePanelWidth(panel, 679)
   assert.equal(boardIn(panel.dom.content), undefined)
-  assert.deepEqual(groupHeadings(panel.dom.content), ['Working'])
+  assert.deepEqual(groupHeadings(panel.dom.content), ['Building', 'Merging'])
   resizePanelWidth(panel, 699)
   assert.equal(boardIn(panel.dom.content), undefined)
   resizePanelWidth(panel, 700)
@@ -11093,7 +11533,7 @@ test('width changes leave the wide tab board, wrapper and controls unchanged', a
     assert.ok(boardIn(wide.dom.content), `board stays at ${width} pixels`)
     assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')))
     assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'panel-board')), false)
-    assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'group-working')), false)
+    assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'group')), false)
     assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
     assert.deepEqual(boardShape(wide.dom.content), before)
   }
@@ -11334,7 +11774,7 @@ test('focus follows a ticket across a switch and falls back to the first heading
   assert.ok(heading)
   assert.equal(heading.tagName, 'H2')
   assert.ok(hasClass(heading, 'column-heading'))
-  assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|planning')
+  assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|needs-you')
   assert.equal(heading, elements(boardIn(donePanel.dom.content)).find((node) => hasClass(node, 'column-heading')))
 
   resizePanelWidth(panel, 700)
@@ -11392,7 +11832,7 @@ test('a heading focus moves to the first heading of the other view, and Refresh 
   resizePanelWidth(panel, 800)
   const boardFirst = firstHeading(panel.dom.content)
   assert.ok(boardFirst)
-  assert.equal(boardFirst.getAttribute('data-focus-id'), 'column-heading|planning')
+  assert.equal(boardFirst.getAttribute('data-focus-id'), 'column-heading|needs-you')
   assert.equal(panel.dom.document.activeElement, boardFirst)
 
   resizePanelWidth(panel, 600)
@@ -11405,13 +11845,13 @@ test('a heading focus moves to the first heading of the other view, and Refresh 
   assert.equal(doneAfterNarrow.open, true)
 
   const reverse = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const listHeading = focusById(reverse.dom.content, 'group-heading|working')
+  const listHeading = focusById(reverse.dom.content, 'group-heading|building')
   assert.ok(listHeading)
   listHeading.focus()
   resizePanelWidth(reverse, 800)
   const boardFirstReverse = firstHeading(reverse.dom.content)
   assert.ok(boardFirstReverse)
-  assert.equal(boardFirstReverse.getAttribute('data-focus-id'), 'column-heading|planning')
+  assert.equal(boardFirstReverse.getAttribute('data-focus-id'), 'column-heading|needs-you')
   assert.equal(reverse.dom.document.activeElement, boardFirstReverse)
 
   const laterBoardHeading = focusById(reverse.dom.content, 'column-heading|merging')
@@ -11427,12 +11867,12 @@ test('a heading focus moves to the first heading of the other view, and Refresh 
     payloads: [okPayload(snapshot), okPayload(snapshot), okPayload(snapshot)],
     surface: 'panel',
   })
-  const workingHeading = focusById(refreshed.dom.content, 'group-heading|working')
+  const workingHeading = focusById(refreshed.dom.content, 'group-heading|building')
   assert.ok(workingHeading)
   workingHeading.focus()
   refreshed.dom.refresh.click()
   await flush()
-  const workingAfterRefresh = focusById(refreshed.dom.content, 'group-heading|working')
+  const workingAfterRefresh = focusById(refreshed.dom.content, 'group-heading|building')
   assert.ok(workingAfterRefresh)
   assert.notEqual(workingAfterRefresh, workingHeading)
   assert.equal(refreshed.dom.document.activeElement, workingAfterRefresh)
@@ -11489,12 +11929,12 @@ test('without a usable ResizeObserver the panel stays a list', async () => {
     noResizeObserver: true,
   })
   assert.equal(boardIn(missing.dom.content), undefined)
-  assert.ok(elements(missing.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.ok(listSection(missing.dom.content, 'building'))
   missing.windowListeners.resize.forEach((listener) => listener({ type: 'resize' }))
   missing.dom.refresh.click()
   await flush()
   assert.equal(boardIn(missing.dom.content), undefined)
-  assert.ok(elements(missing.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.ok(listSection(missing.dom.content, 'building'))
 
   const constructorThrows = await startPanel({
     payload: okPayload(snapshot),
@@ -11502,7 +11942,7 @@ test('without a usable ResizeObserver the panel stays a list', async () => {
     resizeObserverConstructorThrows: true,
   })
   assert.equal(boardIn(constructorThrows.dom.content), undefined)
-  assert.ok(elements(constructorThrows.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.ok(listSection(constructorThrows.dom.content, 'building'))
 
   const observeThrows = await startPanel({
     payload: okPayload(snapshot),
@@ -11510,7 +11950,7 @@ test('without a usable ResizeObserver the panel stays a list', async () => {
     resizeObserverObserveThrows: true,
   })
   assert.equal(boardIn(observeThrows.dom.content), undefined)
-  assert.ok(elements(observeThrows.dom.content).some((node) => hasClass(node, 'group-working')))
+  assert.ok(listSection(observeThrows.dom.content, 'building'))
 })
 
 test('unusable width entries leave the current panel view alone', async () => {
@@ -11601,7 +12041,7 @@ test('every state and Refresh work in the panel board view and Refresh keeps the
   assert.ok(boardIn(refreshed.dom.content))
   assert.ok(elements(refreshed.dom.content).some((node) => hasClass(node, 'panel-board')))
   assert.equal(elements(refreshed.dom.content).some((node) => hasClass(node, 'group-working')), false)
-  assert.ok(refreshed.requests.filter((item) => item.method === 'status.read').length >= 2)
+  assert.equal(refreshed.requests.filter((item) => item.method === 'status.refresh').length, 1)
 })
 
 test('the Open the wide tab button stays in both panel views and is absent from the wide tab', async () => {
@@ -11779,7 +12219,7 @@ test('a done summary and a list without headings fall back to a heading, the Don
   resizePanelWidth(panel, 700)
   assert.equal(
     panel.dom.document.activeElement,
-    focusById(panel.dom.content, 'column-heading|planning'),
+    focusById(panel.dom.content, 'column-heading|needs-you'),
     'a focused Done summary moves to the first board column heading',
   )
 
@@ -11797,7 +12237,7 @@ test('a done summary and a list without headings fall back to a heading, the Don
   })
   const narrow = await startPanel({ payload: okPayload(doneOnly), surface: 'panel' })
   resizePanelWidth(narrow, 700)
-  const columnHeading = focusById(narrow.dom.content, 'column-heading|planning')
+  const columnHeading = focusById(narrow.dom.content, 'column-heading|needs-you')
   assert.ok(columnHeading)
   columnHeading.focus()
   resizePanelWidth(narrow, 679)
@@ -11806,23 +12246,21 @@ test('a done summary and a list without headings fall back to a heading, the Don
   )
   assert.ok(doneSummary)
   assert.equal(
-    elements(narrow.dom.content).filter((node) => node.getAttribute('data-focus-heading') !== null).length,
-    0,
+    narrow.dom.document.activeElement,
+    focusById(narrow.dom.content, 'group-heading|merging'),
   )
-  assert.equal(narrow.dom.document.activeElement, doneSummary)
 
   const idle = baseSnapshot({ claims: [], ownerQueue: [] })
   const idlePanel = await startPanel({ payload: okPayload(idle), surface: 'panel' })
   resizePanelWidth(idlePanel, 700)
-  const idleHeading = focusById(idlePanel.dom.content, 'column-heading|planning')
+  const idleHeading = focusById(idlePanel.dom.content, 'column-heading|needs-you')
   assert.ok(idleHeading)
   idleHeading.focus()
   resizePanelWidth(idlePanel, 679)
   assert.equal(
-    elements(idlePanel.dom.content).filter((node) => node.getAttribute('data-focus-heading') !== null).length,
-    0,
+    idlePanel.dom.document.activeElement,
+    focusById(idlePanel.dom.content, 'group-heading|merging'),
   )
-  assert.equal(idlePanel.dom.document.activeElement, idlePanel.dom.select)
   assert.notEqual(idlePanel.dom.document.activeElement, idlePanel.dom.document.body)
 
   const noRepositories = baseSnapshot({ claims: [], ownerQueue: [], repositories: [] })
@@ -11831,14 +12269,14 @@ test('a done summary and a list without headings fall back to a heading, the Don
     surface: 'panel',
   })
   resizePanelWidth(noRepositoryPanel, 700)
-  const noRepositoryHeading = focusById(noRepositoryPanel.dom.content, 'column-heading|planning')
+  const noRepositoryHeading = focusById(noRepositoryPanel.dom.content, 'column-heading|needs-you')
   assert.ok(noRepositoryHeading)
   noRepositoryHeading.focus()
   resizePanelWidth(noRepositoryPanel, 679)
   const activeAfterNoGroups = noRepositoryPanel.dom.document.activeElement
   assert.ok(activeAfterNoGroups)
   assert.notEqual(activeAfterNoGroups, noRepositoryPanel.dom.document.body)
-  assert.equal(activeAfterNoGroups.getAttribute('data-focus-id'), 'wide-tab-button')
+  assert.equal(activeAfterNoGroups.getAttribute('data-focus-id'), 'group-heading|merging')
 })
 
 test('a wide tab card that leaves the snapshot on refresh does not move focus to a heading', async () => {
@@ -11879,10 +12317,10 @@ test('a wide tab card that leaves the snapshot on refresh does not move focus to
   )
   assert.ok(panelHeading)
   assert.equal(panel.dom.document.activeElement, panelHeading)
-  assert.equal(panelHeading.getAttribute('data-focus-id'), 'group-heading|working')
+  assert.equal(panelHeading.getAttribute('data-focus-id'), 'group-heading|checking')
 })
 
-test('README names the side panel list view and board view for owner queue entries and the merge line', () => {
+test('README describes the shared list and board columns, the header wording and the project filter', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.doesNotMatch(readme, /the side panel still shows the merge line and any readable owner queue entries/)
   assert.doesNotMatch(
@@ -11890,16 +12328,32 @@ test('README names the side panel list view and board view for owner queue entri
     /The side panel lists an owner queue entry without a claim under Needs you\./,
   )
   assert.doesNotMatch(readme, /the side panel stays a list/)
+  assert.doesNotMatch(readme, /the grouped list in the side panel list view stays as it is/)
+  assert.match(readme, /one column list in the narrow side panel/)
   assert.match(
     readme,
-    /the side panel list view still shows the merge line and any readable owner queue entries, while the side panel board view draws only the `Merging` column and names any readable owner queue entries it does not show/,
+    /In the side panel list, the side panel board and the wide tab, an owner queue entry without a claim stays in Other/,
+  )
+  assert.match(readme, /a slim places bar shows `N of M places in use` and `N free`/)
+  assert.match(readme, /status\.cached/)
+  assert.match(readme, /folded Done group at the end of the narrow side panel list/)
+  assert.match(readme, /a ticket in the Done group opens that group when returning to the list/)
+  assert.match(
+    readme,
+    /A card whose own word is an exact owner reason \(`Needs a decision`, `Approve the merge` or `Stopped, needs you`\) shows that word and drops the generic `Needs the owner` note or kind, so the exact reason is never said twice; when an owner queue entry gives a ticket a different exact owner reason, the card shows its own state word next to that reason/,
   )
   assert.match(
     readme,
-    /The side panel list view lists an owner queue entry without a claim under Needs you\. On the board, in the wide tab and in the side panel board view, an owner queue entry without a claim stays in Other/,
+    /the question heading is dropped when it equals the card title, the visible fallback line reads `In Orca, open Factory Lead and look under Needs you\.` while the title stays in visually hidden text for screen readers/,
   )
-  assert.match(readme, /the grouped list in the side panel list view stays as it is/)
-  assert.match(readme, /as the side panel list view line does/)
+  assert.match(
+    readme,
+    /`&width=1280` with `&surface=editor` makes the wide board lay out at 1280 pixels wide/,
+  )
+  assert.match(
+    readme,
+    /\| `board-new-look` \| `http:\/\/127\.0\.0\.1:8765\/panel\/index\.html\?demo=1&surface=editor&width=1280` \| light, dark \|/,
+  )
 })
 
 function questionRow(overrides = {}) {
@@ -12168,7 +12622,7 @@ test('a repository filter keeps the unfiltered count and says how many questions
   assert.match(panel.dom.content.textContent, /4 tickets and questions need you/)
   assert.match(
     panel.dom.content.textContent,
-    /3 questions are hidden by the repository filter\./,
+    /3 questions are hidden by the project filter\./,
   )
   assert.doesNotMatch(panel.dom.content.textContent, /Hidden beta question/)
   assert.doesNotMatch(panel.dom.content.textContent, /Hidden unlinked question/)
@@ -12187,7 +12641,7 @@ test('a repository filter keeps the unfiltered count and says how many questions
   await flush()
   assert.match(
     betaPanel.dom.content.textContent,
-    /1 question is hidden by the repository filter\./,
+    /1 question is hidden by the project filter\./,
   )
 })
 
@@ -12254,10 +12708,17 @@ test('Needs you cards say Approval only when there is something to approve and u
       .map((node) => node.textContent)
   }
   assert.deepEqual(kindsFor('AP-1'), ['Approval'])
-  assert.deepEqual(kindsFor('GAVE-1'), ['Needs the owner'])
-  assert.deepEqual(kindsFor('DEC-1'), ['Needs the owner'])
-  assert.deepEqual(kindsFor('Q-DEC'), ['Needs the owner'])
+  assert.deepEqual(kindsFor('GAVE-1'), [])
+  assert.deepEqual(kindsFor('DEC-1'), [])
+  assert.deepEqual(kindsFor('Q-DEC'), [])
   assert.deepEqual(kindsFor('Q-APR'), ['Approval'])
+  for (const key of ['GAVE-1', 'DEC-1', 'Q-DEC']) {
+    assert.doesNotMatch(
+      cardByKey(panel.dom.content, key).textContent,
+      /Needs the owner/,
+      `${key} shows only its exact owner reason`,
+    )
+  }
   for (const [key, text] of [
     ['AP-1', 'Ready to approve'],
     ['GAVE-1', 'Gave up'],
@@ -12275,9 +12736,198 @@ test('Needs you cards say Approval only when there is something to approve and u
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(
     readme,
-    /`Approval` only when there is really something to approve \(a claim with status `needs-you-approve-merge` or an owner queue entry of type `approve-merge`\), `Needs the owner` for any other owner item/,
+    /`Approval` only when there is really something to approve \(a claim with status `needs-you-approve-merge` or an owner queue entry of type `approve-merge`\), `Needs the owner` only when there is no exact owner reason such as a generic owner item/,
   )
-  assert.match(readme, /`N questions are hidden by the repository filter\.`/)
+  assert.match(readme, /`N questions are hidden by the project filter\.`/)
+})
+
+test('question rows show each title once and keep the full wording for screen readers', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Ticket title',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+        claim({
+          issue: 'AA-2',
+          title: 'Same title here',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+    }),
+    [
+      questionRow({
+        number: 1,
+        issue: 'AA-1',
+        title: 'Question title',
+        text: 'Question text?',
+      }),
+      questionRow({
+        number: 2,
+        issue: 'AA-2',
+        title: 'Same title here',
+        text: 'Same title question?',
+      }),
+      questionRow({
+        number: 3,
+        issue: null,
+        title: 'Pick a launch name',
+        text: 'Pick one?',
+      }),
+    ],
+  )
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface })
+    const content = page.dom.content
+    const card = cardByKey(content, 'AA-1')
+    assert.ok(card, `${surface} AA-1 card`)
+    const heading = elements(card).find((node) => hasClass(node, 'question-title'))
+    assert.ok(heading)
+    assert.equal(heading.textContent, 'Question title')
+    const fallback = elements(card).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(fallback)
+    assert.equal(
+      visibleText(fallback),
+      'In Orca, open Factory Lead and look under Needs you.',
+      `${surface} AA-1 visible hint line leaves the title out`,
+    )
+    assert.equal(
+      elements(fallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      'Question title. ',
+      `${surface} AA-1 screen reader hint keeps the title`,
+    )
+    assert.equal(countText(visibleText(card), 'Question title'), 1, `${surface} AA-1 title once`)
+
+    const sameCard = cardByKey(content, 'AA-2')
+    assert.ok(sameCard, `${surface} AA-2 card`)
+    assert.equal(
+      elements(sameCard).some((node) => hasClass(node, 'question-title')),
+      false,
+      `${surface} AA-2 drops the question heading when it equals the card title`,
+    )
+    const sameFallback = elements(sameCard).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(sameFallback)
+    assert.equal(
+      visibleText(sameFallback),
+      'In Orca, open Factory Lead and look under Needs you.',
+    )
+    assert.equal(
+      elements(sameFallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      'Same title here. ',
+    )
+    assert.equal(
+      countText(visibleText(sameCard), 'Same title here'),
+      1,
+      `${surface} AA-2 shows its title once`,
+    )
+
+    const unlinkedCards = cardsIn(content).filter(
+      (item) => item.getAttribute('data-ticket-key') === 'Unknown',
+    )
+    assert.equal(unlinkedCards.length, 1, `${surface} one unlinked card`)
+    const unlinked = unlinkedCards[0]
+    assert.equal(
+      elements(unlinked).find((node) => hasClass(node, 'title')).textContent,
+      'Pick a launch name',
+    )
+    assert.equal(
+      elements(unlinked).some((node) => hasClass(node, 'question-title')),
+      false,
+      `${surface} unlinked card drops the repeated question heading`,
+    )
+    const unlinkedFallback = elements(unlinked).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(unlinkedFallback)
+    assert.equal(
+      visibleText(unlinkedFallback),
+      'In Orca, open Factory Lead and look under Needs you.',
+    )
+    assert.equal(
+      elements(unlinkedFallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      'Pick a launch name. ',
+    )
+    assert.equal(
+      countText(visibleText(unlinked), 'Pick a launch name'),
+      1,
+      `${surface} unlinked card shows its title once`,
+    )
+  }
+
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  titleButtonIn(panel.dom.content, 'AA-2').click()
+  await flush()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const detailRows = questionRowsInCard(details)
+  assert.equal(detailRows.length, 1)
+  assert.equal(
+    elements(detailRows[0]).some((node) => hasClass(node, 'question-title')),
+    false,
+    'details drop the question heading when it equals the ticket title',
+  )
+  const detailFallback = elements(detailRows[0]).find((node) => hasClass(node, 'question-fallback'))
+  assert.equal(visibleText(detailFallback), 'In Orca, open Factory Lead and look under Needs you.')
+  assert.equal(
+    elements(detailFallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+    'Same title here. ',
+  )
+
+  const multiSnapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-3',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [
+      questionRow({
+        number: 10,
+        issue: 'AA-3',
+        title: 'First question title',
+        text: 'First question text?',
+      }),
+      questionRow({
+        number: 11,
+        issue: 'AA-3',
+        title: 'Second question title',
+        text: 'Second question text?',
+      }),
+    ],
+  )
+  const multi = await startPanel({ payload: okPayload(multiSnapshot), surface: 'editor' })
+  const multiCard = cardByKey(multi.dom.content, 'AA-3')
+  assert.ok(multiCard)
+  const rows = questionRowsInCard(multiCard)
+  assert.equal(rows.length, 2)
+  assert.deepEqual(
+    rows.map((row) => elements(row).find((node) => hasClass(node, 'question-title')).textContent),
+    ['First question title', 'Second question title'],
+    'several questions keep their own headings so each one is clear',
+  )
+  rows.forEach((row, index) => {
+    const title = index === 0 ? 'First question title' : 'Second question title'
+    const hint = elements(row).find((node) => hasClass(node, 'question-fallback'))
+    assert.equal(visibleText(hint), 'In Orca, open Factory Lead and look under Needs you.')
+    assert.equal(
+      elements(hint).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      title + '. ',
+      `row ${title} keeps its title for screen readers`,
+    )
+    assert.equal(countText(visibleText(row), title), 1, `row ${title} visible title once`)
+  })
 })
 
 test('Needs you cards show kind words, the oldest question, its waiting time and and N more', async () => {
@@ -13059,9 +13709,14 @@ test('a merge line only question shows a Question chip in the list and board wit
     )
     assert.ok(mergeNote, `${label} merge line question note`)
     assert.equal(mergeNote.textContent, '1 of these is shown in the merge line.', label)
-    const badge = elements(countNote.parentNode.parentNode).find((node) =>
-      hasClass(node, 'count-badge'),
-    )
+    const needsContainer =
+      surface.name === 'list'
+        ? listSection(content, 'needs-you')
+        : boardColumns(content).find(
+            (column) => column.getAttribute('data-column') === 'needs-you',
+          )
+    assert.ok(needsContainer, `${label} Needs you place`)
+    const badge = elements(needsContainer).find((node) => hasClass(node, 'count-badge'))
     assert.ok(badge, `${label} Needs you badge`)
     assert.equal(badge.textContent, '0', `${label} badge counts cards`)
   }
@@ -13192,26 +13847,26 @@ test('a claimed ticket in the merge line with a question gets the merge line not
   }
 
   const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const needsSection = elements(list.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
-  )
-  assert.ok(needsSection, 'list Needs you section')
-  const listCards = cardsIn(needsSection).filter(
-    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
-  )
-  assert.equal(listCards.length, 1, 'list Needs you holds the claimed ticket once')
-  assert.match(listCards[0].textContent, /Claimed merging question\?/)
+  const needsSection = listSection(list.dom.content, 'needs-you')
+  assert.ok(needsSection, 'list Needs you section shows its notes')
+  assert.equal(cardsIn(needsSection).length, 0, 'list Needs you has no claimed card')
   const listBadge = elements(needsSection).find((node) => hasClass(node, 'count-badge'))
   assert.ok(listBadge, 'list Needs you badge')
-  assert.equal(listBadge.textContent, '1', 'list badge counts the claimed ticket')
+  assert.equal(listBadge.textContent, '0', 'list badge counts cards')
+  const listMerging = listSection(list.dom.content, 'merging')
+  const listCards = cardsIn(listMerging).filter(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.equal(listCards.length, 1, 'list Merging holds the claimed ticket once')
+  assert.match(listCards[0].textContent, /Claimed merging question\?/)
   const listCountNote = elements(needsSection).find((node) => hasClass(node, 'owner-needs-count'))
   assert.ok(listCountNote, 'list count note')
   assert.equal(listCountNote.textContent, '1 ticket or question needs you')
-  assert.equal(
-    elements(list.dom.content).some((node) => hasClass(node, 'merge-line-question-note')),
-    false,
-    'list does not show the merge line note when Needs you already includes the ticket',
+  const listMergeNote = elements(needsSection).find((node) =>
+    hasClass(node, 'merge-line-question-note'),
   )
+  assert.ok(listMergeNote, 'list merge line question note')
+  assert.equal(listMergeNote.textContent, '1 of these is shown in the merge line.')
 })
 
 test('a mix of a claimed and an unclaimed merge line question is counted once per entry on the board and only uncarded entries in the list', async () => {
@@ -13291,30 +13946,32 @@ test('a mix of a claimed and an unclaimed merge line question is counted once pe
   }
 
   const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const needsSection = elements(list.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
-  )
-  assert.ok(needsSection, 'list Needs you section')
-  const listCards = cardsIn(needsSection)
-  assert.deepEqual(
-    listCards.map((card) => card.getAttribute('data-ticket-key')),
-    ['AA-1'],
-    'list Needs you holds only the claimed ticket',
-  )
-  assert.match(listCards[0].textContent, /Claimed question\?/)
+  const needsSection = listSection(list.dom.content, 'needs-you')
+  assert.ok(needsSection, 'list Needs you section shows its notes')
+  assert.equal(cardsIn(needsSection).length, 0, 'list Needs you has no claimed card')
   const listBadge = elements(needsSection).find((node) => hasClass(node, 'count-badge'))
   assert.ok(listBadge, 'list Needs you badge')
-  assert.equal(listBadge.textContent, '1', 'list badge counts the one Needs you card')
+  assert.equal(listBadge.textContent, '0', 'list badge counts cards')
+  const listMerging = listSection(list.dom.content, 'merging')
+  const listCards = cardsIn(listMerging)
+  assert.deepEqual(
+    listCards
+      .map((card) => card.getAttribute('data-ticket-key'))
+      .filter((key) => key === 'AA-1' || key === 'BB-1')
+      .sort(),
+    ['AA-1', 'BB-1'],
+    'list Merging holds both merge line cards',
+  )
+  assert.match(listCards.find((card) => card.getAttribute('data-ticket-key') === 'AA-1').textContent, /Claimed question\?/)
   const listCountNote = elements(needsSection).find((node) => hasClass(node, 'owner-needs-count'))
   assert.ok(listCountNote, 'list count note')
   assert.equal(listCountNote.textContent, '2 tickets and questions need you')
-  const listMergeNote = elements(list.dom.content).find((node) =>
+  const listMergeNote = elements(needsSection).find((node) =>
     hasClass(node, 'merge-line-question-note'),
   )
   assert.ok(listMergeNote, 'list merge line question note')
-  assert.equal(listMergeNote.textContent, '1 of these is shown in the merge line.')
-  const lineCards = mergeLineCards(mergeLineSection(list.dom.content))
-  const unclaimedLineCard = lineCards.find(
+  assert.equal(listMergeNote.textContent, '2 of these are shown in the merge line.')
+  const unclaimedLineCard = listCards.find(
     (card) => card.getAttribute('data-ticket-key') === 'BB-1',
   )
   assert.ok(unclaimedLineCard, 'unclaimed merge line entry card')
@@ -13612,9 +14269,7 @@ test('a question on a finished ticket in the merge line appears once and is not 
   assert.deepEqual(columnQuestions.map((item) => item.number), [5])
 
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const listNeeds = elements(panel.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
-  )
+  const listNeeds = listSection(panel.dom.content, 'needs-you')
   assert.ok(listNeeds)
   assert.match(listNeeds.textContent, /Merge line finished question\?/)
   const doneDetails = elements(panel.dom.content).find(
@@ -13651,6 +14306,17 @@ test('a question on a finished ticket in the merge line appears once and is not 
 
 function questionRowsInCard(card) {
   return elements(card).filter((node) => hasClass(node, 'question-entry'))
+}
+
+function visibleText(node) {
+  if (!node) return ''
+  if (node.nodeType === 3) return node.textContent
+  if (node.nodeType === 1 && hasClass(node, 'visually-hidden')) return ''
+  return (node.childNodes || []).map(visibleText).join('')
+}
+
+function countText(text, needle) {
+  return text.split(needle).length - 1
 }
 
 function assertFullQuestionRows(card, expected) {
@@ -14047,8 +14713,8 @@ test('table: every question is shown once and can be opened for every claim, que
                   hiddenNote.textContent,
                   questionCount +
                     (questionCount === 1
-                      ? ' question is hidden by the repository filter.'
-                      : ' questions are hidden by the repository filter.'),
+                      ? ' question is hidden by the project filter.'
+                      : ' questions are hidden by the project filter.'),
                   surfaceLabel,
                 )
                 const countNote = elements(content).find((node) =>
@@ -14884,7 +15550,7 @@ test('the confirmation shows at least the kept open findings and comments when t
 
 test('Approve the merge is a keyboard reachable button on list, board and details that opens Review and approves nothing', async () => {
   const snapshot = approveSnapshot()
-  const statusBefore = 'Factory status is current.'
+  const statusBefore = 'Live, updated just now'
 
   for (const surface of ['panel-list', 'panel-board', 'editor']) {
     const panel = await startPanel({
@@ -14965,7 +15631,7 @@ test('Approve the merge is a keyboard reachable button on list, board and detail
   )
   assert.equal(queuePanel.dom.document.activeElement, queueHeading)
   assert.equal(queuePanel.approveRequests.length, 0)
-  assert.equal(queuePanel.dom.statusLine.textContent, 'Factory status is current.')
+  assert.equal(queuePanel.dom.statusLine.textContent, 'Live, updated just now')
 })
 
 test('two pages that share one remembered read recover from stale and head-mismatch with both presses again', async () => {
@@ -16200,11 +16866,11 @@ test('the Settings page opens from the header in both surfaces with one read and
     assert.equal(sections[0], 'pause')
     assert.equal(sections[1], 'whole-factory')
     assert.ok(sections.length >= 3)
-    const before = panel.requests.filter((item) => item.method === 'status.read').length
+    const before = panel.requests.filter((item) => item.method === 'status.refresh').length
     panel.dom.refresh.click()
     await flush(2)
     assert.equal(panel.settingsRequests.length, 1)
-    assert.equal(panel.requests.filter((item) => item.method === 'status.read').length, before + 1)
+    assert.equal(panel.requests.filter((item) => item.method === 'status.refresh').length, before + 1)
     buttonByTextIn(panel.dom.content, 'Back').click()
     await flush(2)
     assert.equal(panel.dom.document.activeElement, panel.dom.openSettings)
@@ -17221,6 +17887,507 @@ test('reopening Settings resets a missing pause command so the owner can retry',
   assert.deepEqual(panel.pauseRequests[1].args, { action: 'start', hours: 1 })
 })
 
+test('compact header has one status line, project filter, Settings and a keyboard Refresh icon button', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1' })] })
+  const panel = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+  })
+  const headerNodes = elements(panel.dom.header)
+  assert.ok(headerNodes.some((node) => node.tagName === 'H1' && node.textContent === 'Software Factory'))
+  assert.equal(headerNodes.some((node) => node.id === 'last-updated'), false)
+  assert.equal(panel.dom.statusLine.parentNode, panel.dom.header)
+  assert.equal(panel.dom.statusLine.getAttribute('role'), null)
+  assert.equal(panel.dom.statusLive.getAttribute('role'), 'status')
+  assert.equal(panel.dom.statusLive.parentNode, panel.dom.statusLine)
+  assert.equal(panel.dom.statusAge.parentNode, panel.dom.statusLine)
+  assert.equal(panel.dom.statusLive.textContent, 'Live')
+  assert.equal(panel.dom.statusAge.textContent, ', updated just now')
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
+  assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'ok')
+  const dot = elements(panel.dom.statusLine).find((node) => hasClass(node, 'status-dot'))
+  assert.ok(dot)
+  assert.equal(dot.getAttribute('aria-hidden'), 'true')
+  assert.equal(dot.hidden, false)
+  assert.equal(panel.dom.filterRow.parentNode, panel.dom.header)
+  assert.equal(panel.dom.label.textContent, 'Project')
+  assert.equal(panel.dom.select.options[0].textContent, 'All projects')
+  assert.equal(headerNodes.includes(panel.dom.openSettings), true)
+  assert.equal(headerNodes.includes(panel.dom.refresh), true)
+  assert.equal(panel.dom.refresh.tagName, 'BUTTON')
+  assert.equal(panel.dom.refresh.type, 'button')
+  assert.equal(panel.dom.refresh.getAttribute('title'), 'Refresh')
+  assert.equal(panel.dom.refreshGlyph.getAttribute('aria-hidden'), 'true')
+  assert.equal(panel.dom.refreshGlyph.textContent, '\u21bb')
+  assert.equal(panel.dom.refreshHidden.textContent, 'Refresh')
+  assert.equal(panel.dom.refreshHidden.getAttribute('aria-hidden'), null)
+  assert.equal(panel.dom.refreshWord.hidden, true)
+  assert.equal(panel.dom.refreshWord.getAttribute('aria-hidden'), 'true')
+  assert.equal(accessibleName(panel.dom.refresh), 'Refresh')
+  assert.equal(panel.dom.refresh.disabled, false)
+  panel.dom.refresh.focus()
+  assert.equal(panel.dom.document.activeElement, panel.dom.refresh)
+  panel.dom.refresh.click()
+  await flush()
+  const refreshes = panel.requests.filter((item) => item.method === 'status.refresh')
+  assert.equal(refreshes.length, 1)
+  assert.equal(refreshes[0].options.timeoutMs, 30000)
+
+  const stale = await startPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now: Date.parse('2026-02-01T12:05:00Z'),
+  })
+  assert.equal(stale.dom.refreshWord.hidden, false)
+  assert.equal(stale.dom.refreshWord.textContent, 'Refresh')
+  assert.equal(stale.dom.refreshWord.getAttribute('aria-hidden'), 'true')
+  assert.equal(stale.dom.refreshHidden.getAttribute('aria-hidden'), null)
+  assert.equal(accessibleName(stale.dom.refresh), 'Refresh')
+  assert.equal(stale.dom.statusLive.getAttribute('role'), 'status')
+  assert.equal(stale.dom.statusLive.textContent, 'Out of date')
+  assert.equal(stale.dom.statusAge.textContent, ', updated 5 minutes ago')
+  assert.equal(stale.dom.statusLine.textContent, 'Out of date, updated 5 minutes ago')
+})
+
+test('freshness signs say Live, Out of date, Incomplete and unknown in words', () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const live = freshnessKit.freshnessFor(okPayload(baseSnapshot()), now)
+  assert.equal(live.signWord, 'Live')
+  assert.equal(live.signText, 'Live, updated just now')
+  assert.equal(live.statusText, 'Factory status is current.')
+
+  const old = freshnessKit.freshnessFor(
+    okPayload(baseSnapshot({ generatedAt: '2026-02-01T11:37:00Z' })),
+    now,
+  )
+  assert.equal(old.stale, true)
+  assert.equal(old.signWord, 'Out of date')
+  assert.equal(old.signText, 'Out of date, updated 23 minutes ago')
+
+  const incomplete = freshnessKit.freshnessFor(okPayload(baseSnapshot({ sources: null })), now)
+  assert.equal(incomplete.signWord, 'Incomplete')
+  assert.equal(incomplete.signText, 'Incomplete, updated just now')
+
+  const unknown = freshnessKit.freshnessFor(
+    {
+      state: 'ok',
+      reason: null,
+      readAt: null,
+      snapshot: baseSnapshot({ generatedAt: null }),
+      lastGood: null,
+    },
+    now,
+  )
+  assert.equal(unknown.signWord, 'Out of date')
+  assert.equal(unknown.signText, 'Out of date, last update time unknown')
+
+  const timedOut = freshnessKit.freshnessFor(
+    { state: 'timed-out', reason: 'timeout', readAt: '2026-02-01T12:05:00Z', snapshot: null, lastGood: null },
+    now,
+  )
+  assert.equal(timedOut.signWord, null)
+  assert.equal(timedOut.signText, 'The factory status read timed out.')
+
+  const missing = freshnessKit.freshnessFor(
+    { state: 'missing-command', reason: 'spawn-failed', readAt: null, snapshot: null, lastGood: null },
+    now,
+  )
+  assert.equal(missing.signWord, null)
+  assert.equal(missing.signText, "The factory's status command was not found.")
+
+  const demo = freshnessKit.freshnessFor(
+    okPayload(baseSnapshot({ generatedAt: '2026-01-15T10:00:00Z' })),
+    now,
+    { demo: true },
+  )
+  assert.equal(demo.signWord, 'Live')
+  assert.match(demo.signText, /^Live, updated Jan 15, /)
+  assert.doesNotMatch(demo.signText, /ago/)
+})
+
+test('a remembered snapshot is drawn while status.read is still waiting', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'CACHE-1' })] })
+  const panel = await startPanel({
+    payloads: ['PENDING'],
+    cachedPayload: okPayload(snapshot),
+  })
+  assert.ok(titleButtonIn(panel.dom.content, 'CACHE-1'))
+  assert.equal(panel.cachedRequests.length, 1)
+  assert.equal(panel.cachedRequests[0].options.timeoutMs, 2000)
+  assert.equal(panel.requests.filter((item) => item.method === 'status.read').length, 1)
+  assert.equal(panel.dom.refresh.disabled, true)
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
+})
+
+test('with no remembered snapshot the loading message stays until status.read answers', async () => {
+  const read = deferred()
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'WAIT-1' })] })
+  const panel = await startPanel({ payloads: [read.promise] })
+  assert.equal(panel.dom.content.textContent, 'Reading factory status...')
+  assert.equal(panel.dom.statusLine.textContent, 'Reading factory status...')
+  assert.equal(cardsIn(panel.dom.content).length, 0)
+  read.resolve(okPayload(snapshot))
+  await flush()
+  assert.ok(titleButtonIn(panel.dom.content, 'WAIT-1'))
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
+})
+
+test('an old remembered snapshot is marked out of date and a later read replaces it', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const oldSnapshot = baseSnapshot({
+    generatedAt: '2026-02-01T11:49:00Z',
+    claims: [claim({ issue: 'OLD-1' })],
+  })
+  const oldPanel = await startPanel({
+    payloads: ['PENDING'],
+    cachedPayload: okPayload(oldSnapshot),
+    now,
+  })
+  assert.ok(titleButtonIn(oldPanel.dom.content, 'OLD-1'))
+  assert.equal(hasClass(oldPanel.dom.document.body, 'stale-data'), true)
+  assert.equal(oldPanel.dom.statusLine.textContent, 'Out of date, updated 11 minutes ago')
+  assert.equal(oldPanel.dom.refreshWord.hidden, false)
+
+  const read = deferred()
+  const firstSnapshot = baseSnapshot({ claims: [claim({ issue: 'FIRST-1' })] })
+  const secondSnapshot = baseSnapshot({
+    generatedAt: '2026-02-01T12:05:00Z',
+    claims: [claim({ issue: 'SECOND-1' })],
+  })
+  const replaced = await startPanel({
+    payloads: [read.promise],
+    cachedPayload: okPayload(firstSnapshot),
+    now,
+  })
+  assert.ok(titleButtonIn(replaced.dom.content, 'FIRST-1'))
+  read.resolve({
+    state: 'ok',
+    reason: null,
+    readAt: '2026-02-01T12:05:00Z',
+    snapshot: secondSnapshot,
+    lastGood: { snapshot: secondSnapshot, readAt: '2026-02-01T12:05:00Z' },
+  })
+  await flush()
+  assert.equal(titleButtonIn(replaced.dom.content, 'SECOND-1') !== undefined, true)
+  assert.equal(cardByKey(replaced.dom.content, 'FIRST-1'), undefined)
+  assert.equal(replaced.dom.statusLine.textContent, 'Live, updated just now')
+})
+
+test('Approve stays unavailable on a stale remembered snapshot', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = approveSnapshot({ generatedAt: '2026-02-01T11:40:00Z' })
+  const panel = await startPanel({
+    payloads: ['PENDING'],
+    cachedPayload: okPayload(snapshot),
+    now,
+    reviewRead: sampleReviewAnswer('AA-1', { prNumber: 42 }),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+  })
+  assert.equal(hasClass(panel.dom.document.body, 'stale-data'), true)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  const approve = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'approve'),
+  )
+  assert.ok(approve)
+  assert.match(approve.textContent, /This data is more than 10 minutes old\. Read the details again\./)
+  assert.equal(
+    elements(approve).some((node) => node.tagName === 'BUTTON' && node.textContent === 'Approve'),
+    false,
+  )
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('demo loading and long text states render without a worker', async () => {
+  const loading = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=loading' },
+  })
+  assert.equal(loading.dom.demoBanner.hidden, false)
+  assert.equal(loading.dom.refresh.disabled, true)
+  assert.equal(loading.dom.statusLine.textContent, 'Reading factory status...')
+  assert.equal(loading.dom.content.textContent, 'Reading factory status...')
+  assert.equal(cardsIn(loading.dom.content).length, 0)
+
+  const longText = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&state=long-text' },
+  })
+  const cards = cardsIn(longText.dom.content)
+  assert.ok(cards.length > 0)
+  const longTitle =
+    'A very long invented ticket title that keeps going and includes one unbroken word ' +
+    'Supercalifragilisticexpialidocious'.repeat(4)
+  const titleNode = elements(longText.dom.content).find(
+    (node) => hasClass(node, 'title') && node.textContent === longTitle,
+  )
+  assert.ok(titleNode, 'the full long title is in the card text node')
+  assert.match(longText.dom.content.textContent, /Very long role name that keeps going for a while and does not stop/)
+  assert.match(longText.dom.content.textContent, /example-project-with-a-very-long-name-that-keeps-going/)
+  assert.match(
+    styleSource,
+    /\.card-meta-row\s+\.role-line,\s*\.card-meta-row\s+\.meta\s*\{[^}]*min-width:\s*0/s,
+  )
+  assert.match(styleSource, /\.card\s*\{[^}]*overflow-wrap:\s*anywhere/s)
+})
+
+
+test('every claim status keeps its own word next to a matching owner queue reason on list and board', async () => {
+  const rows = [
+    { status: 'working', stage: 'dev', column: 'building', stateWord: 'Working' },
+    { status: 'at-risk', stage: 'qa', column: 'checking', stateWord: 'At risk' },
+    { status: 'stuck', stage: 'dev', column: 'building', stateWord: 'Stuck' },
+    { status: 'merging', stage: 'merging', column: 'merging', stateWord: 'Merging' },
+    { status: 'waiting-reviews', stage: 'review', column: 'checking', stateWord: 'Waiting for review' },
+    {
+      status: 'waiting-other-work',
+      stage: 'spec',
+      column: 'planning',
+      stateWord: 'Waiting for other work',
+    },
+    {
+      status: 'needs-you-approve-merge',
+      stage: 'awaiting-approval',
+      column: 'merging',
+      stateWord: 'Approve the merge',
+    },
+    {
+      status: 'needs-you-decision',
+      stage: 'awaiting-approval',
+      column: 'merging',
+      stateWord: 'Needs a decision',
+    },
+    { status: 'needs-you-gave-up', stage: 'dev', column: 'building', stateWord: 'Stopped, needs you' },
+    { status: 'requeued', stage: 'fix', column: 'building', stateWord: 'Requeued' },
+    { status: 'done', stage: 'done', column: 'other', stateWord: 'Done' },
+    {
+      status: 'working',
+      statusReason: 'handing over to the next worker',
+      stage: 'dev',
+      column: 'building',
+      stateWord: 'Handing over',
+      label: 'handing over',
+    },
+  ]
+  assert.deepEqual(
+    rows.filter((row) => row.label === undefined).map((row) => row.status).sort(),
+    Object.keys(viewModel.STATUS_WORDS).sort(),
+  )
+  for (const [index, row] of rows.entries()) {
+    const key = 'W-' + (index + 1)
+    const snapshot = baseSnapshot({
+      claims: [
+        claim({
+          issue: key,
+          title: 'Invented owned status ticket',
+          repository: 'alpha',
+          stage: row.stage,
+          status: row.status,
+          statusReason: row.statusReason || null,
+          needsOwner: false,
+        }),
+      ],
+      ownerQueue: [
+        { type: 'decision', issue: key, title: null, since: null, url: null },
+      ],
+    })
+    const expectedWords = [row.stateWord, 'Needs a decision'].filter((word, position, words) => {
+      if (words.indexOf(word) !== position) return false
+      if (row.column === 'building' && word === 'Working') return false
+      if (row.column === 'merging' && word === 'Merging') return false
+      return true
+    })
+    for (const surface of ['panel', 'editor']) {
+      const page = await startPanel({ payload: okPayload(snapshot), surface })
+      const columnNode =
+        surface === 'panel'
+          ? listSection(page.dom.content, row.column)
+          : boardColumns(page.dom.content).find(
+              (column) => column.getAttribute('data-column') === row.column,
+            )
+      assert.ok(columnNode, `${row.label || row.status} ${surface} column ${row.column}`)
+      const card = cardByKey(columnNode, key)
+      assert.ok(card, `${row.label || row.status} ${surface} card is in ${row.column}`)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word') && !hasClass(node, 'owner-note'))
+        .map((node) => node.textContent)
+      assert.deepEqual(
+        words,
+        expectedWords,
+        `${row.label || row.status} ${surface} keeps its state word and exact reason`,
+      )
+      assert.equal(
+        elements(card).some(
+          (node) =>
+            (hasClass(node, 'owner-note') || hasClass(node, 'needs-kind')) &&
+            node.textContent === 'Needs the owner',
+        ),
+        false,
+        `${row.label || row.status} ${surface} does not repeat Needs the owner`,
+      )
+    }
+  }
+})
+
+test('merge entries keep the state word and exact owner reason next to the line word on list and board', async () => {
+  const rows = [
+    {
+      key: 'STK-1',
+      status: 'stuck',
+      stage: 'dev',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Stuck', 'Needs a decision'],
+    },
+    {
+      key: 'RSK-1',
+      status: 'at-risk',
+      stage: 'qa',
+      mergeStatus: 'merging',
+      expectedWords: ['Merging now', 'At risk', 'Needs a decision'],
+    },
+    {
+      key: 'REQ-1',
+      status: 'requeued',
+      stage: 'fix',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Requeued', 'Needs a decision'],
+    },
+    {
+      key: 'HND-1',
+      status: 'working',
+      statusReason: 'handing over to the next worker',
+      stage: 'dev',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Handing over', 'Needs a decision'],
+    },
+    {
+      key: 'DUP-1',
+      status: 'needs-you-decision',
+      stage: 'awaiting-approval',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Needs a decision'],
+    },
+  ]
+  const snapshot = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: rows.map((row) =>
+      claim({
+        issue: row.key,
+        title: 'Invented merge status ticket ' + row.key,
+        repository: 'alpha',
+        stage: row.stage,
+        status: row.status,
+        statusReason: row.statusReason || null,
+        needsOwner: false,
+      }),
+    ),
+    ownerQueue: rows.map((row) => ({
+      type: 'decision',
+      issue: row.key,
+      title: null,
+      since: null,
+      url: null,
+    })),
+    mergeLine: rows.map((row, index) =>
+      mergeLineEntry({
+        issue: row.key,
+        repository: 'alpha',
+        pr: 50 + index,
+        place: index + 1,
+        status: row.mergeStatus,
+      }),
+    ),
+  })
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({
+      payload: okPayload(snapshot),
+      surface,
+      now: Date.parse('2026-02-01T12:00:00Z'),
+    })
+    const section =
+      surface === 'panel'
+        ? mergeLineSection(page.dom.content)
+        : boardColumns(page.dom.content).find(
+            (column) => column.getAttribute('data-column') === 'merging',
+          )
+    assert.ok(section, `${surface} Merging section`)
+    for (const row of rows) {
+      const card = cardByKey(section, row.key)
+      assert.ok(card, `${surface} merge card ${row.key}`)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word') && !hasClass(node, 'owner-note'))
+        .map((node) => node.textContent)
+      assert.deepEqual(words, row.expectedWords, `${surface} merge card ${row.key} words`)
+    }
+  }
+})
+
+test('project filter wording says project in its notice and hidden notes', async () => {
+  const snapshot = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
+    ],
+    ownerQueue: [
+      { type: 'decision', issue: 'QQ-1', title: 'Invented queue item', since: null, url: null },
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'MM-1', repository: 'alpha', pr: 5, place: 1, status: 'waiting' }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(panel.dom.select.options[0].textContent, 'All projects')
+  panel.dom.select.value = 'beta'
+  panel.dom.select.dispatchEvent('change')
+  assert.match(panel.dom.notices.textContent, /Nothing active in this project\./)
+  assert.doesNotMatch(panel.dom.notices.textContent, /repository/i)
+  assert.match(
+    panel.dom.content.textContent,
+    /1 owner queue item is hidden by the project filter\./,
+  )
+  assert.match(
+    panel.dom.content.textContent,
+    /1 merge line entry is hidden by the project filter\./,
+  )
+  assert.doesNotMatch(panel.dom.notices.textContent, /hidden by the repository filter/)
+  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+})
+
+test('the waiting time sentence appears once under the Merging heading in the side panel and wide tab', async () => {
+  const sentence = 'Waiting time is counted from when the change was ready for approval.'
+  const snapshot = mergeLineSnapshot({ claims: [], ownerQueue: [] })
+  const views = [
+    { name: 'side panel list', surface: 'panel', board: false },
+    { name: 'side panel board', surface: 'panel', board: true },
+    { name: 'wide tab', surface: 'editor', board: false },
+  ]
+  for (const view of views) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface: view.surface })
+    if (view.board) resizePanelWidth(page, 700)
+    const section =
+      view.surface === 'panel' && !view.board
+        ? listSection(page.dom.content, 'merging')
+        : boardColumns(page.dom.content).find(
+            (column) => column.getAttribute('data-column') === 'merging',
+          )
+    assert.ok(section, `${view.name} Merging section`)
+    const headings = elements(section).filter((node) => node.tagName === 'H2')
+    assert.deepEqual(headings.map((node) => node.textContent), ['Merging'], `${view.name} heading`)
+    const notes = elements(section).filter((node) => hasClass(node, 'merge-line-note'))
+    assert.equal(notes.length, 1, `${view.name} has one waiting time sentence`)
+    assert.equal(notes[0].textContent, sentence, `${view.name} sentence text`)
+    assert.equal(
+      page.dom.content.textContent.split(sentence).length - 1,
+      1,
+      `${view.name} shows the sentence once`,
+    )
+  }
+})
 
 test('README documents the four batch demo states, the twelve screenshot targets and the DEV-706 picture decision', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')

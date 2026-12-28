@@ -1102,3 +1102,76 @@ test('demo theme token blocks match the fixture for Orca and Tokyo Night in ligh
   assert.doesNotMatch(demoStyle, /(^|\})\s*:root\s*\{/)
   assert.doesNotMatch(styleSource, /--orca-background:/)
 })
+
+test('places segments reach 3 to 1 against each other and the needs you border uses warn in all four themes', () => {
+  const filled = tokenBlock(styleSource, '.capacity-slot-filled {')
+  const empty = tokenBlock(styleSource, '.capacity-slot-empty {')
+  assert.match(filled, /background:\s*var\(--sf-text\)/)
+  assert.match(empty, /background:\s*var\(--sf-border\)/)
+  const proportional = tokenBlock(styleSource, '.capacity-fill {')
+  assert.match(proportional, /background:\s*var\(--sf-text\)/)
+  const proportionalTrack = tokenBlock(styleSource, '.capacity-bar-proportional {')
+  assert.match(proportionalTrack, /background:\s*var\(--sf-border\)/)
+  const needsYou = styleSource.match(/\.card\.card-needs-you\s*\{([^}]*)\}/s)
+  assert.ok(needsYou, 'the needs you card rule is present')
+  assert.match(needsYou[1], /border-color:\s*var\(--sf-warn\)/)
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    const segmentContrast = contrastRatio(hexFor('--sf-text'), hexFor('--sf-border'))
+    assert.ok(
+      segmentContrast >= 3,
+      `${theme.name} filled and empty places segments are ${segmentContrast.toFixed(2)} to 1`,
+    )
+    const borderContrast = contrastRatio(hexFor('--sf-warn'), hexFor('--sf-bg'))
+    assert.ok(
+      borderContrast >= 3,
+      `${theme.name} needs you border on the page is ${borderContrast.toFixed(2)} to 1`,
+    )
+    const cardBorderContrast = contrastRatio(hexFor('--sf-warn'), hexFor('--sf-card'))
+    assert.ok(
+      cardBorderContrast >= 3,
+      `${theme.name} needs you border on a card is ${cardBorderContrast.toFixed(2)} to 1`,
+    )
+  }
+})
+
+test('rules outside the theme token blocks use no fixed colour, font or corner size', () => {
+  for (const rule of parseRules(styleSource)) {
+    if (rule.selector === ':root' || rule.selector === 'html.dark') continue
+    const declarationsList = rule.body
+      .split(';')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    for (const declaration of declarationsList) {
+      const colon = declaration.indexOf(':')
+      if (colon === -1) continue
+      const property = declaration.slice(0, colon).trim().toLowerCase()
+      const value = declaration.slice(colon + 1).trim()
+      if (['color', 'background', 'background-color', 'border-color', 'border'].includes(property)) {
+        assert.doesNotMatch(
+          value,
+          /#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\(/,
+          `${rule.selector} ${property} uses no fixed colour`,
+        )
+      }
+      if (property === 'font-family') {
+        assert.fail(`${rule.selector} sets a fixed font-family`)
+      }
+      if (property === 'border-radius') {
+        assert.ok(
+          value === '0' || value === 'var(--sf-radius)',
+          `${rule.selector} border-radius is 0 or --sf-radius, got ${value}`,
+        )
+      }
+    }
+  }
+})
