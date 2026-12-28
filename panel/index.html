@@ -2448,7 +2448,7 @@
             })
           })
 
-          var mergeLineQuestionCount = 0
+          var mergeLineNeedsCount = 0
           mergeEntries.forEach(function (entry, entryIndex) {
             if (shownEntryClaims[entryIndex]) return
             if (!vmIsText(entry.key) || attachedQuestionIssues[entry.key]) return
@@ -2458,7 +2458,7 @@
             entry.questions = rows.slice()
             entry.questionCount = entry.questions.length
             entry.kinds = ['Question']
-            mergeLineQuestionCount += 1
+            mergeLineNeedsCount += 1
             attachedQuestionIssues[entry.key] = true
           })
 
@@ -2771,7 +2771,7 @@
             ownerNeedsAtLeast: ownerNeedsAtLeast,
             ownerNeedsKnown: ownerNeedsKnown,
             ownerNeedsPresent: ownerNeedsPresent,
-            mergeLineQuestionCount: mergeLineQuestionCount,
+            mergeLineNeedsCount: mergeLineNeedsCount,
             questionsState: questionsState,
             questionsHidden: questionsHidden,
             filter: filter,
@@ -6743,12 +6743,12 @@
                 : ' tickets and questions need you')
             box.appendChild(el('p', 'muted small owner-needs-count', countText))
           }
-          if (model.mergeLineQuestionCount > 0) {
+          if (model.mergeLineNeedsCount > 0) {
             var mergeLineQuestionText =
-              String(model.mergeLineQuestionCount) +
-              (model.mergeLineQuestionCount === 1
-                ? ' question is shown in the merge line.'
-                : ' questions are shown in the merge line.')
+              String(model.mergeLineNeedsCount) +
+              (model.mergeLineNeedsCount === 1
+                ? ' of these is shown in the merge line.'
+                : ' of these are shown in the merge line.')
             box.appendChild(
               el('p', 'muted small merge-line-question-note', mergeLineQuestionText),
             )
