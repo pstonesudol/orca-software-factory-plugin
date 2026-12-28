@@ -2111,21 +2111,41 @@ async function runDiscoveryMatrix(paths, outcome, t) {
         continue
       }
       assert.ok(leftBehindNoticeFor(panel, 'AA-2'), label + ': label notice is raised')
-      const shouldAutoOpen =
-        stateName === 'closed' || (pathName === 'back' && stateName !== 'detailsBatch')
-      if (shouldAutoOpen) {
+      if (stateName === 'closed') {
         assertDiscoveryShowing(panel, outcome, label)
         continue
       }
-      if (pathName === 'back' && stateName === 'detailsBatch') {
-        assert.ok(batchViewIn(panel.dom.content), label + ': returns to selecting view')
-        assert.ok(checkboxFor(panel.dom.content, 'AA-1').checked, label + ': selection kept')
+      if (pathName === 'back') {
+        if (stateName === 'detailsBatch') {
+          assert.ok(batchViewIn(panel.dom.content), label + ': returns to selecting view')
+          assert.ok(checkboxFor(panel.dom.content, 'AA-1').checked, label + ': selection kept')
+        } else {
+          assert.equal(batchViewIn(panel.dom.content), null, label + ': Back closes the batch view')
+          assert.equal(
+            elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+            false,
+            label + ': Back closes settings',
+          )
+          assert.equal(
+            elements(panel.dom.content).some((node) => hasClass(node, 'details-view')),
+            false,
+            label + ': Back closes details',
+          )
+        }
         const offer = offerButtonIn(panel.dom.content)
-        assert.ok(offer, label + ': group is offered')
+        assert.ok(offer, label + ': Back keeps and offers the group instead of reopening it')
         offer.click()
         await flush(12)
         assertDiscoveryShowing(panel, outcome, label + ' after opening offer')
         assert.equal(panel.batchRunRequests.length, 0, label + ': opening offer sends nothing')
+        continue
+      }
+      if (pathName === 'readAgain' && stateName === 'selectingEmpty') {
+        assertDiscoveryShowing(
+          panel,
+          outcome,
+          label + ': Read again shows the group in place when nothing is selected',
+        )
         continue
       }
       const offer = offerButtonIn(panel.dom.content)
@@ -2236,4 +2256,206 @@ test('F12: Read again inside an open selecting view keeps the selection and the 
   assert.equal(resultEntriesIn(panel.dom.content).length, 2)
   assert.ok(leftBehindNoticeFor(panel, 'AA-2'))
   assert.equal(panel.batchRunRequests.length, 0)
+})
+
+test('F15(a): Back from the batch view keeps and offers a late result instead of reopening it', async () => {
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const doneRecord = {
+    state: 'done',
+    confirmationId: 'review_f15a_0001',
+    running: false,
+    total: 2,
+    done: 2,
+    entries: [
+      { issue: 'AA-1', word: 'approved' },
+      { issue: 'AA-2', word: 'changed' },
+    ],
+  }
+  const panel = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery: [new Error('first read failed'), doneRecord],
+  })
+  await flush(10)
+  assert.ok(
+    elements(panel.dom.content).some((node) => hasClass(node, 'batch-discovery-error')),
+    'the failed first read is visible',
+  )
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button')).click()
+  await flush(10)
+  assert.ok(batchViewIn(panel.dom.content), 'Approve several opened')
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
+  await flush(14)
+  assert.equal(
+    batchViewIn(panel.dom.content),
+    null,
+    'Back closes the batch view and does not reopen it on the late result',
+  )
+  assert.equal(panel.batchDiscoveryRequests.length, 2, 'Back retried the failed read')
+  assert.equal(resultEntriesIn(panel.dom.content).length, 0, 'the result is not shown without opening it')
+  const offer = offerButtonIn(panel.dom.content)
+  assert.ok(offer, 'the late result is kept and offered on the main list')
+  offer.click()
+  await flush(10)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+  assert.equal(panel.batchRunRequests.length, 0)
+})
+
+test('F15(b): Back while a confirmed group is sending keeps it running and offers it instead of reopening the progress', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const panel = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery: new Error('first read failed'),
+    now: () => nowValue,
+    approveBatchRead(args) {
+      return {
+        state: 'running',
+        confirmationId: args.confirmationId,
+        running: true,
+        total: 2,
+        done: 0,
+        entries: [
+          { issue: 'AA-1', word: null },
+          { issue: 'AA-2', word: null },
+        ],
+      }
+    },
+  })
+  await flush(10)
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button')).click()
+  await flush(10)
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  toggleRow(panel.dom.content, 'AA-2')
+  await flush(2)
+  continueButtonIn(panel.dom.content).click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  confirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'batch-sending')))
+  t.mock.timers.tick(2000)
+  await flush(8)
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
+  await flush(14)
+  assert.equal(
+    batchViewIn(panel.dom.content),
+    null,
+    'Back closes the view instead of reopening the progress',
+  )
+  const offer = offerButtonIn(panel.dom.content)
+  assert.ok(offer, 'the running group is kept and offered, not reopened')
+  assert.equal(panel.batchRunRequests.length, 1, 'nothing is sent again')
+  offer.click()
+  await flush(10)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'batch-sending')))
+})
+
+test('F15(c): Back from Settings keeps and offers a late result instead of jumping into it', async () => {
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const doneRecord = {
+    state: 'done',
+    confirmationId: 'review_f15c_0001',
+    running: false,
+    total: 2,
+    done: 2,
+    entries: [
+      { issue: 'AA-1', word: 'approved' },
+      { issue: 'AA-2', word: 'changed' },
+    ],
+  }
+  const panel = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery: [new Error('first read failed'), doneRecord],
+  })
+  await flush(10)
+  panel.dom.document.getElementById('open-settings').click()
+  await flush(30)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')))
+  const back = elements(panel.dom.content).find((node) => hasClass(node, 'settings-back'))
+  assert.ok(back)
+  back.click()
+  await flush(14)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+    false,
+    'Settings closes',
+  )
+  assert.equal(
+    batchViewIn(panel.dom.content),
+    null,
+    'Back lands on the main list, not the batch result',
+  )
+  assert.equal(panel.batchDiscoveryRequests.length, 2, 'Back retried the failed read')
+  const offer = offerButtonIn(panel.dom.content)
+  assert.ok(offer, 'the result is kept and offered instead')
+  offer.click()
+  await flush(10)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+})
+
+test('F16: an offered running group is polled by id until it finishes and raises its notice', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const runningRecord = {
+    state: 'running',
+    confirmationId: 'review_f16_0001',
+    running: true,
+    total: 1,
+    done: 0,
+    entries: [{ issue: 'ZZ-1', word: null }],
+  }
+  const doneRecord = {
+    state: 'done',
+    confirmationId: 'review_f16_0001',
+    running: false,
+    total: 1,
+    done: 1,
+    entries: [{ issue: 'ZZ-1', word: 'label-left-behind' }],
+  }
+  const panel = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery: [new Error('first read failed'), runningRecord],
+    approveBatchRead(args) {
+      return { ...doneRecord, confirmationId: args.confirmationId }
+    },
+  })
+  await flush(10)
+  const title = elements(panel.dom.content).find(
+    (node) =>
+      node.tagName === 'BUTTON' &&
+      /^(merge-)?title\|AA-1/.test(node.getAttribute('data-focus-id') || ''),
+  )
+  assert.ok(title, 'a ticket title is present')
+  title.click()
+  await flush(100)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
+  panel.handlers['status.changed'](okPayload(snapshot({ claims })))
+  await flush(14)
+  const offer = offerButtonIn(panel.dom.content)
+  assert.ok(offer, 'the running group is offered, not opened over the open details')
+  assert.equal(leftBehindNoticeFor(panel, 'ZZ-1'), null, 'no notice before it finishes')
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'details-view')),
+    true,
+    'the open details view is not disturbed',
+  )
+  assert.equal(panel.batchReadRequests.length, 0, 'the offer alone sends nothing yet')
+  t.mock.timers.tick(2000)
+  await flush(10)
+  assert.ok(panel.batchReadRequests.length >= 1, 'the offered group is polled by id')
+  assert.ok(leftBehindNoticeFor(panel, 'ZZ-1'), 'the label notice is raised once it finishes')
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'details-view')),
+    true,
+    'the open view stays on details',
+  )
+  assert.equal(batchViewIn(panel.dom.content), null, 'the batch view never opens by itself')
+  assert.equal(panel.batchRunRequests.length, 0, 'reading never sends')
 })
