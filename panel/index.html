@@ -2151,7 +2151,6 @@
             typeof limits.slotsUsed === 'number' &&
             isFinite(limits.slotsUsed) &&
             limits.slotsUsed >= 0 &&
-            limits.slotsUsed <= limits.slots &&
             snap !== null &&
             Array.isArray(snap.claims)
           if (!usable) return { known: false, used: null, total: null, free: null }

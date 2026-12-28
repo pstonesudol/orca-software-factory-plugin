@@ -1255,6 +1255,30 @@ test('places bar shows used and free places in words and matches the status bar'
   assert.equal(proportional.filled, 0)
   assert.equal(proportional.fill.getAttribute('style') === null, true)
   assert.equal(proportional.fill.style.getPropertyValue('width'), '50%')
+
+  const overLimits = baseSnapshot({
+    limits: {
+      slots: 3,
+      slotsUsed: 5,
+      held: 0,
+      maxHeld: 2,
+      stageTimeoutMinutes: 240,
+      ciWaitMaxMinutes: 60,
+      maxAttempts: 3,
+    },
+    claims: [claim({ issue: 'AA-1', stage: 'dev', status: 'working' })],
+  })
+  const overPanel = await startPanel({ payload: okPayload(overLimits), now })
+  const overCapacity = capacityInfo(overPanel.dom.content)
+  assert.equal(overCapacity.used, '5 of 3 places in use')
+  assert.equal(overCapacity.free, '0 free')
+  assert.equal(overCapacity.ariaLabel, '5 of 3 places in use, 0 free')
+  assert.equal(overCapacity.filled, 3)
+  assert.equal(overCapacity.empty, 0)
+  const overStatusText = statusBarItemFor(okPayload(overLimits), now).text
+  assert.match(overStatusText, /5\/3/)
+  const overMatch = overStatusText.match(/(\d+)\/(\d+)/)
+  assert.equal(overCapacity.used, overMatch[1] + ' of ' + overMatch[2] + ' places in use')
 })
 
 test('finished tickets sit in the Done group while unknown stages and queue entries stay in Other', async () => {
