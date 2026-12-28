@@ -1410,6 +1410,10 @@
         line-height: 1.3;
         color: var(--sf-text);
       }
+      .settings-part {
+        display: grid;
+        gap: 10px;
+      }
       .settings-section {
         display: grid;
         gap: 5px;
@@ -1706,6 +1710,11 @@
       .board-stage > * {
         grid-area: 1 / 1;
         min-width: 0;
+      }
+      .board-stage-ticket-open > .board-area {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
       }
       .board-inert {
         pointer-events: none;
@@ -9184,6 +9193,7 @@
         var savedListScrollTop = null
         var savedPanelScrollTop = null
         var ticketPanelSlidePending = false
+        var demoTicketConfirmScrollPending = false
         var pendingFocus = null
         var pendingFocusInfo = null
         var tabBusy = false
@@ -11085,6 +11095,7 @@
               : focusInfoFromFocusId(selectedFocusId)
           savedPanelScrollTop = null
           ticketPanelSlidePending = true
+          demoTicketConfirmScrollPending = false
           pendingFocus = isText(reviewFocus) ? reviewFocus : 'back|' + key
           pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
@@ -11101,6 +11112,7 @@
           selectedFocusInfo = null
           savedPanelScrollTop = null
           ticketPanelSlidePending = false
+          demoTicketConfirmScrollPending = false
           pendingFocus = isText(focusId) ? focusId : isText(key) ? 'title|' + key : null
           pendingFocusInfo =
             focusInfo && focusInfo.id === pendingFocus
@@ -11603,16 +11615,18 @@
           }
           var currentBoard = findByClass(content, 'board')
           var docRoot = document.documentElement
-          if (surface === 'editor' || previousPanelView === 'board') {
-            if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
-              savedBoardScrollLeft = currentBoard.scrollLeft
-            }
-            if (docRoot && typeof docRoot.scrollTop === 'number') {
-              savedBoardScrollTop = docRoot.scrollTop
-            }
-          } else if (previousPanelView === 'list') {
-            if (docRoot && typeof docRoot.scrollTop === 'number') {
-              savedListScrollTop = docRoot.scrollTop
+          if (!detailsViewShown) {
+            if (surface === 'editor' || previousPanelView === 'board') {
+              if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
+                savedBoardScrollLeft = currentBoard.scrollLeft
+              }
+              if (docRoot && typeof docRoot.scrollTop === 'number') {
+                savedBoardScrollTop = docRoot.scrollTop
+              }
+            } else if (previousPanelView === 'list') {
+              if (docRoot && typeof docRoot.scrollTop === 'number') {
+                savedListScrollTop = docRoot.scrollTop
+              }
             }
           }
           var panelViewSwitched =
@@ -11647,11 +11661,15 @@
             selectedFocusInfo = null
             savedPanelScrollTop = null
             ticketPanelSlidePending = false
+            demoTicketConfirmScrollPending = false
           }
           var stale = freshness.stale === true
 
           function appendBoardStage(buildBoard) {
-            var stage = el('div', 'board-stage')
+            var stage = el(
+              'div',
+              selectedTicket ? 'board-stage board-stage-ticket-open' : 'board-stage',
+            )
             var boardWrap = el('div', 'board-area')
             var boardNode = buildBoard(boardWrap)
             if (selectedTicket) {
@@ -11688,6 +11706,22 @@
             }
             if (panelNode && savedPanelScrollTop !== null) {
               panelNode.scrollTop = savedPanelScrollTop
+            } else if (
+              panelNode &&
+              demoTicketConfirmScrollPending &&
+              currentOptions &&
+              currentOptions.demo === true
+            ) {
+              var demoConfirmNode = findByClass(panelNode, 'approve-confirm')
+              if (demoConfirmNode) {
+                var demoConfirmTop =
+                  typeof demoConfirmNode.offsetTop === 'number' &&
+                  isFinite(demoConfirmNode.offsetTop)
+                    ? demoConfirmNode.offsetTop
+                    : 0
+                panelNode.scrollTop = Math.max(0, demoConfirmTop - 8)
+              }
+              demoTicketConfirmScrollPending = false
             }
             return { stage: stage, boardWrap: boardWrap, boardNode: boardNode, panel: panelNode }
           }
@@ -13660,7 +13694,10 @@
           if (!params) return
           if (params.get('page') === 'settings') settingsOpen = true
           var openKey = params.get('open')
-          if (isText(openKey)) selectedKey = openKey
+          if (isText(openKey)) {
+            selectedKey = openKey
+            if (params.get('state') === 'approve-confirm') demoTicketConfirmScrollPending = true
+          }
           var width = params.get('width')
           if (isText(width) && /^[0-9]+$/.test(width)) {
             var px = Number(width)

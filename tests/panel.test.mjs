@@ -19423,3 +19423,154 @@ test('the settings page groups options under Pause, Whole factory and projects w
   })
   assert.match(unsupported.dom.content.textContent, /Update the factory to use this/)
 })
+
+async function withConfirmOffsetTop(value, callback) {
+  const original = Object.getOwnPropertyDescriptor(FakeNode.prototype, 'offsetTop')
+  Object.defineProperty(FakeNode.prototype, 'offsetTop', {
+    configurable: true,
+    get() {
+      return this.classList && this.classList.contains('approve-confirm') ? value : 0
+    },
+  })
+  try {
+    await callback()
+  } finally {
+    if (original) Object.defineProperty(FakeNode.prototype, 'offsetTop', original)
+    else delete FakeNode.prototype.offsetTop
+  }
+}
+
+test('a demo ticket opened with the approval confirmation shows that confirmation without movement', async () => {
+  await withConfirmOffsetTop(420, async () => {
+    const demo = await startPanel({
+      noOrca: true,
+      location: {
+        protocol: 'https:',
+        search: '?demo=1&surface=editor&width=1280&open=ZZ-102&state=approve-confirm',
+      },
+    })
+    await flush(3)
+    const demoPanel = elements(demo.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+    assert.ok(demoPanel)
+    const confirm = approveConfirmIn(demo.dom.content)
+    assert.ok(confirm)
+    assert.ok(approveCancelButtonIn(demo.dom.content))
+    assert.ok(approveConfirmButtonIn(demo.dom.content))
+    assert.equal(demoPanel.scrollTop, 412)
+    assert.equal(hasClass(demoPanel, 'ticket-panel-slide'), false)
+    const heading = elements(confirm).find((node) => hasClass(node, 'approve-confirm-title'))
+    assert.ok(heading)
+    assert.equal(demo.dom.document.activeElement, heading)
+    assert.equal(heading._focusOptions && heading._focusOptions.preventScroll, true)
+
+    const snapshot = approveSnapshot()
+    const real = await startPanel({
+      payload: okPayload(snapshot),
+      surface: 'panel',
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    })
+    titleButtonIn(real.dom.content, 'AA-1').click()
+    await flush(3)
+    const panelBefore = elements(real.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+    assert.ok(panelBefore)
+    panelBefore.scrollTop = 20
+    approveButtonIn(real.dom.content).click()
+    await flush()
+    assert.ok(approveConfirmIn(real.dom.content))
+    const panelAfter = elements(real.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+    assert.ok(panelAfter)
+    assert.equal(panelAfter.scrollTop, 20)
+  })
+})
+
+test('an open ticket clips the board stage behind it in both surfaces and keeps the settings group gap', async () => {
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: 'Clipped ticket', stage: 'dev', status: 'working' })],
+  })
+  const clipRule = styleSource.match(/\.board-stage-ticket-open\s*>\s*\.board-area\s*\{([^}]*)\}/s)
+  assert.ok(clipRule, 'the open ticket clip rule is present')
+  assert.match(clipRule[1], /position:\s*absolute/)
+  assert.match(clipRule[1], /inset:\s*0/)
+  assert.match(clipRule[1], /overflow:\s*hidden/)
+  const settingsPartRule = styleSource.match(/\.settings-part\s*\{([^}]*)\}/s)
+  assert.ok(settingsPartRule, 'the settings part rule is present')
+  assert.match(settingsPartRule[1], /display:\s*grid/)
+  assert.match(settingsPartRule[1], /gap:\s*10px/)
+
+  for (const mode of ['panel-list', 'panel-board', 'editor']) {
+    const surface = mode === 'editor' ? 'editor' : 'panel'
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface,
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleReviewAnswer('AA-1'),
+    })
+    if (mode === 'panel-board') resizePanelWidth(panel, 700)
+    if (mode === 'panel-list') resizePanelWidth(panel, 320)
+    const closedStage = elements(panel.dom.content).find((node) => hasClass(node, 'board-stage'))
+    assert.ok(closedStage)
+    assert.equal(hasClass(closedStage, 'board-stage-ticket-open'), false, mode)
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    const openStage = elements(panel.dom.content).find((node) => hasClass(node, 'board-stage'))
+    assert.ok(openStage)
+    assert.equal(hasClass(openStage, 'board-stage-ticket-open'), true, mode)
+    const boardWrap = elements(openStage).find((node) => hasClass(node, 'board-area'))
+    assert.ok(boardWrap)
+    assert.equal(boardWrap.hasAttribute('inert'), true, mode)
+    assert.equal(boardWrap.getAttribute('aria-hidden'), 'true', mode)
+    assert.equal(hasClass(boardWrap, 'board-inert'), true, mode)
+    assert.ok(elements(openStage).find((node) => hasClass(node, 'ticket-panel')), mode)
+    backButtonIn(panel.dom.content).click()
+    await flush(2)
+    const restoredStage = elements(panel.dom.content).find((node) => hasClass(node, 'board-stage'))
+    assert.equal(hasClass(restoredStage, 'board-stage-ticket-open'), false, mode)
+  }
+})
+
+test('closing a ticket restores the saved board scroll even when the page was clipped while open', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Scroll ticket', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BB-1', title: 'Second ticket', stage: 'qa', status: 'working' }),
+    ],
+  })
+  for (const surface of ['panel', 'editor']) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface,
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleReviewAnswer('AA-1'),
+    })
+    if (surface === 'panel') resizePanelWidth(panel, 700)
+    const board = boardIn(panel.dom.content)
+    assert.ok(board)
+    board.scrollLeft = 140
+    panel.dom.document.documentElement.scrollTop = 250
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    panel.dom.document.documentElement.scrollTop = 58
+    backButtonIn(panel.dom.content).click()
+    await flush(2)
+    assert.equal(boardIn(panel.dom.content).scrollLeft, 140, surface)
+    assert.equal(panel.dom.document.documentElement.scrollTop, 250, surface)
+    assert.equal(panel.dom.document.activeElement, titleButtonIn(panel.dom.content, 'AA-1'), surface)
+  }
+
+  const listPanel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleReviewAnswer('AA-1'),
+  })
+  resizePanelWidth(listPanel, 320)
+  listPanel.dom.document.documentElement.scrollTop = 300
+  titleButtonIn(listPanel.dom.content, 'AA-1').click()
+  await flush(3)
+  listPanel.dom.document.documentElement.scrollTop = 58
+  backButtonIn(listPanel.dom.content).click()
+  await flush(2)
+  assert.equal(listPanel.dom.document.documentElement.scrollTop, 300)
+  assert.equal(listPanel.dom.document.activeElement, titleButtonIn(listPanel.dom.content, 'AA-1'))
+})
