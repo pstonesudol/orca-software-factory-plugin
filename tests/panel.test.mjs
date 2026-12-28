@@ -1063,7 +1063,7 @@ test('an owner queue item without a usable issue is hidden under a filter and sh
   }
 })
 
-test('hidden items note and Nothing active in this repository appear together', async () => {
+test('hidden items note and Nothing active in this project appear together', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
@@ -1082,7 +1082,7 @@ test('hidden items note and Nothing active in this repository appear together', 
   const select = panel.dom.select
   select.value = 'beta'
   select.dispatchEvent('change')
-  assert.match(panel.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(panel.dom.notices.textContent, /Nothing active in this project\./)
   assert.match(
     panel.dom.content.textContent,
     /1 owner queue item is hidden by the project filter\./,
@@ -4385,7 +4385,7 @@ test('nothing active is neutral, needs readable lists, ignores done work, counts
   })
   const donePanel = await startPanel({ payload: okPayload(doneOnly), now })
   assert.match(donePanel.dom.notices.textContent, /Nothing active/)
-  assert.doesNotMatch(donePanel.dom.notices.textContent, /Nothing active in this repository/)
+  assert.doesNotMatch(donePanel.dom.notices.textContent, /Nothing active in this project/)
 
   const nullClaims = await startPanel({
     payload: okPayload(baseSnapshot({ claims: null, ownerQueue: [] })),
@@ -4445,7 +4445,7 @@ test('nothing active is neutral, needs readable lists, ignores done work, counts
   const hidden = await startPanel({ payload: okPayload(onlyAlphaActive), now })
   hidden.dom.select.value = 'beta'
   hidden.dom.select.dispatchEvent('change')
-  assert.match(hidden.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(hidden.dom.notices.textContent, /Nothing active in this project\./)
   assert.doesNotMatch(
     hidden.dom.notices.textContent,
     /The factory is on and has no work in progress\./,
@@ -8210,7 +8210,7 @@ test('merge line entries without claims count as active work without double coun
   const hidden = await startPanel({ payload: okPayload(betaOnly), now })
   hidden.dom.select.value = 'alpha'
   hidden.dom.select.dispatchEvent('change')
-  assert.match(hidden.dom.notices.textContent, /Nothing active in this repository\./)
+  assert.match(hidden.dom.notices.textContent, /Nothing active in this project\./)
   assert.match(
     hidden.dom.content.textContent,
     /1 merge line entry is hidden by the project filter\./,
@@ -18308,4 +18308,35 @@ test('merge entries keep the state word and exact owner reason next to the line 
       assert.deepEqual(words, row.expectedWords, `${surface} merge card ${row.key} words`)
     }
   }
+})
+
+test('project filter wording says project in its notice and hidden notes', async () => {
+  const snapshot = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: [
+      claim({ issue: 'AA-1', repository: 'alpha', stage: 'dev', status: 'working' }),
+    ],
+    ownerQueue: [
+      { type: 'decision', issue: 'QQ-1', title: 'Invented queue item', since: null, url: null },
+    ],
+    mergeLine: [
+      mergeLineEntry({ issue: 'MM-1', repository: 'alpha', pr: 5, place: 1, status: 'waiting' }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(panel.dom.select.options[0].textContent, 'All projects')
+  panel.dom.select.value = 'beta'
+  panel.dom.select.dispatchEvent('change')
+  assert.match(panel.dom.notices.textContent, /Nothing active in this project\./)
+  assert.doesNotMatch(panel.dom.notices.textContent, /repository/i)
+  assert.match(
+    panel.dom.content.textContent,
+    /1 owner queue item is hidden by the project filter\./,
+  )
+  assert.match(
+    panel.dom.content.textContent,
+    /1 merge line entry is hidden by the project filter\./,
+  )
+  assert.doesNotMatch(panel.dom.notices.textContent, /hidden by the repository filter/)
+  assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
 })
