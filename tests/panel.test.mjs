@@ -19574,3 +19574,75 @@ test('closing a ticket restores the saved board scroll even when the page was cl
   assert.equal(listPanel.dom.document.documentElement.scrollTop, 300)
   assert.equal(listPanel.dom.document.activeElement, titleButtonIn(listPanel.dom.content, 'AA-1'))
 })
+
+async function withStageTopOffset(getStageTop, callback) {
+  const original = Object.getOwnPropertyDescriptor(FakeNode.prototype, 'getBoundingClientRect')
+  const baseRect = original.value
+  Object.defineProperty(FakeNode.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value() {
+      const rect = baseRect.call(this)
+      if (this.classList && this.classList.contains('board-stage')) {
+        return Object.assign({}, rect, { top: getStageTop(this.ownerDocument) })
+      }
+      return rect
+    },
+  })
+  try {
+    await callback()
+  } finally {
+    Object.defineProperty(FakeNode.prototype, 'getBoundingClientRect', original)
+  }
+}
+
+test('the ticket height uses the real stage position below notices and does not depend on page scroll', async () => {
+  const panelRule = styleSource.match(/\.ticket-panel\s*\{([^}]*)\}/s)
+  assert.ok(panelRule, 'the ticket panel rule is present')
+  assert.match(panelRule[1], /top:\s*var\(--sf-header-height,\s*72px\)/)
+  assert.match(
+    panelRule[1],
+    /max-height:\s*calc\(100dvh - var\(--sf-ticket-top,\s*var\(--sf-header-height,\s*72px\)\) - 24px\)/,
+  )
+  assert.match(panelRule[1], /min-height:\s*200px/)
+
+  const snapshot = baseSnapshot({
+    factory: { enabled: false, templateCommit: 'abc123def456' },
+    claims: [claim({ issue: 'AA-1', title: 'Notice ticket', stage: 'dev', status: 'working' })],
+  })
+  let stageDocumentTop = 186
+  await withStageTopOffset(
+    (doc) => stageDocumentTop - (doc.documentElement.scrollTop || 0),
+    async () => {
+      const panel = await startPanel({
+        payload: okPayload(snapshot),
+        surface: 'panel',
+        headerHeight: 56,
+      })
+      resizePanelWidth(panel, 700)
+      assert.match(panel.dom.notices.textContent, /Factory is off/)
+      titleButtonIn(panel.dom.content, 'AA-1').click()
+      await flush(3)
+      const root = panel.dom.document.documentElement
+      assert.equal(root.style.getPropertyValue('--sf-header-height'), '64px')
+      assert.equal(root.style.getPropertyValue('--sf-ticket-top'), '186px')
+
+      root.scrollTop = 80
+      contentWidthObserver(panel).callback([
+        { target: panel.dom.content, contentRect: { width: 700 } },
+      ])
+      assert.equal(
+        root.style.getPropertyValue('--sf-ticket-top'),
+        '186px',
+        'outer scroll does not change the measured stage top',
+      )
+
+      stageDocumentTop = 244
+      panel.windowListeners.resize.forEach((listener) => listener({ type: 'resize' }))
+      assert.equal(root.style.getPropertyValue('--sf-ticket-top'), '244px')
+
+      panel.dom.openSettings.click()
+      await flush(3)
+      assert.equal(root.style.getPropertyValue('--sf-ticket-top'), '')
+    },
+  )
+})

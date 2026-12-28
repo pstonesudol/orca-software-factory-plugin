@@ -1724,7 +1724,8 @@
         top: var(--sf-header-height, 72px);
         align-self: start;
         justify-self: end;
-        max-height: calc(100dvh - var(--sf-header-height, 72px) - 24px);
+        min-height: 200px;
+        max-height: calc(100dvh - var(--sf-ticket-top, var(--sf-header-height, 72px)) - 24px);
         overflow-y: auto;
         padding: 10px 12px;
         background: var(--sf-bg);
@@ -8760,6 +8761,7 @@
             renderingSnapshot = false
           }
           syncPauseExpiryTimer(null, currentFreshness)
+          syncTicketHeight()
           var wanted = pendingFocus || (savedFocus && savedFocus.id) || null
           pendingFocus = null
           pendingFocusInfo = null
@@ -9558,6 +9560,41 @@
           if (offset !== null) root.style.setProperty('--sf-header-height', offset + 'px')
         }
 
+        function ticketStageTopPx() {
+          if (!content) return null
+          var stage = findByClass(content, 'board-stage')
+          if (!stage || typeof stage.getBoundingClientRect !== 'function') return null
+          var rect = stage.getBoundingClientRect()
+          if (!rect || typeof rect.top !== 'number' || !isFinite(rect.top)) return null
+          var scrollTop = 0
+          var root = document.documentElement
+          if (root && typeof root.scrollTop === 'number' && isFinite(root.scrollTop)) {
+            scrollTop = root.scrollTop
+          }
+          var top = rect.top + scrollTop
+          if (!isFinite(top)) return null
+          if (top < 0) top = 0
+          return Math.ceil(top)
+        }
+
+        function syncTicketHeight() {
+          var root = document.documentElement
+          if (!root || !root.style || typeof root.style.setProperty !== 'function') return
+          var top = ticketStageTopPx()
+          if (top === null) {
+            if (typeof root.style.removeProperty === 'function') {
+              root.style.removeProperty('--sf-ticket-top')
+            }
+            return
+          }
+          root.style.setProperty('--sf-ticket-top', top + 'px')
+        }
+
+        function syncLayoutOffsets() {
+          syncHeaderOffset()
+          syncTicketHeight()
+        }
+
         function setStatus(message, state, showDot) {
           if (!statusLine || !statusLiveNode) return
           if (statusDotNode) statusDotNode.hidden = showDot !== true
@@ -9788,7 +9825,7 @@
           if (refreshWord) refreshWord.hidden = freshness.stale !== true
           renderNotices(freshness, model)
           document.body.classList.toggle('stale-data', freshness.stale === true)
-          syncHeaderOffset()
+          syncLayoutOffsets()
         }
 
         function renderFooter(freshness) {
@@ -11701,9 +11738,6 @@
               stage.appendChild(panelNode)
             }
             content.appendChild(stage)
-            if (boardNode && savedBoardScrollLeft !== null && surface !== 'panel') {
-              boardNode.scrollLeft = savedBoardScrollLeft
-            }
             if (panelNode && savedPanelScrollTop !== null) {
               panelNode.scrollTop = savedPanelScrollTop
             } else if (
@@ -11723,50 +11757,43 @@
               }
               demoTicketConfirmScrollPending = false
             }
+            if (boardNode && savedBoardScrollLeft !== null) {
+              boardNode.scrollLeft = savedBoardScrollLeft
+            }
+            var stageRoot = document.documentElement
+            if (stageRoot && typeof stageRoot.scrollTop === 'number') {
+              if (surface === 'panel') {
+                if (panelViewMode() === 'board') {
+                  if (savedBoardScrollTop !== null) {
+                    stageRoot.scrollTop = savedBoardScrollTop
+                  } else if (previousPanelView === 'list') {
+                    stageRoot.scrollTop = 0
+                  }
+                } else if (savedListScrollTop !== null) {
+                  stageRoot.scrollTop = savedListScrollTop
+                } else if (previousPanelView === 'board') {
+                  stageRoot.scrollTop = 0
+                }
+              } else if (savedBoardScrollTop !== null) {
+                stageRoot.scrollTop = savedBoardScrollTop
+              }
+            }
             return { stage: stage, boardWrap: boardWrap, boardNode: boardNode, panel: panelNode }
           }
 
           function renderPanelListInto(boardWrap) {
             boardWrap.classList.add('panel-list')
             renderListInto(boardWrap, model, prAllowedHosts, openGroups, stale)
-            var listRoot = document.documentElement
-            if (listRoot && typeof listRoot.scrollTop === 'number') {
-              if (savedListScrollTop !== null) {
-                listRoot.scrollTop = savedListScrollTop
-              } else if (previousPanelView === 'board') {
-                listRoot.scrollTop = 0
-              }
-            }
           }
 
           function renderPanelBoardInto(boardWrap) {
             boardWrap.classList.add('panel-board')
-            var boardNode = renderBoardInto(boardWrap, model, prAllowedHosts, stale)
-            if (boardNode && savedBoardScrollLeft !== null) {
-              boardNode.scrollLeft = savedBoardScrollLeft
-            }
-            var boardRoot = document.documentElement
-            if (boardRoot && typeof boardRoot.scrollTop === 'number') {
-              if (savedBoardScrollTop !== null) {
-                boardRoot.scrollTop = savedBoardScrollTop
-              } else if (previousPanelView === 'list') {
-                boardRoot.scrollTop = 0
-              }
-            }
-            return boardNode
+            return renderBoardInto(boardWrap, model, prAllowedHosts, stale)
           }
 
           function renderWideBoardInto(boardWrap) {
             boardWrap.classList.add('wide-layout')
-            var boardNode = renderBoardInto(boardWrap, model, prAllowedHosts, stale)
-            if (boardNode && savedBoardScrollLeft !== null) {
-              boardNode.scrollLeft = savedBoardScrollLeft
-            }
-            if (savedBoardScrollTop !== null) {
-              var wideRoot = document.documentElement
-              if (wideRoot) wideRoot.scrollTop = savedBoardScrollTop
-            }
-            return boardNode
+            return renderBoardInto(boardWrap, model, prAllowedHosts, stale)
           }
 
           if (!settingsOpen) renderPausedNotice(content, snapshot, freshness)
@@ -11856,8 +11883,8 @@
                     requested === 'batch-confirm-heading'))
               if (
                 demoConfirmHeading ||
-                (surface === 'editor' &&
-                  (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0))
+                requested.indexOf('title|') === 0 ||
+                requested.indexOf('merge-title|') === 0
               ) {
                 pendingTarget.focus({ preventScroll: true })
               } else {
@@ -13811,12 +13838,12 @@
         }
 
         if (typeof window.addEventListener === 'function') {
-          window.addEventListener('resize', syncHeaderOffset)
+          window.addEventListener('resize', syncLayoutOffsets)
         }
         if (typeof window.ResizeObserver === 'function' && appHeader) {
           try {
             new window.ResizeObserver(function () {
-              syncHeaderOffset()
+              syncLayoutOffsets()
             }).observe(appHeader)
           } catch (error) {
             // The measured header height still refreshes on render and resize.
@@ -13829,12 +13856,13 @@
               var entry = entries[entries.length - 1]
               if (!entry || !entry.contentRect) return
               applyPanelWidth(entry.contentRect.width)
+              syncTicketHeight()
             }).observe(content)
           } catch (error) {
             // Without a usable observer the side panel keeps the list.
           }
         }
-        syncHeaderOffset()
+        syncLayoutOffsets()
 
         if (!window.orca) {
           if (isDemoRequested()) {
