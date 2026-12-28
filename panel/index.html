@@ -4028,6 +4028,10 @@
           'not-ready': true,
           unclear: true,
           unavailable: true,
+          'switch-off': true,
+          unsupported: true,
+          'wrong-stage': true,
+          'bot-merge-off': true,
         }
         var APPROVE_KNOWN_RESULT_WORDS = {
           approved: true,
@@ -4442,6 +4446,12 @@
           approveKey = key
           approveFlow = 'idle'
           approveNotice = null
+          if (approveIsObject(approvePending[key])) {
+            approveFlow = 'sending'
+            approveConfirmHead = approvePending[key].head
+            approveConfirmFactsData = null
+            approveNotice = null
+          }
         }
 
         function approveHeadFromAnswer(remoteAnswer) {
@@ -4581,6 +4591,7 @@
         }
 
         function handleApproveAnswer(result, issue, head) {
+          if (approveIsText(issue)) delete approvePending[issue]
           var word = approveIsObject(result) && approveIsText(result.state) ? result.state : 'unclear'
           var sentHead = approveIsText(head) ? head : null
           var open = selectedKey === issue && reviewKey === issue
@@ -4691,6 +4702,9 @@
           }
           if (approveIsText(issue) && Object.prototype.hasOwnProperty.call(approveLastAnswers, issue)) {
             delete approveLastAnswers[issue]
+          }
+          if (approveIsText(issue)) {
+            approvePending[issue] = { head: approveIsText(head) ? head : null }
           }
           var request
           try {
@@ -4895,7 +4909,10 @@
           }
           section.appendChild(actions)
 
-          if (approveFlow === 'confirming' || approveFlow === 'sending') {
+          if (
+            approveFlow === 'confirming' ||
+            (approveFlow === 'sending' && Array.isArray(approveConfirmFactsData))
+          ) {
             var confirmWrap = el('div', 'approve-confirm')
             confirmWrap.addEventListener('keydown', approveConfirmKeydown)
             var heading = el('h4', 'approve-confirm-title', 'Are you sure?')
@@ -6543,6 +6560,7 @@
         var approveFlow = 'idle'
         var approveNotice = null
         var approveLastAnswers = {}
+        var approvePending = {}
         var approveLeftBehindNotices = {}
         var approveFocusAfterRead = null
         var approveConfirmHead = null

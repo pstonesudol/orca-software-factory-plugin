@@ -14984,6 +14984,10 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     'not-ready',
     'unclear',
     'anything-else',
+    'switch-off',
+    'unsupported',
+    'bot-merge-off',
+    'wrong-stage',
   ]
   for (const word of shortLived) {
     let wordNow = Date.parse('2026-02-01T12:00:00Z')
@@ -15010,6 +15014,119 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     assert.ok(approveButtonIn(shortPanel.dom.content), `${word} button remains`)
     assert.equal(shortPanel.approveRequests.length, 1, `${word} never sends again`)
   }
+})
+
+test('a switch-off answer is dropped after reopening and turning the switch on shows the Approve button', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: (args) => ({ state: 'switch-off', issue: args.issue }),
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approving from the dashboard is off',
+  )
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveMessageIn(panel.dom.content), null)
+  assert.equal(
+    approveSectionIn(panel.dom.content).textContent.includes('Approving from the dashboard is off'),
+    false,
+  )
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.ok(approveButton)
+  assert.equal(approveButton.hidden, false)
+  assert.equal(panel.approveRequests.length, 1)
+})
+
+test('reopening details during a pending approval shows the sending line and shows the answer when it arrives', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.ok(approveConfirmIn(panel.dom.content))
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(approveSendingIn(panel.dom.content).textContent, 'Sending your approval. This can take a few minutes.')
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const sending = approveSendingIn(panel.dom.content)
+  assert.ok(sending)
+  assert.equal(sending.textContent, 'Sending your approval. This can take a few minutes.')
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.equal(approveButton === null || approveButton.hidden === true, true)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 1)
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(4)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+})
+
+test('a rejected pending approval clears the mark and shows the answer in reopened details', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(
+    approveSendingIn(panel.dom.content).textContent,
+    'Sending your approval. This can take a few minutes.',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  pending.reject(new Error('invented failure'))
+  await flush(4)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'No clear answer. Check the pull request before you try again',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveSendingIn(panel.dom.content), null)
 })
 
 test('the pressable Approve the merge target is at least 24 pixels and never overlaps the title button', () => {
