@@ -11509,11 +11509,26 @@
           return null
         }
 
+        function isInsideInert(node) {
+          var current = node
+          while (current) {
+            if (
+              typeof current.hasAttribute === 'function' &&
+              current.hasAttribute('inert')
+            ) {
+              return true
+            }
+            current = current.parentNode
+          }
+          return false
+        }
+
         function findFocusTarget(root, focusId) {
-          if (root && typeof root.getAttribute === 'function') {
+          if (!root || isInsideInert(root)) return null
+          if (typeof root.getAttribute === 'function') {
             if (root.getAttribute('data-focus-id') === focusId) return root
           }
-          var children = root && root.childNodes ? root.childNodes : []
+          var children = root.childNodes ? root.childNodes : []
           for (var index = 0; index < children.length; index += 1) {
             var found = findFocusTarget(children[index], focusId)
             if (found) return found
@@ -11522,11 +11537,12 @@
         }
 
         function collectFocusControls(root, controls) {
-          if (root && typeof root.getAttribute === 'function') {
+          if (!root || isInsideInert(root)) return
+          if (typeof root.getAttribute === 'function') {
             var focusId = root.getAttribute('data-focus-id')
             if (isText(focusId)) controls.push(root)
           }
-          var children = root && root.childNodes ? root.childNodes : []
+          var children = root.childNodes ? root.childNodes : []
           for (var index = 0; index < children.length; index += 1) {
             collectFocusControls(children[index], controls)
           }
@@ -11606,7 +11622,7 @@
         }
 
         function firstHeadingFocusTarget(root) {
-          if (!root) return null
+          if (!root || isInsideInert(root)) return null
           if (
             root.nodeType === 1 &&
             typeof root.getAttribute === 'function' &&
@@ -11623,7 +11639,7 @@
         }
 
         function doneSummaryFocusTarget(root) {
-          if (!root) return null
+          if (!root || isInsideInert(root)) return null
           if (
             root.nodeType === 1 &&
             root.tagName === 'SUMMARY' &&
@@ -11641,7 +11657,7 @@
         }
 
         function firstControlFocusTarget(root) {
-          if (!root) return null
+          if (!root || isInsideInert(root)) return null
           if (
             root.nodeType === 1 &&
             (root.tagName === 'BUTTON' ||
@@ -12013,8 +12029,9 @@
           syncPauseExpiryTimer(snapshot, freshness)
 
           var focusRoot = content
+          var openPanel = null
           if (selectedTicket) {
-            var openPanel = findByClass(content, 'ticket-panel')
+            openPanel = findByClass(content, 'ticket-panel')
             if (openPanel) focusRoot = openPanel
           }
           var allowHeadingFallback = surface === 'panel' || !!selectedTicket
@@ -12054,18 +12071,37 @@
             }
           }
           if (!focused && savedFocus) {
-            var focusTarget = findFocusTargetWithFallback(
-              focusRoot,
-              savedFocus.id,
-              savedFocus,
-              allowHeadingFallback,
-            )
+            var focusTarget = null
+            if (selectedTicket && openPanel) {
+              focusTarget = findFocusTargetWithFallback(
+                openPanel,
+                savedFocus.id,
+                savedFocus,
+                false,
+              )
+            }
             if (!focusTarget) {
               focusTarget = findFocusTargetWithFallback(
                 notices,
                 savedFocus.id,
                 savedFocus,
                 false,
+              )
+            }
+            if (!focusTarget) {
+              focusTarget = findFocusTargetWithFallback(
+                content,
+                savedFocus.id,
+                savedFocus,
+                false,
+              )
+            }
+            if (!focusTarget && allowHeadingFallback) {
+              focusTarget = findFocusTargetWithFallback(
+                focusRoot,
+                savedFocus.id,
+                savedFocus,
+                true,
               )
             }
             if (focusTarget && typeof focusTarget.focus === 'function') {

@@ -18943,6 +18943,48 @@ test('the board stays drawn behind an open ticket but is inert and focus stays i
   assert.equal(isInertNode(boardCardTitle), true)
 })
 
+test('a refresh restores focus outside the ticket panel and never inside the inert board', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Open ticket', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BB-1', title: 'Board ticket', stage: 'qa', status: 'working' }),
+    ],
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleReviewAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.ok(detailsIn(panel.dom.content))
+
+  const wideTab = buttonByText(panel.dom.content, 'Open the wide tab')
+  assert.ok(wideTab)
+  wideTab.focus()
+  assert.equal(panel.dom.document.activeElement, wideTab)
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush(3)
+  const restoredWideTab = buttonByText(panel.dom.content, 'Open the wide tab')
+  assert.ok(restoredWideTab)
+  assert.notEqual(restoredWideTab, wideTab)
+  assert.equal(panel.dom.document.activeElement, restoredWideTab)
+  assert.equal(isInertNode(restoredWideTab), false)
+
+  const boardTitle = focusById(panel.dom.content, 'title|BB-1')
+  assert.ok(boardTitle)
+  assert.equal(isInertNode(boardTitle), true)
+  boardTitle.focus()
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush(3)
+  const boardTitleAfter = focusById(panel.dom.content, 'title|BB-1')
+  assert.ok(boardTitleAfter)
+  assert.equal(isInertNode(boardTitleAfter), true)
+  assert.notEqual(panel.dom.document.activeElement, boardTitleAfter)
+  assert.equal(isInertNode(panel.dom.document.activeElement), false)
+})
+
 test('Close and Escape follow the layer order and return to Approve several or settings as expected', async () => {
   const snapshot = approveSnapshot()
   const panel = await startPanel({
