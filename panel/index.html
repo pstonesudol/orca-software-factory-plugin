@@ -5578,12 +5578,13 @@
         }
 
         function approveConfirmKeydown(event) {
-          if (event && event.repeat === true) return
-          if (event && event.key === 'Escape') {
-            if (event.preventDefault) event.preventDefault()
-            if (event.stopPropagation) event.stopPropagation()
-            if (approveFlow === 'confirming') closeApproveConfirm(true)
-          }
+          if (!event) return
+          if (event.repeat === true) return
+          if (event.key !== 'Escape') return
+          if (approveFlow !== 'confirming') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          closeApproveConfirm(true)
         }
 
         function approveButtonKeydown(event, action) {
@@ -6911,11 +6912,11 @@
         function batchConfirmKeydown(event) {
           if (!event) return
           if (event.repeat === true) return
-          if (event.key === 'Escape') {
-            if (event.preventDefault) event.preventDefault()
-            if (event.stopPropagation) event.stopPropagation()
-            if (batchFlow === 'confirming') batchCancelConfirm(true)
-          }
+          if (event.key !== 'Escape') return
+          if (batchFlow !== 'confirming') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          batchCancelConfirm(true)
         }
 
         function renderBatchEntry(snapshot) {
@@ -8091,11 +8092,11 @@
             if (event.preventDefault) event.preventDefault()
             return
           }
-          if (event.key === 'Escape') {
-            if (event.preventDefault) event.preventDefault()
-            if (event.stopPropagation) event.stopPropagation()
-            if (settingsFlow === 'confirming') closeSettingsConfirm(true)
-          }
+          if (event.key !== 'Escape') return
+          if (settingsFlow !== 'confirming') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          closeSettingsConfirm(true)
         }
 
         function settingsControlKeydown(event, action) {

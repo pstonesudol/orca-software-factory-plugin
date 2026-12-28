@@ -7,7 +7,13 @@ import { ownerNeedsFor } from '../worker/owner-needs.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
 import { shapeRemote, shapeReview } from '../worker/review-shape.mjs'
 import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
-import { FakeNode, createPanelDocument, passEventThroughNodeThenWindow, walk } from './fake-dom.mjs'
+import {
+  FakeNode,
+  bubbleEventThroughAncestorsThenWindow,
+  createPanelDocument,
+  passEventThroughNodeThenWindow,
+  walk,
+} from './fake-dom.mjs'
 
 const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
 
@@ -18918,6 +18924,155 @@ test('Close and Escape follow the layer order and return to Approve several or s
   buttonByText(settingsPanel.dom.content, 'Back').click()
   await flush(3)
   assert.ok(detailsIn(settingsPanel.dom.content))
+})
+
+test('Escape after cancelling the approve confirmation closes the ticket and returns focus to the same card', async () => {
+  for (const cancelWith of ['escape', 'button']) {
+    const snapshot = approveSnapshot()
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface: 'panel',
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    })
+    resizePanelWidth(panel, 700)
+    boardIn(panel.dom.content).scrollLeft = 120
+    panel.dom.document.documentElement.scrollTop = 80
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    approveButtonIn(panel.dom.content).click()
+    await flush()
+    assert.ok(approveConfirmIn(panel.dom.content), cancelWith + ' opens the confirmation')
+    if (cancelWith === 'escape') {
+      const heading = focusById(panel.dom.content, 'approve-confirm-heading|AA-1')
+      assert.ok(heading)
+      bubbleEventThroughAncestorsThenWindow(heading, panel.windowListeners, { key: 'Escape' })
+      await flush(3)
+    } else {
+      const cancel = approveCancelButtonIn(panel.dom.content)
+      assert.ok(cancel)
+      cancel.click()
+      await flush(3)
+    }
+    assert.equal(
+      approveConfirmIn(panel.dom.content) === null,
+      true,
+      cancelWith + ' closes the confirmation',
+    )
+    assert.ok(detailsIn(panel.dom.content), cancelWith + ' keeps the ticket open')
+    const approveButton = approveButtonIn(panel.dom.content)
+    assert.equal(panel.dom.document.activeElement === approveButton, true)
+    bubbleEventThroughAncestorsThenWindow(approveButton, panel.windowListeners, { key: 'Escape' })
+    await flush(3)
+    assert.equal(
+      detailsIn(panel.dom.content) === undefined,
+      true,
+      cancelWith + ' then Escape closes the ticket',
+    )
+    assert.equal(cardsIn(panel.dom.content).length > 0, true)
+    assert.equal(
+      panel.dom.document.activeElement === titleButtonIn(panel.dom.content, 'AA-1'),
+      true,
+    )
+    assert.equal(boardIn(panel.dom.content).scrollLeft, 120)
+    assert.equal(panel.dom.document.documentElement.scrollTop, 80)
+  }
+})
+
+test('Escape in the approve section while an approval is sending closes the ticket as Back does', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const snapshot = approveSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    approveRun: () => pending.promise,
+    now: () => nowValue,
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.ok(approveSendingIn(panel.dom.content))
+  const focused = panel.dom.document.activeElement
+  assert.ok(focused)
+  bubbleEventThroughAncestorsThenWindow(focused, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(detailsIn(panel.dom.content) === undefined, true)
+  assert.equal(cardsIn(panel.dom.content).length > 0, true)
+  assert.equal(
+    panel.dom.document.activeElement === titleButtonIn(panel.dom.content, 'AA-1'),
+    true,
+  )
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(3)
+})
+
+test('one Escape press with the approve confirmation open closes only the confirmation', async () => {
+  const snapshot = approveSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  const cancel = approveCancelButtonIn(panel.dom.content)
+  assert.ok(cancel)
+  bubbleEventThroughAncestorsThenWindow(cancel, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(approveConfirmIn(panel.dom.content) === null, true)
+  assert.ok(detailsIn(panel.dom.content))
+  assert.equal(panel.dom.document.activeElement === approveButtonIn(panel.dom.content), true)
+})
+
+test('Escape with the settings page open never closes the ticket and takes only an open pause confirmation', async () => {
+  const snapshot = approveSnapshot({
+    factory: {
+      enabled: true,
+      templateCommit: 'abc123def456',
+      intakePauseSupported: true,
+      intakePause: null,
+    },
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    settingsRead: { state: 'ok', actionsEnabled: true, settings: settingsRows() },
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  panel.dom.openSettings.click()
+  await flush(3)
+  const pauseSection = () => elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  assert.ok(pauseSection())
+  const start = elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start'))
+  assert.ok(start)
+  bubbleEventThroughAncestorsThenWindow(start, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')))
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')), false)
+  start.click()
+  await flush()
+  const cancel = elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-cancel'))
+  assert.ok(cancel)
+  bubbleEventThroughAncestorsThenWindow(cancel, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')), false)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')))
+  buttonByText(panel.dom.content, 'Back').click()
+  await flush(3)
+  assert.ok(detailsIn(panel.dom.content))
 })
 
 test('closing a ticket restores the board scroll and focus in both surfaces, and a gone card falls back to a heading', async () => {
