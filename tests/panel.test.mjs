@@ -1647,7 +1647,8 @@ test('every status has a word, and mint and alert tones stay on owner and proble
       block.selector.includes('.tone-alert') ||
         block.selector.includes(".status[data-state='error']") ||
         block.selector.includes(".review-word[data-state='danger']") ||
-        block.selector.includes(".approve-message[data-state='danger']"),
+        block.selector.includes(".approve-message[data-state='danger']") ||
+        block.selector.includes(".settings-message[data-state='danger']"),
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
@@ -16000,4 +16001,324 @@ test('demo settings and pause states render without a worker and with hostile te
   for (const panel of [standard, off, unsupported, confirm, refused, locked, pauseOwner, pauseUpdate, notice]) {
     assert.equal(panel.requests.length, 0)
   }
+})
+
+test('a pause confirmation is discarded when its branch is not rendered and controls work again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = settingsSnapshot()
+  const panel = await openSettingsPanel({ now: () => nowValue })
+  const pauseSection = () => elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')).click()
+  await flush()
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')))
+  nowValue += 20 * 60 * 1000
+  panel.handlers['status.changed']({
+    state: 'timed-out',
+    reason: 'timeout',
+    readAt: '2026-02-01T12:10:00Z',
+    snapshot: null,
+    lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+  })
+  await flush(2)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+  assert.match(pauseSection().textContent, /The pause state is unknown\./)
+  const row = settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')
+  elements(row).find((node) => hasClass(node, 'settings-step-plus')).click()
+  await flush()
+  const after = settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')
+  assert.match(after.textContent, /6 tickets/)
+  elements(after).find((node) => hasClass(node, 'settings-save')).click()
+  await flush()
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')))
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-cancel')).click()
+  await flush()
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush(2)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+
+  nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const ownerPanel = await openSettingsPanel({ now: () => nowValue })
+  const ownerPause = () => elements(ownerPanel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(ownerPause()).find((node) => hasClass(node, 'settings-pause-start')).click()
+  await flush()
+  assert.ok(elements(ownerPanel.dom.content).some((node) => hasClass(node, 'settings-confirm')))
+  ownerPanel.handlers['status.changed'](okPayload(pauseSnapshot('owner', '2099-01-15T13:00:00Z')))
+  await flush(2)
+  assert.equal(
+    elements(ownerPanel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+  assert.match(ownerPause().textContent, /End the pause/)
+  elements(ownerPause()).find((node) => hasClass(node, 'settings-pause-end')).click()
+  await flush()
+  const endConfirm = elements(ownerPanel.dom.content).find((node) => hasClass(node, 'settings-confirm'))
+  assert.ok(endConfirm)
+  assert.match(endConfirm.textContent, /New tickets and ideas can start again/)
+})
+
+test('a pending change keeps its answer across Back and reopen and never closes another confirmation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openSettingsPanel({
+    now: () => nowValue,
+    settingsSet: () => pending.promise,
+  })
+  elements(settingsSectionByKey(panel, 'limits.maxConcurrentImplementations'))
+    .find((node) => hasClass(node, 'settings-step-plus'))
+    .click()
+  await flush()
+  elements(settingsSectionByKey(panel, 'limits.maxConcurrentImplementations'))
+    .find((node) => hasClass(node, 'settings-save'))
+    .click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush()
+  assert.equal(panel.settingsSetRequests.length, 1)
+  buttonByTextIn(panel.dom.content, 'Back').click()
+  await flush(2)
+  panel.dom.openSettings.click()
+  await flush(3)
+  const pauseStart = elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause-start'))
+  assert.ok(pauseStart)
+  pauseStart.click()
+  await flush()
+  assert.equal(panel.pauseRequests.length, 0)
+  assert.equal(
+    elements(panel.dom.content).some(
+      (node) =>
+        hasClass(node, 'settings-confirm') &&
+        /No new tickets or ideas start/.test(node.textContent),
+    ),
+    false,
+  )
+  pending.resolve({ state: 'locked', actionsEnabled: true, settings: settingsRows() })
+  await flush(4)
+  const notice = elements(panel.dom.content).find((node) => hasClass(node, 'settings-message'))
+  assert.ok(notice)
+  assert.equal(notice.textContent, 'Merging in this project cannot be changed here.')
+  const pausedButton = elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause-start'))
+  pausedButton.click()
+  await flush()
+  const confirms = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-confirm'))
+  assert.equal(confirms.length, 1)
+  assert.match(confirms[0].textContent, /No new tickets or ideas start for 1 hour\./)
+
+  const closedPending = deferred()
+  const closedPanel = await openSettingsPanel({
+    now: () => nowValue,
+    settingsSet: () => closedPending.promise,
+  })
+  elements(settingsSectionByKey(closedPanel, 'limits.maxConcurrentImplementations'))
+    .find((node) => hasClass(node, 'settings-step-plus'))
+    .click()
+  await flush()
+  elements(settingsSectionByKey(closedPanel, 'limits.maxConcurrentImplementations'))
+    .find((node) => hasClass(node, 'settings-save'))
+    .click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(closedPanel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush()
+  buttonByTextIn(closedPanel.dom.content, 'Back').click()
+  await flush(2)
+  closedPending.resolve({ state: 'locked', actionsEnabled: true, settings: settingsRows() })
+  await flush(4)
+  closedPanel.dom.openSettings.click()
+  await flush(3)
+  const reopenedNotice = elements(closedPanel.dom.content).find((node) => hasClass(node, 'settings-message'))
+  assert.ok(reopenedNotice)
+  assert.equal(reopenedNotice.textContent, 'Merging in this project cannot be changed here.')
+  assert.equal(
+    elements(closedPanel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+})
+
+test('a busy pause refusal shows the busy text and keeps the known state', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openSettingsPanel({
+    now: () => nowValue,
+    pauseRun: { state: 'busy', pauseStateRead: true },
+  })
+  const pauseSection = () => elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')).click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush(4)
+  assert.equal(panel.pauseRequests.length, 1)
+  const notice = elements(panel.dom.content).find((node) => hasClass(node, 'settings-message'))
+  assert.ok(notice)
+  assert.equal(notice.textContent, 'Another change or a factory update is running. Try again in a moment.')
+  assert.equal(panel.dom.content.textContent.includes('The pause state is unknown.'), false)
+  assert.match(pauseSection().textContent, /New work is not paused/)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+
+  const ownerPanel = await openSettingsPanel({
+    snapshot: pauseSnapshot('owner'),
+    now: () => nowValue,
+    pauseRun: { state: 'other-pause', pauseStateRead: true },
+  })
+  const ownerPause = () => elements(ownerPanel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(ownerPause()).find((node) => hasClass(node, 'settings-pause-end')).click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(ownerPanel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush(4)
+  const ownerNotice = elements(ownerPanel.dom.content).find((node) => hasClass(node, 'settings-message'))
+  assert.ok(ownerNotice)
+  assert.equal(ownerNotice.textContent, 'Another pause is active, so nothing was changed.')
+  assert.match(ownerPause().textContent, /New work is paused until /)
+  assert.equal(ownerPanel.dom.content.textContent.includes('The pause state is unknown.'), false)
+})
+
+test('opening settings while a change is running shows busy text instead of a read failure', async () => {
+  const panel = await openSettingsPanel({
+    settingsRead: { state: 'busy', actionsEnabled: false, settings: [] },
+  })
+  const text = panel.dom.content.textContent
+  assert.equal(text.includes('The factory settings could not be read.'), false)
+  assert.equal(text.includes('Another change or a factory update is running. Try again in a moment.'), true)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-reload')))
+})
+
+test('settings danger notices have a visible danger style rule', () => {
+  assert.match(
+    styleSource,
+    /\.settings-message\[data-state='danger'\]\s*\{[^}]*color:\s*var\(--sf-danger\)/s,
+  )
+})
+
+test('settings controls are labelled per row, mark pressed state, keep focus off disabled steps and announce pause results', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const rows = settingsRows({
+    rowPatch(row) {
+      if (row.key === 'limits.maxConcurrentImplementations') return { value: 2, effective: 2 }
+      if (row.key === 'limits.maxRemediationAttempts') return { value: 4, effective: 4 }
+      return null
+    },
+  })
+  const panel = await openSettingsPanel({ rows, now: () => nowValue })
+  const plusButtons = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-step-plus'))
+  const minusButtons = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-step-minus'))
+  assert.equal(plusButtons.length, 2)
+  assert.equal(minusButtons.length, 2)
+  assert.equal(new Set(plusButtons.map((node) => node.getAttribute('aria-label'))).size, 2)
+  assert.equal(new Set(minusButtons.map((node) => node.getAttribute('aria-label'))).size, 2)
+  for (const node of plusButtons) assert.match(node.getAttribute('aria-label'), /^Increase /)
+  for (const node of minusButtons) assert.match(node.getAttribute('aria-label'), /^Decrease /)
+  const options = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-option'))
+  assert.ok(options.length > 0)
+  for (const option of options) {
+    assert.ok(['true', 'false'].includes(option.getAttribute('aria-pressed')))
+  }
+  assert.ok(options.some((node) => node.getAttribute('aria-pressed') === 'true'))
+  assert.ok(options.some((node) => node.getAttribute('aria-pressed') === 'false'))
+
+  const dec = elements(settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')).find((node) =>
+    hasClass(node, 'settings-step-minus'),
+  )
+  dec.focus()
+  dec.click()
+  await flush()
+  const ticketAfter = settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')
+  assert.equal(elements(ticketAfter).find((node) => hasClass(node, 'settings-step-minus')).disabled, true)
+  const focusedAfterDec = panel.dom.document.activeElement
+  assert.ok(focusedAfterDec)
+  assert.equal(focusedAfterDec.disabled, false)
+  assert.ok(elements(ticketAfter).includes(focusedAfterDec))
+
+  const inc = elements(settingsSectionByKey(panel, 'limits.maxRemediationAttempts')).find((node) =>
+    hasClass(node, 'settings-step-plus'),
+  )
+  inc.focus()
+  inc.click()
+  await flush()
+  const fixAfter = settingsSectionByKey(panel, 'limits.maxRemediationAttempts')
+  assert.equal(elements(fixAfter).find((node) => hasClass(node, 'settings-step-plus')).disabled, true)
+  const focusedAfterInc = panel.dom.document.activeElement
+  assert.ok(focusedAfterInc)
+  assert.equal(focusedAfterInc.disabled, false)
+  assert.ok(elements(fixAfter).includes(focusedAfterInc))
+
+  const pausePanel = await openSettingsPanel({ now: () => nowValue })
+  const pauseStart = () =>
+    elements(pausePanel.dom.content).find((node) => hasClass(node, 'settings-pause-start'))
+  pauseStart().click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(pausePanel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush(4)
+  assert.equal(pausePanel.dom.sessionStatus.textContent, 'New work is paused.')
+
+  const endPanel = await openSettingsPanel({
+    snapshot: pauseSnapshot('owner'),
+    now: () => nowValue,
+  })
+  elements(endPanel.dom.content).find((node) => hasClass(node, 'settings-pause-end')).click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(endPanel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush(4)
+  assert.equal(endPanel.dom.sessionStatus.textContent, 'The pause has ended.')
+})
+
+test('two projects with the same repository slug get separate sections and separate choices', async () => {
+  const base = settingsRows()
+  const rows = [
+    base[0],
+    base[1],
+    { ...base[2], repository: { slug: 'shared', name: 'Alpha One' }, value: false, effective: false },
+    { ...base[3], repository: { slug: 'shared', name: 'Alpha One' }, value: 'off', effective: 'off' },
+    { ...base[2], repository: { slug: 'shared', name: 'Beta Two' }, value: false, effective: false },
+    { ...base[3], repository: { slug: 'shared', name: 'Beta Two' }, value: 'off', effective: 'off' },
+  ]
+  const panel = await openSettingsPanel({ rows })
+  const sections = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-project'))
+  assert.equal(sections.length, 2)
+  assert.deepEqual(
+    sections.map((node) => node.getAttribute('data-project-name')),
+    ['Alpha One', 'Beta Two'],
+  )
+  const betaOption = elements(sections[1])
+    .filter((node) => hasClass(node, 'settings-option'))
+    .find((node) => node.getAttribute('data-value') === 'always')
+  betaOption.click()
+  await flush()
+  const alphaAfter = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-project'))[0]
+  const alphaAlways = elements(alphaAfter)
+    .filter((node) => hasClass(node, 'settings-option'))
+    .find((node) => node.getAttribute('data-value') === 'always')
+  assert.equal(alphaAlways.getAttribute('aria-pressed'), 'false')
+  const betaAfter = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-project'))[1]
+  const betaAlways = elements(betaAfter)
+    .filter((node) => hasClass(node, 'settings-option'))
+    .find((node) => node.getAttribute('data-value') === 'always')
+  assert.equal(betaAlways.getAttribute('aria-pressed'), 'true')
 })

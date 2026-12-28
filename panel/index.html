@@ -1090,6 +1090,9 @@
       .settings-message[data-state='ok'] {
         color: var(--sf-ok);
       }
+      .settings-message[data-state='danger'] {
+        color: var(--sf-danger);
+      }
       .settings-confirm {
         margin-top: 4px;
         padding: 8px 10px;
@@ -5014,6 +5017,7 @@
         }
         var SETTINGS_PAUSE_REFUSAL_TEXT = {
           'other-pause': 'Another pause is active, so nothing was changed.',
+          busy: 'Another change or a factory update is running. Try again in a moment.',
           failed: 'No clear answer. Check whether new work is paused before you try again.',
           'timed-out': 'No clear answer. Check whether new work is paused before you try again.',
           unclear: 'No clear answer. Check whether new work is paused before you try again.',
@@ -5322,12 +5326,51 @@
             settingsIsObject(row.repository) && settingsIsText(row.repository.slug)
               ? row.repository.slug
               : ''
-          return String(row.key) + '|' + repository
+          var name =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.name)
+              ? row.repository.name
+              : ''
+          return String(row.key) + '|' + repository + (name ? '|' + name : '')
         }
 
         function settingsProjectName(row) {
           if (!settingsIsObject(row) || !settingsIsObject(row.repository)) return ''
           return settingsIsText(row.repository.name) ? row.repository.name : row.repository.slug
+        }
+
+        function settingsRowMatchesConfirm(row, confirm) {
+          if (!settingsIsObject(row) || !settingsIsObject(confirm)) return false
+          if (confirm.kind !== 'setting' || row.key !== confirm.key) return false
+          var slug =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.slug)
+              ? row.repository.slug
+              : null
+          var repository = confirm.repository || null
+          if (slug !== repository) return false
+          if (repository === null) return true
+          var rowName =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.name)
+              ? row.repository.name
+              : slug
+          var confirmName = settingsIsText(confirm.repositoryName)
+            ? confirm.repositoryName
+            : repository
+          return rowName === confirmName
+        }
+
+        function settingsConfirmAnchorVisible(confirm, pauseState, now) {
+          if (!settingsIsObject(confirm)) return false
+          if (confirm.kind === 'setting') {
+            if (settingsReadState !== 'ok' || !Array.isArray(settingsRows)) return false
+            return settingsRows.some(function (row) {
+              return settingsRowMatchesConfirm(row, confirm)
+            })
+          }
+          if (confirm.kind === 'pause-start') return pauseState.kind === 'none'
+          if (confirm.kind === 'pause-stop') {
+            return pauseState.kind === 'owner' && !!settingsTimeText(pauseState.expiresAt, now)
+          }
+          return false
         }
 
         function settingsPausedNoticeText(snapshot, freshness, now, flags) {
@@ -5607,16 +5650,27 @@
               var currentNumber = Number(choice)
               if (!isFinite(currentNumber)) currentNumber = Number(row.effective)
               var controls = el('div', 'settings-controls')
+              var stepFocus = function (direction, nextNumber) {
+                var decDisabled = min !== null && nextNumber <= min
+                var incDisabled = max !== null && nextNumber >= max
+                if (direction === 'dec' && !decDisabled) return 'settings-dec|' + rowId
+                if (direction === 'inc' && !incDisabled) return 'settings-inc|' + rowId
+                if (!decDisabled) return 'settings-dec|' + rowId
+                if (!incDisabled) return 'settings-inc|' + rowId
+                return 'settings-value|' + rowId
+              }
+              var rowTitle = settingsRowTitle(row.key).toLowerCase()
               var minus = el('button', 'settings-step settings-step-minus', '-')
               minus.type = 'button'
               minus.setAttribute('data-focus-id', 'settings-dec|' + rowId)
-              minus.setAttribute('aria-label', 'Decrease')
+              minus.setAttribute('aria-label', 'Decrease ' + rowTitle)
               if (min !== null && currentNumber <= min) minus.disabled = true
               var minusAction = function () {
                 if (settingsFlow !== 'idle') return
                 if (min !== null && currentNumber <= min) return
-                settingsChoices[rowId] = String(Math.max(min !== null ? min : currentNumber - 1, currentNumber - 1))
-                pendingFocus = 'settings-dec|' + rowId
+                var nextNumber = Math.max(min !== null ? min : currentNumber - 1, currentNumber - 1)
+                settingsChoices[rowId] = String(nextNumber)
+                pendingFocus = stepFocus('dec', nextNumber)
                 pendingFocusInfo = null
                 renderSettingsView()
               }
@@ -5630,17 +5684,20 @@
               markFocusControl(minus, 'button')
               controls.appendChild(minus)
               var valueNode = el('span', 'settings-choice', settingsValueLabel(currentNumber, row.key))
+              valueNode.setAttribute('tabindex', '-1')
+              valueNode.setAttribute('data-focus-id', 'settings-value|' + rowId)
               controls.appendChild(valueNode)
               var plus = el('button', 'settings-step settings-step-plus', '+')
               plus.type = 'button'
               plus.setAttribute('data-focus-id', 'settings-inc|' + rowId)
-              plus.setAttribute('aria-label', 'Increase')
+              plus.setAttribute('aria-label', 'Increase ' + rowTitle)
               if (max !== null && currentNumber >= max) plus.disabled = true
               var plusAction = function () {
                 if (settingsFlow !== 'idle') return
                 if (max !== null && currentNumber >= max) return
-                settingsChoices[rowId] = String(Math.min(max !== null ? max : currentNumber + 1, currentNumber + 1))
-                pendingFocus = 'settings-inc|' + rowId
+                var nextNumber = Math.min(max !== null ? max : currentNumber + 1, currentNumber + 1)
+                settingsChoices[rowId] = String(nextNumber)
+                pendingFocus = stepFocus('inc', nextNumber)
                 pendingFocusInfo = null
                 renderSettingsView()
               }
@@ -5683,7 +5740,7 @@
                   'data-focus-id',
                   'settings-option|' + rowId + '|' + item.token,
                 )
-                if (choice === item.token) button.setAttribute('aria-pressed', 'true')
+                button.setAttribute('aria-pressed', choice === item.token ? 'true' : 'false')
                 markFocusControl(button, 'button')
                 var optionAction = function () {
                   if (settingsFlow !== 'idle') return
@@ -5722,13 +5779,7 @@
               node.appendChild(save)
             }
           }
-          if (
-            settingsConfirm &&
-            settingsConfirm.kind === 'setting' &&
-            settingsConfirm.key === row.key &&
-            (settingsConfirm.repository || null) ===
-              (row.repository && settingsIsText(row.repository.slug) ? row.repository.slug : null)
-          ) {
+          if (settingsConfirm && settingsRowMatchesConfirm(row, settingsConfirm)) {
             settingsRenderConfirmBlock(node)
           }
           section.appendChild(node)
@@ -5736,6 +5787,20 @@
 
         function renderSettingsPage(target, snapshot, freshness) {
           var now = nowMs()
+          var pauseFlags = {
+            missingCommand: settingsPauseMissingCommand === true,
+            readFailed: settingsPauseReadFailed === true,
+          }
+          var pauseState = settingsPauseState(snapshot, freshness, now, pauseFlags)
+          var confirmVisible = settingsConfirm
+            ? settingsConfirmAnchorVisible(settingsConfirm, pauseState, now)
+            : false
+          if (settingsFlow === 'confirming' && settingsConfirm && !confirmVisible) {
+            discardSettingsConfirm()
+            confirmVisible = false
+          }
+          var sendingUnanchored =
+            settingsFlow === 'sending' && settingsConfirm && !confirmVisible
           var page = el('div', 'settings-page')
           var headerRow = el('div', 'settings-header')
           var back = el('button', 'back-button settings-back', 'Back')
@@ -5760,6 +5825,17 @@
             page.appendChild(notice)
           }
 
+          if (sendingUnanchored) {
+            var pendingSending = el(
+              'p',
+              'settings-message settings-sending',
+              'Sending your change.',
+            )
+            pendingSending.setAttribute('tabindex', '-1')
+            pendingSending.setAttribute('data-focus-id', 'settings-sending')
+            page.appendChild(pendingSending)
+          }
+
           if (settingsReadState === 'ok' && settingsActionsEnabled !== true) {
             page.appendChild(
               el(
@@ -5777,11 +5853,6 @@
           pauseTitle.setAttribute('tabindex', '-1')
           pauseTitle.setAttribute('data-focus-id', 'settings-pause-title')
           pauseSection.appendChild(pauseTitle)
-          var pauseFlags = {
-            missingCommand: settingsPauseMissingCommand === true,
-            readFailed: settingsPauseReadFailed === true,
-          }
-          var pauseState = settingsPauseState(snapshot, freshness, now, pauseFlags)
           if (pauseState.kind === 'unsupported') {
             pauseSection.appendChild(
               el('p', 'settings-note settings-pause-message', 'Update the factory to use this'),
@@ -5898,6 +5969,22 @@
             settingsPart.appendChild(
               el('p', 'settings-note settings-unsupported', 'Update the factory to use this'),
             )
+          } else if (settingsReadState === 'busy') {
+            settingsPart.appendChild(
+              el('p', 'settings-note settings-read-busy', settingsRefusalText('busy')),
+            )
+            var busyReload = el('button', 'settings-reload', 'Refresh')
+            busyReload.type = 'button'
+            busyReload.setAttribute('data-focus-id', 'settings-reload')
+            markFocusControl(busyReload, 'button')
+            var busyReloadAction = function () {
+              requestSettingsRead()
+            }
+            busyReload.addEventListener('click', busyReloadAction)
+            busyReload.addEventListener('keydown', function (event) {
+              settingsControlKeydown(event, busyReloadAction)
+            })
+            settingsPart.appendChild(busyReload)
           } else if (settingsReadState !== 'ok') {
             settingsPart.appendChild(
               el(
@@ -5940,19 +6027,22 @@
             rows.forEach(function (row) {
               if (!row || !settingsIsObject(row.repository)) return
               var slugValue = row.repository.slug
+              var nameValue = settingsIsText(row.repository.name)
+                ? row.repository.name
+                : slugValue
+              var groupKey = String(slugValue) + '|' + String(nameValue)
               var group = null
               for (var projectIndex = 0; projectIndex < projects.length; projectIndex += 1) {
-                if (projects[projectIndex].slug === slugValue) {
+                if (projects[projectIndex].key === groupKey) {
                   group = projects[projectIndex]
                   break
                 }
               }
               if (!group) {
                 group = {
+                  key: groupKey,
                   slug: slugValue,
-                  name: settingsIsText(row.repository.name)
-                    ? row.repository.name
-                    : slugValue,
+                  name: nameValue,
                   rows: [],
                 }
                 projects.push(group)
@@ -5963,10 +6053,14 @@
               var projectSection = el('section', 'settings-section settings-project')
               projectSection.setAttribute('data-settings-section', 'project')
               projectSection.setAttribute('data-project-slug', project.slug)
+              projectSection.setAttribute('data-project-name', project.name)
               projectSection.addEventListener('keydown', settingsConfirmKeydown)
               var projectTitle = el('h3', 'settings-section-title', project.name)
               projectTitle.setAttribute('tabindex', '-1')
-              projectTitle.setAttribute('data-focus-id', 'settings-project-title|' + project.slug)
+              projectTitle.setAttribute(
+                'data-focus-id',
+                'settings-project-title|' + project.slug + '|' + project.name,
+              )
               projectSection.appendChild(projectTitle)
               project.rows.forEach(function (row) {
                 settingsRenderRow(projectSection, row, settingsActionsEnabled, settingsChoices)
@@ -6015,13 +6109,15 @@
           settingsReadState = 'loading'
           settingsRows = null
           settingsActionsEnabled = false
-          settingsNotice = null
-          settingsChoices = {}
-          settingsPauseMissingCommand = false
-          settingsPauseReadFailed = false
+          if (settingsFlow !== 'sending') {
+            settingsChoices = {}
+            if (settingsFlow === 'confirming') discardSettingsConfirm()
+          } else if (!settingsConfirm) {
+            discardSettingsConfirm()
+          }
           settingsDemoConfirmOpened = false
-          discardSettingsConfirm()
-          pendingFocus = 'settings-heading'
+          pendingFocus =
+            settingsFlow === 'sending' && settingsConfirm ? 'settings-sending' : 'settings-heading'
           pendingFocusInfo = null
           renderSettingsView()
           requestSettingsRead()
@@ -6031,9 +6127,8 @@
           if (!settingsOpen) return
           settingsOpen = false
           settingsReadToken += 1
-          discardSettingsConfirm()
-          settingsNotice = null
-          settingsChoices = {}
+          if (settingsFlow === 'confirming') discardSettingsConfirm()
+          if (settingsFlow !== 'sending') settingsChoices = {}
           settingsDemoConfirmOpened = false
           pendingFocus = null
           pendingFocusInfo = null
@@ -6116,6 +6211,7 @@
             renderSettingsView()
             return
           }
+          var actionToken = ++settingsActionToken
           var request
           try {
             if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
@@ -6146,27 +6242,34 @@
               )
             }
           } catch (error) {
-            handleSettingsActionAnswer(confirm, null, confirmId)
+            handleSettingsActionAnswer(confirm, null, confirmId, actionToken)
             return
           }
           Promise.resolve(request)
             .then(function (result) {
-              handleSettingsActionAnswer(confirm, result, confirmId)
+              handleSettingsActionAnswer(confirm, result, confirmId, actionToken)
             })
             .catch(function () {
-              handleSettingsActionAnswer(confirm, null, confirmId)
+              handleSettingsActionAnswer(confirm, null, confirmId, actionToken)
             })
         }
 
-        function handleSettingsActionAnswer(confirm, answer, confirmId) {
+        function handleSettingsActionAnswer(confirm, answer, confirmId, actionToken) {
+          if (
+            actionToken !== settingsActionToken ||
+            settingsFlow !== 'sending' ||
+            !settingsIsObject(settingsConfirm)
+          ) {
+            return
+          }
           var kind = settingsIsObject(confirm) ? confirm.kind : 'setting'
           var state =
             answer && typeof answer === 'object' && typeof answer.state === 'string'
               ? answer.state
               : 'unclear'
           discardSettingsConfirm()
-          announceSession('')
           if (kind === 'setting') {
+            settingsReadToken += 1
             if (answer && Array.isArray(answer.settings)) {
               settingsRows = answer.settings
               settingsActionsEnabled = answer.actionsEnabled === true
@@ -6208,32 +6311,45 @@
             renderSettingsView()
             return
           }
+          settingsPauseMissingCommand = false
           if (state === 'done') {
             if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
+            else if (answer && answer.pauseStateRead === true) settingsPauseReadFailed = false
+            var doneText = kind === 'pause-stop' ? 'The pause has ended.' : 'New work is paused.'
             settingsNotice = null
+            announceSession(doneText)
             pendingFocus = 'settings-pause-title'
             pendingFocusInfo = null
-            renderSettingsView()
-            return
-          }
-          if (state === 'other-pause') {
+          } else if (state === 'other-pause') {
             if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
+            else if (answer && answer.pauseStateRead === true) settingsPauseReadFailed = false
             var otherText = settingsPauseRefusalText('other-pause')
             settingsNotice = { text: otherText, state: 'warn' }
             announceSession(otherText)
             pendingFocus = 'settings-message'
             pendingFocusInfo = null
-            renderSettingsView()
+          } else if (state === 'busy') {
+            var busyText = settingsPauseRefusalText('busy')
+            settingsNotice = { text: busyText, state: 'warn' }
+            announceSession(busyText)
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+          } else {
+            if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
+            else if (answer && answer.pauseStateRead === true) settingsPauseReadFailed = false
+            var unclearText = settingsPauseRefusalText(
+              state === 'failed' || state === 'timed-out' ? state : 'unclear',
+            )
+            settingsNotice = { text: unclearText, state: 'danger' }
+            announceSession(unclearText)
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+          }
+          if (settingsOpen && settingsReadState === 'busy') {
+            settingsReadToken += 1
+            requestSettingsRead()
             return
           }
-          if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
-          var unclearText = settingsPauseRefusalText(
-            state === 'failed' || state === 'timed-out' ? state : 'unclear',
-          )
-          settingsNotice = { text: unclearText, state: 'danger' }
-          announceSession(unclearText)
-          pendingFocus = 'settings-message'
-          pendingFocusInfo = null
           renderSettingsView()
         }
 
@@ -6449,6 +6565,7 @@
         var settingsChoices = {}
         var settingsConfirm = null
         var settingsFlow = 'idle'
+        var settingsActionToken = 0
         var settingsConfirmReadyAt = 0
         var settingsConfirmTimer = null
         var settingsConfirmTimerFired = false
