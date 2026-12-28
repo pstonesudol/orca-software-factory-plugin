@@ -6642,6 +6642,7 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   assert.equal(building.tickets[0].word, 'Stopped, needs you')
   const needsYou = model.columns.find((column) => column.key === 'needs-you')
   assert.equal(needsYou.count, 0)
+  assert.equal(model.ownerNeedsKnown, false)
   const panelNeedsYou = model.groups.find((group) => group.key === 'needs-you')
   assert.equal(panelNeedsYou.tickets.some((ticket) => ticket.key === 'NO-OWNER'), true)
   assert.equal(viewModel.stepForClaim(snapshot.claims[0]), 'You')
@@ -6688,8 +6689,14 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
     false,
   )
   assert.equal(
+    elements(renderedNeedsYou).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  assert.equal(
     elements(renderedNeedsYou).some(
-      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+      (node) =>
+        hasClass(node, 'owner-needs-unknown') &&
+        node.textContent === 'The Needs you count is not known',
     ),
     true,
   )
@@ -6724,6 +6731,80 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   assert.match(
     readme,
     /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and, when that word is not already an exact owner reason, the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
+  )
+})
+
+test('Needs you says the count is not known for a readable report with one claim missing needsOwner', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'NO-OWNER',
+          title: 'Invented missing owner ticket',
+          stage: 'awaiting-approval',
+          status: 'needs-you-approve-merge',
+          needsOwner: null,
+        }),
+      ],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  assert.equal(snapshot.ownerNeeds.state, 'ok')
+  assert.equal(snapshot.ownerNeeds.countKnown, false)
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsKnown, false)
+  assert.equal(model.columns.find((column) => column.key === 'needs-you').count, 0)
+  assert.equal(statusBarItemFor(okPayload(snapshot), now).text, 'Factory status incomplete')
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  const needsYou = columns.find((column) => column.getAttribute('data-column') === 'needs-you')
+  assert.ok(needsYou)
+  assert.equal(
+    elements(needsYou).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  assert.equal(elements(needsYou).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(
+    elements(needsYou).some(
+      (node) =>
+        hasClass(node, 'owner-needs-unknown') &&
+        node.textContent === 'The Needs you count is not known',
+    ),
+    true,
+  )
+  const planning = columns.find((column) => column.getAttribute('data-column') === 'planning')
+  assert.equal(
+    elements(planning).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
+    'a known empty column keeps the plain line',
+  )
+  const merging = columns.find((column) => column.getAttribute('data-column') === 'merging')
+  assert.ok(cardByKey(merging, 'NO-OWNER'))
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'owner-needs-unknown')),
+    false,
+    'the narrow list is unchanged',
+  )
+  resizePanelWidth(panel, 700)
+  const panelNeedsYou = boardColumns(panel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(panelNeedsYou)
+  assert.equal(
+    elements(panelNeedsYou).some(
+      (node) =>
+        hasClass(node, 'owner-needs-unknown') &&
+        node.textContent === 'The Needs you count is not known',
+    ),
+    true,
   )
 })
 

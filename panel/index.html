@@ -2717,7 +2717,15 @@
               ? Math.floor(ownerNeedsRaw.count)
               : fallbackOwnerCount
           var ownerNeedsAtLeast = ownerNeedsPresent && ownerNeedsState === 'unreadable'
-          var ownerNeedsKnown = !ownerNeedsPresent || ownerNeedsRaw.countKnown !== false
+          var claimsOwnerFlagsKnown =
+            claimsReadable &&
+            claims.every(function (claim) {
+              if (!claim || typeof claim !== 'object') return false
+              if (claim.stage === 'released' || claim.stage === 'done') return true
+              return typeof claim.needsOwner === 'boolean'
+            })
+          var ownerNeedsKnown =
+            claimsOwnerFlagsKnown && (!ownerNeedsPresent || ownerNeedsRaw.countKnown !== false)
           var questionsByIssue = {}
           var unlinkedQuestions = []
           if (ownerNeedsPresent && ownerNeedsState === 'ok') {
@@ -10645,6 +10653,12 @@
                 hideZeroCount: true,
               })
             }
+            var ownerCountUnknown = isNeedsYou && model.ownerNeedsKnown === false
+            if (ownerCountUnknown) {
+              section.appendChild(
+                el('p', 'muted small owner-needs-unknown', 'The Needs you count is not known'),
+              )
+            }
             if (isMerging && hasMergeMessage) {
               var columnNoteClass =
                 mergeColumnMessage.tone === 'unknown'
@@ -10663,7 +10677,13 @@
               )
             }
             var hasNotes = !!(questionNotes && questionNotes.childNodes.length > 0)
-            if (column.count === 0 && !hasMergeMessage && !hasNotes && !sourceUnreadable) {
+            if (
+              column.count === 0 &&
+              !hasMergeMessage &&
+              !hasNotes &&
+              !ownerCountUnknown &&
+              !sourceUnreadable
+            ) {
               section.appendChild(el('p', 'column-empty muted small', 'Nothing here right now'))
             }
             board.appendChild(section)
