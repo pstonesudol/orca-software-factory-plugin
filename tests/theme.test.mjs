@@ -174,6 +174,8 @@ test('every text and background pair the page uses reaches 4.5 to 1 in all four 
     pair('links on the canvas', text, bg)
     pair('links on a card', text, card)
     pair('card muted text on a card', cardMuted, card)
+    pair('question muted text on a card', cardMuted, card)
+    pair('question waiting time on a card', cardMuted, card)
     pair('card muted text on a hover or selected card', cardMuted, hover)
     pair('muted text', muted, bg)
     pair('hover and selected row text', hoverText, hover)
@@ -822,6 +824,16 @@ function scenarioElements() {
     add(`${prefix}earlier total`, node('p', ['earlier-total'], details))
     add(`${prefix}role note`, node('p', ['muted', 'small', 'role-note'], details))
     add(`${prefix}workspace line`, node('p', [], details))
+    const detailsQuestions = node('section', ['details-questions'], details)
+    add(`${prefix}details question text`, node('p', ['question-text', 'muted'], detailsQuestions))
+    add(
+      `${prefix}details question waiting`,
+      node('span', ['waiting', 'question-waiting'], detailsQuestions),
+    )
+    add(
+      `${prefix}details question fallback`,
+      node('p', ['question-fallback', 'muted', 'small'], detailsQuestions),
+    )
     const board = node('div', ['board'], panelBoard)
     const boardColumn = node('section', ['board-column', 'board-column-planning'], board)
     add(`${prefix}board column heading`, node('h2', ['column-heading'], boardColumn, {
@@ -989,6 +1001,12 @@ test('card text uses card and hover tones instead of muted text on card fills', 
     'stale-card card normal top',
     'stale-card card normal muted title',
     'stale-card card normal fallback muted link',
+    'details question text',
+    'details question waiting',
+    'details question fallback',
+    'stale-card details question text',
+    'stale-card details question waiting',
+    'stale-card details question fallback',
   ]) {
     assert.equal(styleFor(label).color, 'var(--sf-card-muted)', `${label} uses the card muted tone`)
   }
