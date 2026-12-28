@@ -6428,17 +6428,37 @@ test('every claim status and owner queue combination keeps its board column, sta
             : queueType === 'approve-merge'
               ? 'Approve the merge'
               : 'Needs you'
-        let expectedWord
-        if (counted) {
-          expectedWord = row.word
+        const repeatsColumn = (word) =>
+          (expectedColumn === 'building' && word === 'Working') ||
+          (expectedColumn === 'merging' && word === 'Merging')
+        const queueReason =
+          queueType === 'decision'
+            ? 'Needs a decision'
+            : queueType === 'approve-merge'
+              ? 'Approve the merge'
+              : null
+        let expectedWords
+        if (counted || ownerStatus) {
+          const words = [row.word]
+          if (queueReason !== null && words.indexOf(queueReason) === -1) words.push(queueReason)
+          expectedWords = expectedColumn === null ? [] : words
         } else if (queueType === null) {
-          expectedWord =
-            row.dropped === true && expectedColumn === row.column ? null : row.word
-        } else if (ownerStatus) {
-          expectedWord = row.word
+          expectedWords =
+            expectedColumn === null || (row.dropped === true && expectedColumn === row.column)
+              ? []
+              : [row.word]
         } else {
-          expectedWord = queueWord
+          const words = [row.word, queueWord]
+          expectedWords = words.filter(
+            (word, index) => words.indexOf(word) === index && !repeatsColumn(word),
+          )
         }
+        const hasExactReason = expectedWords.some(
+          (word) =>
+            word === 'Needs a decision' ||
+            word === 'Approve the merge' ||
+            word === 'Stopped, needs you',
+        )
         cases.push({
           key,
           claim: claim({
@@ -6453,15 +6473,10 @@ test('every claim status and owner queue combination keeps its board column, sta
               ? null
               : { type: queueType, issue: key, title: null, since: null, url: null },
           expectedColumn,
-          expectedWord,
+          expectedWords,
+          hasExactReason,
           expectedNote:
-            !(
-              expectedWord === 'Needs a decision' ||
-              expectedWord === 'Approve the merge' ||
-              expectedWord === 'Stopped, needs you'
-            ) &&
-            !counted &&
-            (row.inferredOwner === true || queueType !== null),
+            !hasExactReason && !counted && (row.inferredOwner === true || queueType !== null),
         })
       }
     }
@@ -6478,7 +6493,8 @@ test('every claim status and owner queue combination keeps its board column, sta
       claim: null,
       queue: { type: item.type, issue: item.key, title: 'Invented queue ' + item.key, since: null, url: null },
       expectedColumn: 'other',
-      expectedWord: item.word,
+      expectedWords: [item.word],
+      hasExactReason: item.word === 'Needs a decision' || item.word === 'Approve the merge',
       expectedNote:
         item.word !== 'Needs a decision' && item.word !== 'Approve the merge',
     })
@@ -6523,12 +6539,11 @@ test('every claim status and owner queue combination keeps its board column, sta
     assert.equal(found.column, item.expectedColumn, `${item.key} column`)
     const words = elements(found.card).filter((node) => hasClass(node, 'status-word'))
     const mainWords = words.filter((node) => !hasClass(node, 'owner-note'))
-    if (item.expectedWord === null) {
-      assert.equal(mainWords.length, 0, `${item.key} drops its column repeating word`)
-    } else {
-      assert.equal(mainWords.length, 1, `${item.key} has one status word`)
-      assert.equal(mainWords[0].textContent, item.expectedWord, `${item.key} status word`)
-    }
+    assert.deepEqual(
+      mainWords.map((node) => node.textContent),
+      item.expectedWords,
+      `${item.key} status words`,
+    )
     const ownerTexts = elements(found.card).filter(
       (node) =>
         (hasClass(node, 'owner-note') || hasClass(node, 'needs-kind')) &&
@@ -6536,12 +6551,8 @@ test('every claim status and owner queue combination keeps its board column, sta
     )
     if (item.expectedNote) {
       assert.equal(ownerTexts.length, 1, `${item.key} says Needs the owner once`)
-    } else if (
-      item.expectedWord === 'Needs a decision' ||
-      item.expectedWord === 'Approve the merge' ||
-      item.expectedWord === 'Stopped, needs you'
-    ) {
-      assert.equal(ownerTexts.length, 0, `${item.key} shows only its exact owner reason`)
+    } else if (item.hasExactReason) {
+      assert.equal(ownerTexts.length, 0, `${item.key} shows its exact owner reason without Needs the owner`)
     }
   }
   assert.equal(rendered.size, cases.filter((item) => item.expectedColumn !== null).length)
@@ -6735,6 +6746,11 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
   assert.equal(boardIn(panel.dom.content), undefined)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'owner-note')), false)
   const words = {}
+  const expectedWords = {
+    'SP-STUCK': ['Stuck', 'Needs you'],
+    'SP-INFERRED': ['Needs a decision'],
+    'Q-ONLY': ['Needs a decision'],
+  }
   const expectedKinds = {
     'SP-STUCK': ['Needs the owner'],
     'SP-INFERRED': [],
@@ -6744,8 +6760,12 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     const card = cardByKey(panel.dom.content, key)
     assert.ok(card, `panel card for ${key}`)
     const statusWords = elements(card).filter((node) => hasClass(node, 'status-word'))
-    assert.equal(statusWords.length, 1, `panel card ${key} has one status word`)
-    words[key] = statusWords[0].textContent
+    assert.deepEqual(
+      statusWords.map((node) => node.textContent),
+      expectedWords[key],
+      `panel card ${key} keeps its state word and owner word`,
+    )
+    words[key] = statusWords.map((node) => node.textContent)
     assert.deepEqual(
       elements(card)
         .filter((node) => hasClass(node, 'needs-kind'))
@@ -6754,11 +6774,7 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
       `panel card ${key} keeps Needs the owner only without an exact reason`,
     )
   }
-  assert.deepEqual(words, {
-    'SP-STUCK': 'Needs you',
-    'SP-INFERRED': 'Needs a decision',
-    'Q-ONLY': 'Needs a decision',
-  })
+  assert.deepEqual(words, expectedWords)
   assert.deepEqual(
     elements(panel.dom.content)
       .filter((node) => node.tagName === 'H2')
@@ -6777,7 +6793,7 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     elements(stuckCard)
       .filter((node) => hasClass(node, 'status-word'))
       .map((node) => node.textContent),
-    ['Needs you'],
+    ['Stuck', 'Needs you'],
   )
   assert.equal(
     elements(stuckCard).some((node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner'),
@@ -12307,7 +12323,7 @@ test('README describes the shared list and board columns, the header wording and
   assert.match(readme, /a ticket in the Done group opens that group when returning to the list/)
   assert.match(
     readme,
-    /A card whose own word is an exact owner reason \(`Needs a decision`, `Approve the merge` or `Stopped, needs you`\) shows that word and drops the generic `Needs the owner` note or kind/,
+    /A card whose own word is an exact owner reason \(`Needs a decision`, `Approve the merge` or `Stopped, needs you`\) shows that word and drops the generic `Needs the owner` note or kind, so the exact reason is never said twice; when an owner queue entry gives a ticket a different exact owner reason, the card shows its own state word next to that reason/,
   )
   assert.match(
     readme,
@@ -18103,3 +18119,193 @@ test('demo loading and long text states render without a worker', async () => {
   assert.match(styleSource, /\.card\s*\{[^}]*overflow-wrap:\s*anywhere/s)
 })
 
+
+test('every claim status keeps its own word next to a matching owner queue reason on list and board', async () => {
+  const rows = [
+    { status: 'working', stage: 'dev', column: 'building', stateWord: 'Working' },
+    { status: 'at-risk', stage: 'qa', column: 'checking', stateWord: 'At risk' },
+    { status: 'stuck', stage: 'dev', column: 'building', stateWord: 'Stuck' },
+    { status: 'merging', stage: 'merging', column: 'merging', stateWord: 'Merging' },
+    { status: 'waiting-reviews', stage: 'review', column: 'checking', stateWord: 'Waiting for review' },
+    {
+      status: 'waiting-other-work',
+      stage: 'spec',
+      column: 'planning',
+      stateWord: 'Waiting for other work',
+    },
+    {
+      status: 'needs-you-approve-merge',
+      stage: 'awaiting-approval',
+      column: 'merging',
+      stateWord: 'Approve the merge',
+    },
+    {
+      status: 'needs-you-decision',
+      stage: 'awaiting-approval',
+      column: 'merging',
+      stateWord: 'Needs a decision',
+    },
+    { status: 'needs-you-gave-up', stage: 'dev', column: 'building', stateWord: 'Stopped, needs you' },
+    { status: 'requeued', stage: 'fix', column: 'building', stateWord: 'Requeued' },
+    { status: 'done', stage: 'done', column: 'other', stateWord: 'Done' },
+    {
+      status: 'working',
+      statusReason: 'handing over to the next worker',
+      stage: 'dev',
+      column: 'building',
+      stateWord: 'Handing over',
+      label: 'handing over',
+    },
+  ]
+  assert.deepEqual(
+    rows.filter((row) => row.label === undefined).map((row) => row.status).sort(),
+    Object.keys(viewModel.STATUS_WORDS).sort(),
+  )
+  for (const [index, row] of rows.entries()) {
+    const key = 'W-' + (index + 1)
+    const snapshot = baseSnapshot({
+      claims: [
+        claim({
+          issue: key,
+          title: 'Invented owned status ticket',
+          repository: 'alpha',
+          stage: row.stage,
+          status: row.status,
+          statusReason: row.statusReason || null,
+          needsOwner: false,
+        }),
+      ],
+      ownerQueue: [
+        { type: 'decision', issue: key, title: null, since: null, url: null },
+      ],
+    })
+    const expectedWords = [row.stateWord, 'Needs a decision'].filter((word, position, words) => {
+      if (words.indexOf(word) !== position) return false
+      if (row.column === 'building' && word === 'Working') return false
+      if (row.column === 'merging' && word === 'Merging') return false
+      return true
+    })
+    for (const surface of ['panel', 'editor']) {
+      const page = await startPanel({ payload: okPayload(snapshot), surface })
+      const columnNode =
+        surface === 'panel'
+          ? listSection(page.dom.content, row.column)
+          : boardColumns(page.dom.content).find(
+              (column) => column.getAttribute('data-column') === row.column,
+            )
+      assert.ok(columnNode, `${row.label || row.status} ${surface} column ${row.column}`)
+      const card = cardByKey(columnNode, key)
+      assert.ok(card, `${row.label || row.status} ${surface} card is in ${row.column}`)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word') && !hasClass(node, 'owner-note'))
+        .map((node) => node.textContent)
+      assert.deepEqual(
+        words,
+        expectedWords,
+        `${row.label || row.status} ${surface} keeps its state word and exact reason`,
+      )
+      assert.equal(
+        elements(card).some(
+          (node) =>
+            (hasClass(node, 'owner-note') || hasClass(node, 'needs-kind')) &&
+            node.textContent === 'Needs the owner',
+        ),
+        false,
+        `${row.label || row.status} ${surface} does not repeat Needs the owner`,
+      )
+    }
+  }
+})
+
+test('merge entries keep the state word and exact owner reason next to the line word on list and board', async () => {
+  const rows = [
+    {
+      key: 'STK-1',
+      status: 'stuck',
+      stage: 'dev',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Stuck', 'Needs a decision'],
+    },
+    {
+      key: 'RSK-1',
+      status: 'at-risk',
+      stage: 'qa',
+      mergeStatus: 'merging',
+      expectedWords: ['Merging now', 'At risk', 'Needs a decision'],
+    },
+    {
+      key: 'REQ-1',
+      status: 'requeued',
+      stage: 'fix',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Requeued', 'Needs a decision'],
+    },
+    {
+      key: 'HND-1',
+      status: 'working',
+      statusReason: 'handing over to the next worker',
+      stage: 'dev',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Handing over', 'Needs a decision'],
+    },
+    {
+      key: 'DUP-1',
+      status: 'needs-you-decision',
+      stage: 'awaiting-approval',
+      mergeStatus: 'waiting',
+      expectedWords: ['Waiting', 'Needs a decision'],
+    },
+  ]
+  const snapshot = baseSnapshot({
+    features: ['ticket-detail', 'merge-line'],
+    claims: rows.map((row) =>
+      claim({
+        issue: row.key,
+        title: 'Invented merge status ticket ' + row.key,
+        repository: 'alpha',
+        stage: row.stage,
+        status: row.status,
+        statusReason: row.statusReason || null,
+        needsOwner: false,
+      }),
+    ),
+    ownerQueue: rows.map((row) => ({
+      type: 'decision',
+      issue: row.key,
+      title: null,
+      since: null,
+      url: null,
+    })),
+    mergeLine: rows.map((row, index) =>
+      mergeLineEntry({
+        issue: row.key,
+        repository: 'alpha',
+        pr: 50 + index,
+        place: index + 1,
+        status: row.mergeStatus,
+      }),
+    ),
+  })
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({
+      payload: okPayload(snapshot),
+      surface,
+      now: Date.parse('2026-02-01T12:00:00Z'),
+    })
+    const section =
+      surface === 'panel'
+        ? mergeLineSection(page.dom.content)
+        : boardColumns(page.dom.content).find(
+            (column) => column.getAttribute('data-column') === 'merging',
+          )
+    assert.ok(section, `${surface} Merging section`)
+    for (const row of rows) {
+      const card = cardByKey(section, row.key)
+      assert.ok(card, `${surface} merge card ${row.key}`)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word') && !hasClass(node, 'owner-note'))
+        .map((node) => node.textContent)
+      assert.deepEqual(words, row.expectedWords, `${surface} merge card ${row.key} words`)
+    }
+  }
+})
