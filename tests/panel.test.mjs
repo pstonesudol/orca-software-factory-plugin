@@ -496,6 +496,24 @@ function cardByKey(content, key) {
   })
 }
 
+function accessibleText(node) {
+  if (node.nodeType === 3) return node.textContent
+  if (node.hidden) return ''
+  if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return ''
+  return node.childNodes.map(accessibleText).join('')
+}
+
+function accessibleName(node) {
+  const text = accessibleText(node).replace(/\s+/g, ' ').trim()
+  return text || node.getAttribute('title') || ''
+}
+
+function zeroBadges(content) {
+  return elements(content).filter(
+    (node) => hasClass(node, 'count-badge') && node.textContent === '0',
+  )
+}
+
 function capacityNode(content) {
   return elements(content).find((node) => hasClass(node, 'capacity'))
 }
@@ -1111,6 +1129,52 @@ test('an unreadable owner queue says so while readable claims still show tickets
   assert.match(unreadable.dom.content.textContent, /Tickets unavailable/)
   assert.match(unreadable.dom.content.textContent, /Owner queue is unavailable/)
   assert.equal(unreadable.dom.statusLine.textContent, 'Incomplete, updated just now')
+})
+
+test('the narrow list treats unreadable claims and owner queue as unknown, not empty or zero', async () => {
+  const claimsUnreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: [] })),
+  })
+  assert.match(claimsUnreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(claimsUnreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(claimsUnreadable.dom.content.textContent, /Nothing in /)
+  assert.equal(zeroBadges(claimsUnreadable.dom.content).length, 0)
+
+  const claimsUnreadableWithNotes = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: null,
+        ownerQueue: [],
+        ownerNeeds: { state: 'ok', count: 0, countKnown: true, byIssue: {}, unlinked: [] },
+      }),
+    ),
+  })
+  assert.doesNotMatch(claimsUnreadableWithNotes.dom.content.textContent, /Nothing in /)
+  const needsSection = listSection(claimsUnreadableWithNotes.dom.content, 'needs-you')
+  assert.ok(needsSection)
+  assert.equal(
+    elements(needsSection).some((node) => hasClass(node, 'count-badge')),
+    false,
+    'the Needs you heading shows no zero badge while claims are unreadable',
+  )
+  assert.equal(zeroBadges(claimsUnreadableWithNotes.dom.content).length, 0)
+
+  const ownerQueueUnreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: [], ownerQueue: null })),
+  })
+  assert.match(ownerQueueUnreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(ownerQueueUnreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.doesNotMatch(ownerQueueUnreadable.dom.content.textContent, /Nothing in Needs you/)
+  assert.doesNotMatch(ownerQueueUnreadable.dom.content.textContent, /Nothing in [^.]*\bNeeds you\b/)
+  assert.equal(zeroBadges(ownerQueueUnreadable.dom.content).length, 0)
+
+  const bothUnreadable = await startPanel({
+    payload: okPayload(baseSnapshot({ claims: null, ownerQueue: null })),
+  })
+  assert.match(bothUnreadable.dom.content.textContent, /Tickets unavailable/)
+  assert.match(bothUnreadable.dom.content.textContent, /Owner queue is unavailable/)
+  assert.doesNotMatch(bothUnreadable.dom.content.textContent, /Nothing in /)
+  assert.equal(zeroBadges(bothUnreadable.dom.content).length, 0)
 })
 
 test('places bar shows used and free places in words and matches the status bar', async () => {

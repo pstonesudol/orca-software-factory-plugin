@@ -7657,6 +7657,13 @@
             target.appendChild(ownerQueueUnavailable)
           }
 
+          var claimsUnreadable = model.claimsReadable === false
+          var ownerQueueUnreadable = model.ownerQueueReadable === false
+          function columnHasUnreadSource(key) {
+            if (key === 'needs-you') return claimsUnreadable || ownerQueueUnreadable
+            return claimsUnreadable
+          }
+
           var emptyNames = []
           model.columns.forEach(function (column) {
             var isNeedsYou = column.key === 'needs-you'
@@ -7664,8 +7671,9 @@
             var mergeColumnMessage = isMerging ? mergeLineMessage(model.mergeLine) : null
             var hasMergeMessage = !!(mergeColumnMessage && isText(mergeColumnMessage.text))
             var hasNotes = isNeedsYou && model.ownerNeedsPresent === true
+            var sourceUnreadable = columnHasUnreadSource(column.key)
             if (column.count === 0 && !hasMergeMessage && !hasNotes) {
-              if (column.key !== 'other') emptyNames.push(column.title)
+              if (column.key !== 'other' && !sourceUnreadable) emptyNames.push(column.title)
               return
             }
             var section = document.createElement('section')
@@ -7683,6 +7691,7 @@
               !isMerging ||
               !hasMergeMessage ||
               (model.mergeLine && model.mergeLine.readable === true)
+            if (showCount && column.count === 0 && sourceUnreadable) showCount = false
             if (showCount) {
               headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             }
