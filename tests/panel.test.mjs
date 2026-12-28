@@ -19440,6 +19440,176 @@ async function withConfirmOffsetTop(value, callback) {
   }
 }
 
+async function withDemoConfirmLayout(layout, callback) {
+  const original = Object.getOwnPropertyDescriptor(FakeNode.prototype, 'getBoundingClientRect')
+  const baseRect = original.value
+  Object.defineProperty(FakeNode.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value() {
+      const rect = baseRect.call(this)
+      if (this.classList && this.classList.contains('ticket-panel')) {
+        const height = layout.panelHeight
+        return Object.assign({}, rect, { top: 0, bottom: height, height })
+      }
+      if (this.classList && this.classList.contains('approve-confirm')) {
+        let panel = this.parentNode
+        while (
+          panel &&
+          !(panel.classList && panel.classList.contains('ticket-panel'))
+        ) {
+          panel = panel.parentNode
+        }
+        const scrollTop =
+          panel && typeof panel.scrollTop === 'number' ? panel.scrollTop : 0
+        const height = layout.confirmHeight
+        const top = layout.confirmTop - scrollTop
+        return Object.assign({}, rect, { top, bottom: top + height, height })
+      }
+      return rect
+    },
+  })
+  try {
+    await callback()
+  } finally {
+    if (original) Object.defineProperty(FakeNode.prototype, 'getBoundingClientRect', original)
+    else delete FakeNode.prototype.getBoundingClientRect
+  }
+}
+
+function ticketPanelIn(root) {
+  const node = elements(root).find((item) => hasClass(item, 'ticket-panel'))
+  assert.ok(node, 'the ticket panel is present')
+  return node
+}
+
+function demoConfirmLocation(surface = 'editor') {
+  return {
+    protocol: 'https:',
+    search: `?demo=1&surface=${surface}&width=1280&open=ZZ-102&state=approve-confirm`,
+  }
+}
+
+test('a demo confirmation follows full and wide layout switches and ticket height changes', async () => {
+  const layout = { confirmTop: 420, confirmHeight: 200, panelHeight: 500 }
+  await withDemoConfirmLayout(layout, async () => {
+    const demo = await startPanel({
+      noOrca: true,
+      location: demoConfirmLocation(),
+    })
+    await flush(3)
+    let panel = ticketPanelIn(demo.dom.content)
+    assert.equal(hasClass(panel, 'ticket-panel-full'), true)
+    assert.equal(panel.scrollTop, 128)
+
+    panel.dispatchEvent('scroll', { type: 'scroll', target: panel })
+    layout.confirmHeight = 240
+    layout.panelHeight = 400
+    resizePanelWidth(demo, 700)
+    await flush(2)
+    panel = ticketPanelIn(demo.dom.content)
+    assert.equal(hasClass(panel, 'ticket-panel-wide'), true)
+    assert.equal(panel.scrollTop, 268)
+
+    layout.panelHeight = 440
+    resizePanelWidth(demo, 900)
+    await flush(2)
+    panel = ticketPanelIn(demo.dom.content)
+    assert.equal(panel.scrollTop, 228, 'a ticket height change aims at the confirmation again')
+
+    layout.confirmHeight = 200
+    layout.panelHeight = 500
+    resizePanelWidth(demo, 500)
+    await flush(2)
+    panel = ticketPanelIn(demo.dom.content)
+    assert.equal(hasClass(panel, 'ticket-panel-full'), true)
+    assert.equal(panel.scrollTop, 128, 'returning to the first size restores the aim')
+  })
+})
+
+test('a demo confirmation stops following after the first scroll, key or pointer action', async () => {
+  for (const action of ['scroll', 'key', 'pointer']) {
+    const layout = { confirmTop: 420, confirmHeight: 200, panelHeight: 500 }
+    await withDemoConfirmLayout(layout, async () => {
+      const demo = await startPanel({
+        noOrca: true,
+        location: demoConfirmLocation(),
+      })
+      await flush(3)
+      let panel = ticketPanelIn(demo.dom.content)
+      assert.equal(panel.scrollTop, 128, action)
+      if (action === 'scroll') {
+        panel.scrollTop = 40
+        panel.dispatchEvent('scroll', { type: 'scroll', target: panel })
+      } else if (action === 'key') {
+        for (const listener of demo.windowListeners.keydown || []) {
+          listener.call(demo.window, {
+            type: 'keydown',
+            key: 'ArrowDown',
+            repeat: false,
+            preventDefault() {},
+            stopPropagation() {},
+          })
+        }
+      } else {
+        for (const listener of demo.windowListeners.pointerdown || []) {
+          listener.call(demo.window, {
+            type: 'pointerdown',
+            target: demo.dom.content,
+            preventDefault() {},
+            stopPropagation() {},
+          })
+        }
+      }
+      layout.confirmHeight = 260
+      layout.panelHeight = 400
+      resizePanelWidth(demo, 700)
+      await flush(2)
+      panel = ticketPanelIn(demo.dom.content)
+      assert.equal(hasClass(panel, 'ticket-panel-wide'), true, action)
+      assert.equal(panel.scrollTop, action === 'scroll' ? 40 : 128, action)
+    })
+  }
+})
+
+test('the real page keeps its own confirmation scroll across layout and height changes', async () => {
+  const layout = { confirmTop: 420, confirmHeight: 200, panelHeight: 500 }
+  await withDemoConfirmLayout(layout, async () => {
+    const snapshot = approveSnapshot()
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface: 'panel',
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    ticketPanelIn(panel.dom.content).scrollTop = 20
+    approveButtonIn(panel.dom.content).click()
+    await flush()
+    assert.ok(approveConfirmIn(panel.dom.content))
+    assert.equal(ticketPanelIn(panel.dom.content).scrollTop, 20)
+
+    layout.confirmHeight = 240
+    layout.panelHeight = 400
+    resizePanelWidth(panel, 700)
+    await flush(2)
+    assert.equal(hasClass(ticketPanelIn(panel.dom.content), 'ticket-panel-wide'), true)
+    assert.equal(ticketPanelIn(panel.dom.content).scrollTop, 20)
+
+    layout.panelHeight = 440
+    resizePanelWidth(panel, 900)
+    await flush(2)
+    assert.equal(ticketPanelIn(panel.dom.content).scrollTop, 20)
+
+    layout.confirmHeight = 200
+    layout.panelHeight = 500
+    resizePanelWidth(panel, 400)
+    await flush(2)
+    assert.equal(hasClass(ticketPanelIn(panel.dom.content), 'ticket-panel-full'), true)
+    assert.equal(ticketPanelIn(panel.dom.content).scrollTop, 20)
+  })
+})
+
 test('a demo ticket opened with the approval confirmation shows that confirmation without movement', async () => {
   await withConfirmOffsetTop(420, async () => {
     const demo = await startPanel({

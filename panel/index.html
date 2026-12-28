@@ -7613,6 +7613,7 @@
 
         function batchNoteOwnerPress() {
           batchOwnerActed = true
+          demoConfirmMarkUserAction()
         }
 
         if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
@@ -9196,6 +9197,8 @@
         var savedPanelScrollTop = null
         var ticketPanelSlidePending = false
         var demoTicketConfirmScrollPending = false
+        var demoTicketConfirmFollow = false
+        var demoTicketConfirmExpectedScrollTop = null
         var pendingFocus = null
         var pendingFocusInfo = null
         var tabBusy = false
@@ -9577,6 +9580,130 @@
           return Math.ceil(top)
         }
 
+        function demoConfirmInPanel(panelNode) {
+          if (!panelNode) return null
+          return findByClass(panelNode, 'approve-confirm')
+        }
+
+        function demoConfirmMarkUserAction() {
+          demoTicketConfirmFollow = false
+          demoTicketConfirmExpectedScrollTop = null
+        }
+
+        function demoConfirmHandleScroll(panelNode) {
+          if (!demoTicketConfirmFollow) return
+          if (!panelNode || findByClass(content, 'ticket-panel') !== panelNode) return
+          var currentTop =
+            panelNode && typeof panelNode.scrollTop === 'number' && isFinite(panelNode.scrollTop)
+              ? panelNode.scrollTop
+              : null
+          if (
+            currentTop !== null &&
+            demoTicketConfirmExpectedScrollTop !== null &&
+            Math.abs(currentTop - demoTicketConfirmExpectedScrollTop) < 1
+          ) {
+            return
+          }
+          demoConfirmMarkUserAction()
+        }
+
+        function demoConfirmOffsetInPanel(confirmNode, panelNode) {
+          var top = 0
+          var current = confirmNode
+          while (current && current !== panelNode) {
+            if (typeof current.offsetTop === 'number' && isFinite(current.offsetTop)) {
+              top += current.offsetTop
+            }
+            var next = current.offsetParent || current.parentNode
+            if (!next) return null
+            current = next
+          }
+          if (current !== panelNode) return null
+          return top
+        }
+
+        function aimDemoConfirmScroll(panelNode) {
+          if (!panelNode) return false
+          var confirmNode = demoConfirmInPanel(panelNode)
+          if (!confirmNode) return false
+          var margin = 8
+          var panelScrollTop =
+            typeof panelNode.scrollTop === 'number' && isFinite(panelNode.scrollTop)
+              ? panelNode.scrollTop
+              : 0
+          var panelRect =
+            typeof panelNode.getBoundingClientRect === 'function'
+              ? panelNode.getBoundingClientRect()
+              : null
+          var confirmRect =
+            typeof confirmNode.getBoundingClientRect === 'function'
+              ? confirmNode.getBoundingClientRect()
+              : null
+          var panelHeight = 0
+          var confirmBottom = null
+          if (
+            panelRect &&
+            confirmRect &&
+            typeof panelRect.top === 'number' &&
+            isFinite(panelRect.top) &&
+            typeof panelRect.height === 'number' &&
+            isFinite(panelRect.height) &&
+            panelRect.height > 0 &&
+            typeof confirmRect.top === 'number' &&
+            isFinite(confirmRect.top) &&
+            typeof confirmRect.bottom === 'number' &&
+            isFinite(confirmRect.bottom) &&
+            confirmRect.bottom > confirmRect.top
+          ) {
+            panelHeight =
+              typeof panelNode.clientHeight === 'number' &&
+              isFinite(panelNode.clientHeight) &&
+              panelNode.clientHeight > 0
+                ? panelNode.clientHeight
+                : panelRect.height
+            var clientTop =
+              typeof panelNode.clientTop === 'number' && isFinite(panelNode.clientTop)
+                ? panelNode.clientTop
+                : 0
+            confirmBottom = panelScrollTop + (confirmRect.bottom - panelRect.top - clientTop)
+          } else {
+            var confirmTop = demoConfirmOffsetInPanel(confirmNode, panelNode)
+            if (confirmTop === null || !isFinite(confirmTop)) return false
+            if (
+              typeof confirmNode.offsetHeight === 'number' &&
+              isFinite(confirmNode.offsetHeight)
+            ) {
+              confirmBottom = confirmTop + confirmNode.offsetHeight
+            } else {
+              confirmBottom = confirmTop
+            }
+            if (
+              typeof panelNode.clientHeight === 'number' &&
+              isFinite(panelNode.clientHeight) &&
+              panelNode.clientHeight > 0
+            ) {
+              panelHeight = panelNode.clientHeight
+            } else if (
+              typeof panelNode.offsetHeight === 'number' &&
+              isFinite(panelNode.offsetHeight) &&
+              panelNode.offsetHeight > 0
+            ) {
+              panelHeight = panelNode.offsetHeight
+            }
+          }
+          if (confirmBottom === null || !isFinite(confirmBottom)) return false
+          var desired =
+            panelHeight > 0 ? confirmBottom - panelHeight + margin : confirmBottom - margin
+          if (!isFinite(desired)) return false
+          if (desired < 0) desired = 0
+          panelNode.scrollTop = desired
+          demoTicketConfirmExpectedScrollTop =
+            typeof panelNode.scrollTop === 'number' && isFinite(panelNode.scrollTop)
+              ? panelNode.scrollTop
+              : desired
+          return true
+        }
+
         function syncTicketHeight() {
           var root = document.documentElement
           if (!root || !root.style || typeof root.style.setProperty !== 'function') return
@@ -9585,9 +9712,18 @@
             if (typeof root.style.removeProperty === 'function') {
               root.style.removeProperty('--sf-ticket-top')
             }
-            return
+          } else {
+            root.style.setProperty('--sf-ticket-top', top + 'px')
           }
-          root.style.setProperty('--sf-ticket-top', top + 'px')
+          if (
+            demoTicketConfirmFollow &&
+            currentOptions &&
+            currentOptions.demo === true &&
+            currentOptions.demoState === 'approve-confirm'
+          ) {
+            var panelNode = findByClass(content, 'ticket-panel')
+            if (panelNode) aimDemoConfirmScroll(panelNode)
+          }
         }
 
         function syncLayoutOffsets() {
@@ -11133,6 +11269,8 @@
           savedPanelScrollTop = null
           ticketPanelSlidePending = true
           demoTicketConfirmScrollPending = false
+          demoTicketConfirmFollow = false
+          demoTicketConfirmExpectedScrollTop = null
           pendingFocus = isText(reviewFocus) ? reviewFocus : 'back|' + key
           pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
@@ -11150,6 +11288,8 @@
           savedPanelScrollTop = null
           ticketPanelSlidePending = false
           demoTicketConfirmScrollPending = false
+          demoTicketConfirmFollow = false
+          demoTicketConfirmExpectedScrollTop = null
           pendingFocus = isText(focusId) ? focusId : isText(key) ? 'title|' + key : null
           pendingFocusInfo =
             focusInfo && focusInfo.id === pendingFocus
@@ -11699,6 +11839,8 @@
             savedPanelScrollTop = null
             ticketPanelSlidePending = false
             demoTicketConfirmScrollPending = false
+            demoTicketConfirmFollow = false
+            demoTicketConfirmExpectedScrollTop = null
           }
           var stale = freshness.stale === true
 
@@ -11738,7 +11880,19 @@
               stage.appendChild(panelNode)
             }
             content.appendChild(stage)
-            if (panelNode && savedPanelScrollTop !== null) {
+            var demoConfirmFollow =
+              panelNode &&
+              currentOptions &&
+              currentOptions.demo === true &&
+              currentOptions.demoState === 'approve-confirm' &&
+              demoTicketConfirmFollow
+            if (demoConfirmFollow) {
+              panelNode.addEventListener('scroll', function () {
+                demoConfirmHandleScroll(panelNode)
+              })
+              aimDemoConfirmScroll(panelNode)
+              demoTicketConfirmScrollPending = false
+            } else if (panelNode && savedPanelScrollTop !== null) {
               panelNode.scrollTop = savedPanelScrollTop
             } else if (
               panelNode &&
@@ -11746,15 +11900,7 @@
               currentOptions &&
               currentOptions.demo === true
             ) {
-              var demoConfirmNode = findByClass(panelNode, 'approve-confirm')
-              if (demoConfirmNode) {
-                var demoConfirmTop =
-                  typeof demoConfirmNode.offsetTop === 'number' &&
-                  isFinite(demoConfirmNode.offsetTop)
-                    ? demoConfirmNode.offsetTop
-                    : 0
-                panelNode.scrollTop = Math.max(0, demoConfirmTop - 8)
-              }
+              aimDemoConfirmScroll(panelNode)
               demoTicketConfirmScrollPending = false
             }
             if (boardNode && savedBoardScrollLeft !== null) {
@@ -13723,7 +13869,11 @@
           var openKey = params.get('open')
           if (isText(openKey)) {
             selectedKey = openKey
-            if (params.get('state') === 'approve-confirm') demoTicketConfirmScrollPending = true
+            if (params.get('state') === 'approve-confirm') {
+              demoTicketConfirmScrollPending = true
+              demoTicketConfirmFollow = true
+              demoTicketConfirmExpectedScrollTop = null
+            }
           }
           var width = params.get('width')
           if (isText(width) && /^[0-9]+$/.test(width)) {
@@ -13839,6 +13989,7 @@
 
         if (typeof window.addEventListener === 'function') {
           window.addEventListener('resize', syncLayoutOffsets)
+          window.addEventListener('wheel', demoConfirmMarkUserAction, true)
         }
         if (typeof window.ResizeObserver === 'function' && appHeader) {
           try {
