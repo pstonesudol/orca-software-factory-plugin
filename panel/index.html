@@ -1007,6 +1007,226 @@
       body.stale-data .approve .approve-sending {
         color: var(--sf-muted);
       }
+      .batch-entry-bar {
+        margin: 0 0 6px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+      }
+      .batch-entry-reason {
+        margin: 0;
+        color: var(--sf-muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .batch-page {
+        display: grid;
+        gap: 8px;
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--sf-text);
+      }
+      .batch-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .batch-title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .batch-first {
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+      }
+      .batch-notes {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 3px;
+      }
+      .batch-note {
+        margin: 0;
+        color: var(--sf-warn);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .batch-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+      }
+      .batch-row {
+        display: grid;
+        gap: 3px;
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+      }
+      .batch-row-title {
+        justify-self: start;
+      }
+      button.batch-title-button {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--sf-card-text);
+        font: inherit;
+        font-weight: 600;
+        text-align: left;
+        text-decoration: underline;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+      }
+      button.batch-title-button:hover {
+        background: none;
+        color: inherit;
+      }
+      .batch-row-meta,
+      .batch-row-reason {
+        margin: 0;
+        color: var(--sf-card-muted);
+        font-size: 11px;
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+      }
+      .batch-check {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .batch-read-again {
+        justify-self: start;
+      }
+      .batch-confirm {
+        padding: 8px 10px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        display: grid;
+        gap: 6px;
+        justify-items: start;
+      }
+      .batch-confirm-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .batch-confirm-entries {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+        width: 100%;
+      }
+      .batch-confirm-entry {
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-bg);
+        color: var(--sf-card-text);
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+        overflow-wrap: anywhere;
+      }
+      .batch-confirm-entry-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .batch-confirm-facts {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 2px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .batch-confirm-label {
+        font-weight: 600;
+      }
+      .batch-confirm-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .batch-sending-entries,
+      .batch-result-entries {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+      }
+      .batch-sending-entry,
+      .batch-result-entry {
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        display: grid;
+        gap: 2px;
+        overflow-wrap: anywhere;
+      }
+      .batch-result-word {
+        margin: 0;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .batch-result-word[data-group='approved'] {
+        color: var(--sf-ok);
+      }
+      .batch-result-word[data-group='changed'] {
+        color: var(--sf-warn);
+      }
+      .batch-result-word[data-group='failed'] {
+        color: var(--sf-danger);
+      }
+      .batch-result-line,
+      .batch-summary,
+      .batch-sending,
+      .batch-message {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .batch-summary {
+        color: var(--sf-text);
+      }
+      body.stale-data .batch-page .batch-title,
+      body.stale-data .batch-page .batch-summary,
+      body.stale-data .batch-entry-bar .batch-entry-reason {
+        color: var(--sf-muted);
+      }
       .settings-page {
         display: grid;
         gap: 10px;
@@ -4325,7 +4545,8 @@
           ]
         }
 
-        function approveAvailabilityFor(ticket, snapshot) {
+        function approveAvailabilityFrom(ticket, snapshot, read) {
+          var r = approveIsObject(read) ? read : {}
           var features =
             snapshot && Array.isArray(snapshot.features) ? snapshot.features : []
           var featuresOk =
@@ -4333,6 +4554,54 @@
             features.indexOf('ticket-detail-remote') !== -1 &&
             features.indexOf('owner-approve') !== -1
           var switchOn = !!(snapshot && snapshot.actions && snapshot.actions.approve === true)
+          var localStatus = approveIsText(r.localStatus) ? r.localStatus : 'reading'
+          var rawRemoteState = approveIsText(r.remoteStatus) ? r.remoteStatus : 'reading'
+          var currentNow = typeof nowMs === 'function' ? nowMs() : Date.now()
+          var localFresh =
+            typeof r.localReadAt === 'number' &&
+            currentNow - r.localReadAt <= APPROVE_MAX_AGE_MS
+          var remoteFresh =
+            typeof r.remoteReadAt === 'number' &&
+            currentNow - r.remoteReadAt <= APPROVE_MAX_AGE_MS
+          var remoteAnswer = approveIsObject(r.remoteAnswer)
+            ? r.remoteAnswer
+            : { state: rawRemoteState, remote: null, approval: null, pullRequest: null }
+          var approval =
+            remoteAnswer.state === 'ok' && approveIsObject(remoteAnswer.approval)
+              ? remoteAnswer.approval
+              : null
+          var pullRequest =
+            remoteAnswer.state === 'ok' && approveIsObject(remoteAnswer.pullRequest)
+              ? remoteAnswer.pullRequest
+              : null
+          return approveAvailability({
+            featuresOk: featuresOk,
+            switchOn: switchOn,
+            staleSnapshot:
+              typeof currentFreshness !== 'undefined' &&
+              currentFreshness !== null &&
+              currentFreshness.stale === true,
+            localStatus: localStatus,
+            remoteStatus: rawRemoteState,
+            localFresh: localFresh,
+            remoteFresh: remoteFresh,
+            approval: approval,
+            pullRequestNumber:
+              pullRequest &&
+              typeof pullRequest.number === 'number' &&
+              isFinite(pullRequest.number)
+                ? pullRequest.number
+                : null,
+            headSha:
+              pullRequest && approveIsText(pullRequest.headSha)
+                ? pullRequest.headSha
+                : null,
+            repository: ticket && approveIsText(ticket.repository) ? ticket.repository : null,
+            fromOwnerQueue: ticket && ticket.fromOwnerQueue === true,
+          })
+        }
+
+        function approveAvailabilityFor(ticket, snapshot) {
           var localStatus =
             reviewStatus === 'ok'
               ? 'ok'
@@ -4354,43 +4623,13 @@
                 : remoteStatus === 'reading' || remoteStatus === 'idle'
                   ? 'reading'
                   : 'failed'
-          var currentNow = nowMs()
-          var localFresh =
-            typeof localReadAt === 'number' &&
-            currentNow - localReadAt <= APPROVE_MAX_AGE_MS
-          var remoteFresh =
-            typeof remoteReadAt === 'number' &&
-            currentNow - remoteReadAt <= APPROVE_MAX_AGE_MS
-          var remoteAnswer = reviewRemoteAnswerData()
-          var approval =
-            remoteAnswer.state === 'ok' && approveIsObject(remoteAnswer.approval)
-              ? remoteAnswer.approval
-              : null
-          var pullRequest =
-            remoteAnswer.state === 'ok' && approveIsObject(remoteAnswer.pullRequest)
-              ? remoteAnswer.pullRequest
-              : null
-          return approveAvailability({
-            featuresOk: featuresOk,
-            switchOn: switchOn,
-            staleSnapshot: currentFreshness !== null && currentFreshness.stale === true,
+          return approveAvailabilityFrom(ticket, snapshot, {
             localStatus: localStatus,
             remoteStatus: rawRemoteState,
-            localFresh: localFresh,
-            remoteFresh: remoteFresh,
-            approval: approval,
-            pullRequestNumber:
-              pullRequest &&
-              typeof pullRequest.number === 'number' &&
-              isFinite(pullRequest.number)
-                ? pullRequest.number
-                : null,
-            headSha:
-              pullRequest && approveIsText(pullRequest.headSha)
-                ? pullRequest.headSha
-                : null,
-            repository: ticket && approveIsText(ticket.repository) ? ticket.repository : null,
-            fromOwnerQueue: ticket && ticket.fromOwnerQueue === true,
+            localReadAt: localReadAt,
+            remoteReadAt: remoteReadAt,
+            localAnswer: reviewLocalAnswer(),
+            remoteAnswer: reviewRemoteAnswerData(),
           })
         }
 
@@ -4993,6 +5232,1330 @@
           window.addEventListener('keydown', approveCancelOrEscape)
         }
         // END APPROVE
+
+        // BEGIN BATCH APPROVE
+        var BATCH_APPROVED_WORDS = { approved: true, 'already-approved': true }
+        var BATCH_CHANGED_WORDS = {
+          changed: true,
+          'head-mismatch': true,
+          'not-ready': true,
+          'wrong-stage': true,
+          'wrong-pull-request': true,
+          'pull-request-merged': true,
+          'pull-request-closed': true,
+        }
+        var BATCH_ENTRY_BLOCKED_MERGED_REASON = 'This repository is merged by hand'
+        var BATCH_ENTRY_UNKNOWN_MODE_REASON = 'Could not read whether the factory may merge here'
+
+        function batchMergeModeFor(snapshot, slugValue) {
+          if (!approveIsText(slugValue)) return null
+          var repositories =
+            snapshot && Array.isArray(snapshot.repositories) ? snapshot.repositories : []
+          for (var index = 0; index < repositories.length; index += 1) {
+            var repo = repositories[index]
+            if (!repo || !approveIsObject(repo)) continue
+            if (repo.slug !== slugValue) continue
+            if (
+              repo.mergeMode === 'auto' ||
+              repo.mergeMode === 'onApproval' ||
+              repo.mergeMode === 'never'
+            ) {
+              return repo.mergeMode
+            }
+            return null
+          }
+          return null
+        }
+
+        function batchCandidates(snapshot) {
+          var claims =
+            snapshot && Array.isArray(snapshot.claims) ? snapshot.claims : []
+          var list = []
+          for (var index = 0; index < claims.length; index += 1) {
+            var claim = claims[index]
+            if (!claim || !approveIsObject(claim)) continue
+            if (claim.status !== 'needs-you-approve-merge') continue
+            if (!approveIsText(claim.issue) || !/^[A-Za-z0-9]+-[0-9]+$/.test(claim.issue)) {
+              continue
+            }
+            var title = approveIsText(claim.title) ? claim.title : null
+            list.push({
+              key: claim.issue,
+              title: title,
+              titleLabel: title !== null ? title : claim.issue,
+              repository: approveIsText(claim.repository) ? claim.repository : '',
+              fromOwnerQueue: false,
+            })
+          }
+          return list
+        }
+
+        function batchTicketFor(snapshot, issue) {
+          if (!approveIsText(issue)) return null
+          var candidates = batchCandidates(snapshot)
+          for (var index = 0; index < candidates.length; index += 1) {
+            if (candidates[index].key === issue) return candidates[index]
+          }
+          return null
+        }
+
+        function batchRowState(ticket, snapshot, read) {
+          var t = approveIsObject(ticket) ? ticket : {}
+          var slugValue = approveIsText(t.repository) ? t.repository : null
+          var mode = batchMergeModeFor(snapshot, slugValue)
+          if (mode === 'never') {
+            return {
+              selectable: false,
+              reason: BATCH_ENTRY_BLOCKED_MERGED_REASON,
+              readAgain: false,
+              headSha: null,
+              pullRequestNumber: null,
+              needsRead: false,
+            }
+          }
+          if (mode === null) {
+            return {
+              selectable: false,
+              reason: BATCH_ENTRY_UNKNOWN_MODE_REASON,
+              readAgain: false,
+              headSha: null,
+              pullRequestNumber: null,
+              needsRead: false,
+            }
+          }
+          if (
+            !approveIsObject(read) ||
+            read.status === 'checking' ||
+            read.status === 'idle' ||
+            read.status === 'queued'
+          ) {
+            return {
+              selectable: false,
+              reason: 'Checking...',
+              readAgain: false,
+              headSha: null,
+              pullRequestNumber: null,
+              needsRead: true,
+            }
+          }
+          var availability = approveAvailabilityFrom(t, snapshot, read)
+          return {
+            selectable: availability.available === true,
+            reason: availability.reason,
+            readAgain: availability.readAgain === true,
+            headSha: availability.headSha,
+            pullRequestNumber: availability.pullRequestNumber,
+            needsRead: true,
+          }
+        }
+
+        function batchSelectionKey(issue, head) {
+          return String(issue) + '|' + String(head)
+        }
+
+        function batchResultGroup(word) {
+          if (typeof word === 'string' && Object.prototype.hasOwnProperty.call(BATCH_APPROVED_WORDS, word)) {
+            return 'approved'
+          }
+          if (typeof word === 'string' && Object.prototype.hasOwnProperty.call(BATCH_CHANGED_WORDS, word)) {
+            return 'changed'
+          }
+          return 'failed'
+        }
+
+        function batchResultGroupLabel(group) {
+          if (group === 'approved') return 'Approved'
+          if (group === 'changed') return 'Changed, look again'
+          return 'Failed'
+        }
+
+        function batchResultText(word) {
+          var known = typeof word === 'string' ? word : 'unclear'
+          return approveResultMessage(known, null)
+        }
+
+        function batchResultCounts(entries) {
+          var list = Array.isArray(entries) ? entries : []
+          var counts = { approved: 0, changed: 0, failed: 0 }
+          list.forEach(function (entry) {
+            var word = approveIsObject(entry) ? entry.word : null
+            var group = batchResultGroup(word)
+            counts[group] += 1
+          })
+          return counts
+        }
+
+        function batchSummaryText(counts) {
+          var value = approveIsObject(counts) ? counts : {}
+          var approvedCount =
+            typeof value.approved === 'number' && isFinite(value.approved) ? value.approved : 0
+          var changedCount =
+            typeof value.changed === 'number' && isFinite(value.changed) ? value.changed : 0
+          var failedCount =
+            typeof value.failed === 'number' && isFinite(value.failed) ? value.failed : 0
+          return (
+            'Approved: ' +
+            String(approvedCount) +
+            '. Changed, look again: ' +
+            String(changedCount) +
+            '. Failed: ' +
+            String(failedCount) +
+            '. The factory merges the approved ones when their checks pass'
+          )
+        }
+
+        function batchLocalStatusFor(answer) {
+          var state = approveIsObject(answer) && approveIsText(answer.state) ? answer.state : 'failed'
+          if (state === 'ok') return 'ok'
+          if (state === 'no-claim' || state === 'ambiguous' || state === 'unsupported') {
+            return state
+          }
+          if (state === 'reading' || state === 'idle') return 'reading'
+          return 'failed'
+        }
+
+        function batchRemoteStatusFor(answer) {
+          var state = approveIsObject(answer) && approveIsText(answer.state) ? answer.state : 'failed'
+          if (state === 'ok') return 'ok'
+          if (
+            state === 'no-pull-request' ||
+            state === 'no-claim' ||
+            state === 'ambiguous' ||
+            state === 'unsupported'
+          ) {
+            return state
+          }
+          if (state === 'reading' || state === 'idle') return 'reading'
+          return 'failed'
+        }
+
+        function batchReadFromAnswers(localAnswer, remoteAnswer, localAt, remoteAt) {
+          return {
+            status: 'done',
+            localStatus: batchLocalStatusFor(localAnswer),
+            remoteStatus: batchRemoteStatusFor(remoteAnswer),
+            localReadAt: localAt,
+            remoteReadAt: remoteAt,
+            localAnswer: approveIsObject(localAnswer) ? localAnswer : { state: 'failed' },
+            remoteAnswer: approveIsObject(remoteAnswer) ? remoteAnswer : { state: 'failed' },
+          }
+        }
+
+        function batchAddNote(text) {
+          if (!approveIsText(text)) return
+          if (batchNotes.indexOf(text) !== -1) return
+          batchNotes.push(text)
+        }
+
+        function batchClearConfirmTimer() {
+          if (batchConfirmTimer !== null) {
+            try {
+              clearTimeout(batchConfirmTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            batchConfirmTimer = null
+          }
+        }
+
+        function batchScheduleConfirmTimer() {
+          batchClearConfirmTimer()
+          if (batchFlow !== 'confirming') return
+          var delay = Math.max(0, batchConfirmReadyAt - nowMs())
+          batchConfirmTimer = setTimeout(function () {
+            batchConfirmTimer = null
+            if (batchFlow !== 'confirming') return
+            batchConfirmTimerFired = true
+            if (batchConfirmNode) {
+              batchConfirmNode.disabled = false
+              if (typeof batchConfirmNode.removeAttribute === 'function') {
+                batchConfirmNode.removeAttribute('disabled')
+              }
+            }
+          }, delay)
+          if (batchConfirmTimer && typeof batchConfirmTimer.unref === 'function') {
+            batchConfirmTimer.unref()
+          }
+        }
+
+        function batchStopPoll() {
+          if (batchPollTimer !== null) {
+            try {
+              clearTimeout(batchPollTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            batchPollTimer = null
+          }
+        }
+
+        function batchResetReads() {
+          batchReadGeneration += 1
+          batchReadQueue = []
+          batchReadActive = null
+          batchReads = {}
+        }
+
+        function batchReadableTicket(snapshot, ticket) {
+          if (!approveIsObject(ticket)) return false
+          var slugValue = approveIsText(ticket.repository) ? ticket.repository : null
+          var mode = batchMergeModeFor(snapshot, slugValue)
+          return mode === 'auto' || mode === 'onApproval'
+        }
+
+        function batchRequest(method, args, timeoutMs) {
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request(method, args, { timeoutMs: timeoutMs })
+          } catch (error) {
+            return Promise.resolve({ state: 'failed' })
+          }
+          return Promise.resolve(request)
+            .then(function (result) {
+              if (!approveIsObject(result) || !approveIsText(result.state)) {
+                return { state: 'failed' }
+              }
+              return result
+            })
+            .catch(function () {
+              return { state: 'failed' }
+            })
+        }
+
+        function batchRequestBusyRetry(method, args, timeoutMs, alreadyRetried) {
+          return batchRequest(method, args, timeoutMs).then(function (result) {
+            if (result.state === 'busy' && alreadyRetried !== true) {
+              return batchRequestBusyRetry(method, args, timeoutMs, true)
+            }
+            return result
+          })
+        }
+
+        function batchReadTicket(issue, generation) {
+          var localPromise = batchRequestBusyRetry('review.read', { issue: issue }, 60000, false)
+          var remotePromise = batchRequestBusyRetry(
+            'review.remote.read',
+            { issue: issue },
+            150000,
+            false,
+          )
+          return Promise.all([localPromise, remotePromise])
+            .then(function (answers) {
+              if (generation !== batchReadGeneration) return null
+              var localAnswer = answers[0]
+              var remoteAnswer = answers[1]
+              if (
+                approveIsObject(localAnswer) &&
+                approveIsText(localAnswer.issue) &&
+                localAnswer.issue !== issue
+              ) {
+                localAnswer = { state: 'failed' }
+              }
+              if (
+                approveIsObject(remoteAnswer) &&
+                approveIsText(remoteAnswer.issue) &&
+                remoteAnswer.issue !== issue
+              ) {
+                remoteAnswer = { state: 'failed' }
+              }
+              var localAt = localAnswer.state === 'ok' ? nowMs() : null
+              var remoteAt = remoteAnswer.state === 'ok' ? nowMs() : null
+              batchReads[issue] = batchReadFromAnswers(localAnswer, remoteAnswer, localAt, remoteAt)
+              return issue
+            })
+            .catch(function () {
+              if (generation !== batchReadGeneration) return null
+              batchReads[issue] = batchReadFromAnswers(
+                { state: 'failed' },
+                { state: 'failed' },
+                null,
+                null,
+              )
+              return issue
+            })
+        }
+
+        function batchPumpReads() {
+          if (batchReadActive !== null) return
+          if (batchReadQueue.length === 0) return
+          var next = batchReadQueue.shift()
+          var issue = next.issue
+          var generation = batchReadGeneration
+          batchReadActive = issue
+          if (next.keepReady !== true) {
+            batchReads[issue] = { status: 'checking' }
+          }
+          if (batchOpen && currentSnapshot !== null && !renderingSnapshot) {
+            renderCurrentSnapshot()
+          }
+          batchReadTicket(issue, generation).then(function (done) {
+            if (batchReadActive === issue) batchReadActive = null
+            if (done === null) return
+            if (batchOpen && currentSnapshot !== null) {
+              batchReconcileSelection(currentSnapshot)
+              if (!renderingSnapshot) renderCurrentSnapshot()
+            }
+            batchPumpReads()
+          })
+        }
+
+        function batchQueueIssue(issue, options) {
+          if (!approveIsText(issue)) return
+          var opts = approveIsObject(options) ? options : {}
+          if (opts.keepReady !== true) {
+            batchReads[issue] = { status: 'checking' }
+          }
+          var inQueue = false
+          for (var index = 0; index < batchReadQueue.length; index += 1) {
+            if (batchReadQueue[index] && batchReadQueue[index].issue === issue) {
+              inQueue = true
+              break
+            }
+          }
+          if (batchReadActive !== issue && !inQueue) {
+            batchReadQueue.push({ issue: issue, keepReady: opts.keepReady === true })
+          }
+          Promise.resolve().then(function () {
+            batchPumpReads()
+          })
+        }
+
+        function batchQueueInitialReads(snapshot) {
+          batchResetReads()
+          var candidates = batchCandidates(snapshot)
+          var queued = 0
+          candidates.forEach(function (ticket) {
+            if (!batchReadableTicket(snapshot, ticket)) return
+            batchReads[ticket.key] = { status: 'checking' }
+            batchReadQueue.push({ issue: ticket.key, keepReady: false })
+            queued += 1
+          })
+          if (queued === 0) return false
+          Promise.resolve().then(function () {
+            batchPumpReads()
+          })
+          return true
+        }
+
+        function batchQueueSelectedRefresh(snapshot) {
+          var candidates = batchCandidates(snapshot)
+          batchSelection.forEach(function (selected) {
+            for (var index = 0; index < candidates.length; index += 1) {
+              if (candidates[index].key !== selected.issue) continue
+              if (!batchReadableTicket(snapshot, candidates[index])) return
+              batchQueueIssue(selected.issue, { keepReady: true })
+              return
+            }
+          })
+        }
+
+        function batchFindSelection(issue) {
+          for (var index = 0; index < batchSelection.length; index += 1) {
+            if (batchSelection[index] && batchSelection[index].issue === issue) {
+              return batchSelection[index]
+            }
+          }
+          return null
+        }
+
+        function batchReconcileSelection(snapshot) {
+          if (!approveIsObject(snapshot) || batchSelection.length === 0) return false
+          var candidates = batchCandidates(snapshot)
+          var next = []
+          var changed = false
+          batchSelection.forEach(function (selected) {
+            if (!approveIsObject(selected) || !approveIsText(selected.issue)) {
+              changed = true
+              return
+            }
+            var candidate = null
+            for (var index = 0; index < candidates.length; index += 1) {
+              if (candidates[index].key === selected.issue) {
+                candidate = candidates[index]
+                break
+              }
+            }
+            if (!candidate) {
+              batchAddNote(selected.issue + ' is no longer waiting for merge approval, so it was removed.')
+              changed = true
+              return
+            }
+            var read = batchReads[selected.issue]
+            if (approveIsObject(read) && read.status === 'done') {
+              var state = batchRowState(candidate, snapshot, read)
+              if (state.selectable !== true) {
+                batchAddNote(selected.issue + ' can no longer be approved, so it was removed.')
+                changed = true
+                return
+              }
+              if (state.headSha !== selected.head) {
+                batchAddNote(selected.issue + ' has another commit now, so it was removed.')
+                changed = true
+                return
+              }
+            }
+            next.push(selected)
+          })
+          if (!changed) return false
+          batchSelection = next
+          if (batchFlow === 'confirming' && batchSelection.length === 0) {
+            batchClearConfirmTimer()
+            batchFlow = 'selecting'
+            batchConfirmReadyAt = 0
+            batchConfirmTimerFired = false
+            batchConfirmNode = null
+            pendingFocus = 'batch-heading'
+            pendingFocusInfo = null
+          }
+          return true
+        }
+
+        function batchMaybeRefreshSelected(snapshot) {
+          if (batchLastSeenSnapshot === snapshot) return
+          batchLastSeenSnapshot = snapshot
+          if (!batchOpen) return
+          if (currentOptions && currentOptions.demo === true) return
+          if (batchFlow !== 'selecting' && batchFlow !== 'confirming') return
+          batchReconcileSelection(snapshot)
+          if (batchSelection.length === 0) return
+          batchQueueSelectedRefresh(snapshot)
+        }
+
+        function batchStartConfirm() {
+          if (!batchOpen) return
+          if (batchFlow !== 'selecting') return
+          if (batchSelection.length === 0) return
+          batchFlow = 'confirming'
+          batchConfirmReadyAt = nowMs() + 1000
+          batchConfirmTimerFired = false
+          batchConfirmNode = null
+          batchScrollTopPending = true
+          batchScheduleConfirmTimer()
+          pendingFocus = 'batch-confirm-heading'
+          pendingFocusInfo = null
+          renderCurrentSnapshot()
+        }
+
+        function batchCancelConfirm(returnFocus) {
+          if (batchFlow !== 'confirming') return
+          batchClearConfirmTimer()
+          batchFlow = 'selecting'
+          batchConfirmReadyAt = 0
+          batchConfirmTimerFired = false
+          batchConfirmNode = null
+          if (returnFocus === true) {
+            pendingFocus = 'batch-continue'
+            pendingFocusInfo = null
+          }
+          renderCurrentSnapshot()
+        }
+
+        function batchRemoveEntry(issue) {
+          if (batchFlow !== 'confirming' && batchFlow !== 'sending') return
+          if (batchFlow === 'sending') return
+          var next = []
+          batchSelection.forEach(function (selected) {
+            if (selected && selected.issue !== issue) next.push(selected)
+          })
+          batchSelection = next
+          if (batchSelection.length === 0) {
+            batchClearConfirmTimer()
+            batchFlow = 'selecting'
+            batchConfirmReadyAt = 0
+            batchConfirmTimerFired = false
+            batchConfirmNode = null
+            pendingFocus = 'batch-heading'
+            pendingFocusInfo = null
+          } else {
+            pendingFocus = 'batch-remove|' + batchSelection[0].issue
+            pendingFocusInfo = null
+          }
+          renderCurrentSnapshot()
+        }
+
+        function batchNewConfirmationId() {
+          try {
+            var source =
+              (typeof window !== 'undefined' && window.crypto) ||
+              (typeof crypto !== 'undefined' ? crypto : null)
+            if (source && typeof source.randomUUID === 'function') {
+              var generated = String(source.randomUUID()).replace(/-/g, '')
+              if (/^[A-Za-z0-9_-]{16,64}$/.test(generated)) return generated
+            }
+          } catch (error) {
+            // Fall through to the local random hex id.
+          }
+          var text = ''
+          for (var index = 0; index < 32; index += 1) {
+            text += Math.floor(Math.random() * 16).toString(16)
+          }
+          return text
+        }
+
+        function batchEntryTicket(entry) {
+          var issue = approveIsObject(entry) && approveIsText(entry.issue) ? entry.issue : ''
+          var current = batchTicketFor(currentSnapshot, issue)
+          if (current) return current
+          if (approveIsObject(entry) && approveIsText(entry.title)) {
+            return {
+              key: issue,
+              title: entry.title,
+              titleLabel: entry.title,
+              repository: approveIsText(entry.repository) ? entry.repository : '',
+              fromOwnerQueue: false,
+            }
+          }
+          return {
+            key: issue,
+            title: null,
+            titleLabel: issue,
+            repository: approveIsObject(entry) && approveIsText(entry.repository) ? entry.repository : '',
+            fromOwnerQueue: false,
+          }
+        }
+
+        function batchSetResultEntries(record) {
+          var recordEntries =
+            approveIsObject(record) && Array.isArray(record.entries) ? record.entries : []
+          var result = []
+          if (batchSentEntries.length > 0) {
+            batchSentEntries.forEach(function (sent) {
+              var word = 'unclear'
+              for (var index = 0; index < recordEntries.length; index += 1) {
+                var row = recordEntries[index]
+                if (!approveIsObject(row) || row.issue !== sent.issue) continue
+                if (approveIsText(row.word)) word = row.word
+                break
+              }
+              result.push({ issue: sent.issue, word: word })
+            })
+          } else {
+            recordEntries.forEach(function (row) {
+              if (!approveIsObject(row) || !approveIsText(row.issue)) return
+              result.push({
+                issue: row.issue,
+                word: approveIsText(row.word) ? row.word : 'unclear',
+              })
+            })
+          }
+          return result
+        }
+
+        function batchApplyProgress(record) {
+          if (!approveIsObject(record)) return
+          if (approveIsText(record.confirmationId) && batchLastConfirmationId !== null) {
+            if (record.confirmationId !== batchLastConfirmationId) return
+          }
+          batchLastRecord = record
+          var running = record.running === true || record.state === 'running'
+          if (running) {
+            batchFlow = 'sending'
+            if (batchOpen && currentSnapshot !== null) renderCurrentSnapshot()
+            batchSchedulePoll()
+            return
+          }
+          batchStopPoll()
+          batchFlow = 'result'
+          batchResultEntries = batchSetResultEntries(record)
+          batchSelection = []
+          batchResultEntries.forEach(function (entry) {
+            if (entry.word === 'label-left-behind') {
+              approveLeftBehindNotices[entry.issue] = {
+                key: entry.issue,
+                text: batchResultText('label-left-behind'),
+              }
+            }
+          })
+          var summary = batchSummaryText(batchResultCounts(batchResultEntries))
+          announceSession(summary)
+          if (batchOpen) {
+            pendingFocus = 'batch-result-heading'
+            pendingFocusInfo = null
+          }
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
+        function batchPollRead() {
+          if (currentOptions && currentOptions.demo === true) return
+          if (!approveIsText(batchLastConfirmationId)) return
+          var id = batchLastConfirmationId
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              if (batchFlow === 'sending') batchSchedulePoll()
+              return
+            }
+            request = window.orca.plugin.request(
+              'approve.batch.read',
+              { confirmationId: id },
+              { timeoutMs: 30000 },
+            )
+          } catch (error) {
+            if (batchFlow === 'sending') batchSchedulePoll()
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (id !== batchLastConfirmationId) return
+              if (
+                approveIsObject(result) &&
+                (result.state === 'running' || result.state === 'done') &&
+                result.confirmationId === id
+              ) {
+                batchApplyProgress(result)
+                return
+              }
+              if (approveIsObject(result) && result.state === 'unknown') {
+                if (batchFlow === 'sending') {
+                  batchApplyProgress({
+                    state: 'done',
+                    confirmationId: id,
+                    running: false,
+                    total: batchSentEntries.length,
+                    done: batchSentEntries.length,
+                    entries: batchSentEntries.map(function (entry) {
+                      return { issue: entry.issue, word: 'unclear' }
+                    }),
+                  })
+                }
+                return
+              }
+              if (batchFlow === 'sending') batchSchedulePoll()
+            })
+            .catch(function () {
+              if (batchFlow === 'sending') batchSchedulePoll()
+            })
+        }
+
+        function batchSchedulePoll() {
+          if (batchPollTimer !== null) return
+          batchPollTimer = setTimeout(function () {
+            batchPollTimer = null
+            if (batchFlow !== 'sending') return
+            batchPollRead()
+          }, 2000)
+          if (batchPollTimer && typeof batchPollTimer.unref === 'function') {
+            batchPollTimer.unref()
+          }
+        }
+
+        function batchHandleRunAnswer(answer, confirmationId) {
+          if (
+            approveIsObject(answer) &&
+            answer.state === 'started' &&
+            (answer.confirmationId === undefined || answer.confirmationId === confirmationId)
+          ) {
+            batchLastConfirmationId = confirmationId
+            batchFlow = 'sending'
+            if (batchOpen && currentSnapshot !== null) renderCurrentSnapshot()
+            batchSchedulePoll()
+            return
+          }
+          var word =
+            approveIsObject(answer) && approveIsText(answer.state) ? answer.state : 'unclear'
+          batchLastConfirmationId = confirmationId
+          batchLastRecord = {
+            state: 'done',
+            confirmationId: confirmationId,
+            running: false,
+            total: batchSentEntries.length,
+            done: batchSentEntries.length,
+            entries: batchSentEntries.map(function (entry) {
+              return { issue: entry.issue, word: word }
+            }),
+          }
+          batchFlow = 'result'
+          batchResultEntries = batchSentEntries.map(function (entry) {
+            return { issue: entry.issue, word: word }
+          })
+          batchSelection = []
+          batchStopPoll()
+          var summary = batchSummaryText(batchResultCounts(batchResultEntries))
+          announceSession(summary)
+          if (batchOpen) {
+            pendingFocus = 'batch-result-heading'
+            pendingFocusInfo = null
+          }
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
+        function batchConfirmAction() {
+          if (batchFlow !== 'confirming') return
+          if (batchConfirmTimerFired !== true && nowMs() < batchConfirmReadyAt) return
+          var confirmButton = batchConfirmNode
+          if (confirmButton) {
+            confirmButton.disabled = true
+            if (typeof confirmButton.setAttribute === 'function') {
+              confirmButton.setAttribute('disabled', 'disabled')
+            }
+          }
+          batchFlow = 'sending'
+          batchClearConfirmTimer()
+          var sent = []
+          batchSelection.forEach(function (selected) {
+            if (!approveIsObject(selected) || !approveIsText(selected.issue)) return
+            var ticket = batchEntryTicket(selected)
+            sent.push({
+              issue: selected.issue,
+              head: selected.head,
+              title: approveIsText(ticket.title) ? ticket.title : null,
+              repository: approveIsText(ticket.repository) ? ticket.repository : '',
+            })
+          })
+          if (sent.length === 0) {
+            batchFlow = 'selecting'
+            renderCurrentSnapshot()
+            return
+          }
+          batchSentEntries = sent
+          var confirmationId = batchNewConfirmationId()
+          batchLastConfirmationId = confirmationId
+          announceSession(APPROVE_SENDING_TEXT)
+          pendingFocus = 'batch-sending'
+          pendingFocusInfo = null
+          if (currentOptions && currentOptions.demo === true) {
+            batchHandleRunAnswer({ state: 'started', confirmationId: confirmationId }, confirmationId)
+            return
+          }
+          renderCurrentSnapshot()
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request(
+              'approve.batch.run',
+              {
+                confirmationId: confirmationId,
+                entries: sent.map(function (entry) {
+                  return { issue: entry.issue, head: entry.head }
+                }),
+              },
+              { timeoutMs: 180000 },
+            )
+          } catch (error) {
+            batchHandleRunAnswer(null, confirmationId)
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              batchHandleRunAnswer(result, confirmationId)
+            })
+            .catch(function () {
+              batchHandleRunAnswer(null, confirmationId)
+            })
+        }
+
+        function batchKeydown(event) {
+          if (!event) return
+          if (!batchOpen || settingsOpen) return
+          if (event.key === 'Escape') {
+            if (batchFlow === 'confirming') {
+              if (event.preventDefault) event.preventDefault()
+              batchCancelConfirm(true)
+              return
+            }
+            if (batchFlow === 'selecting' || batchFlow === 'result') {
+              if (event.preventDefault) event.preventDefault()
+              batchCloseView()
+            }
+          }
+        }
+
+        function batchControlKeydown(event, action) {
+          if (!event) return
+          if (event.repeat === true) {
+            if (event.preventDefault) event.preventDefault()
+            return
+          }
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            if (event.preventDefault) event.preventDefault()
+            action()
+          }
+        }
+
+        function batchConfirmKeydown(event) {
+          if (!event) return
+          if (event.repeat === true) return
+          if (event.key === 'Escape') {
+            if (event.preventDefault) event.preventDefault()
+            if (batchFlow === 'confirming') batchCancelConfirm(true)
+          }
+        }
+
+        function renderBatchEntry(snapshot) {
+          var candidates = batchCandidates(snapshot)
+          if (candidates.length < 2) return null
+          var bar = el('div', 'batch-entry-bar')
+          var features =
+            snapshot && Array.isArray(snapshot.features) ? snapshot.features : []
+          var featuresOk =
+            features.indexOf('ticket-detail') !== -1 &&
+            features.indexOf('ticket-detail-remote') !== -1 &&
+            features.indexOf('owner-approve') !== -1
+          if (!featuresOk) {
+            bar.appendChild(el('p', 'batch-entry-reason', 'Update the factory to use this'))
+            return bar
+          }
+          var switchOn = !!(snapshot && snapshot.actions && snapshot.actions.approve === true)
+          if (!switchOn) {
+            bar.appendChild(el('p', 'batch-entry-reason', 'Approving from the dashboard is off'))
+            return bar
+          }
+          var button = el('button', 'batch-entry-button', 'Approve several')
+          button.type = 'button'
+          button.setAttribute('data-focus-id', 'batch-entry')
+          markFocusControl(button, 'button')
+          var openAction = function () {
+            openBatchView()
+          }
+          button.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            openAction()
+          })
+          button.addEventListener('keydown', function (event) {
+            batchControlKeydown(event, openAction)
+          })
+          bar.appendChild(button)
+          return bar
+        }
+
+        function renderBatchConfirmEntry(entry, snapshot, sending) {
+          var issue = approveIsObject(entry) && approveIsText(entry.issue) ? entry.issue : ''
+          var ticket = batchEntryTicket(entry)
+          var read = batchReads[issue]
+          var localAnswer = approveIsObject(read) ? read.localAnswer : null
+          var remoteAnswer = approveIsObject(read) ? read.remoteAnswer : null
+          var facts = approveConfirmFacts(ticket, localAnswer, remoteAnswer)
+          var item = el('li', 'batch-confirm-entry')
+          item.setAttribute('data-batch-entry', issue)
+          var titleText =
+            (approveIsText(ticket.key) ? ticket.key : issue) +
+            ', ' +
+            (approveIsText(ticket.titleLabel) ? ticket.titleLabel : issue)
+          item.appendChild(el('p', 'batch-confirm-entry-title', titleText))
+          var factList = el('ul', 'batch-confirm-facts')
+          facts.forEach(function (fact) {
+            var li = el('li', 'batch-confirm-fact')
+            li.appendChild(el('span', 'batch-confirm-label', String(fact.label) + ': '))
+            li.appendChild(el('span', 'batch-confirm-value', String(fact.value)))
+            factList.appendChild(li)
+          })
+          item.appendChild(factList)
+          var removeButton = el('button', 'batch-remove', 'Remove')
+          removeButton.type = 'button'
+          removeButton.setAttribute('data-focus-id', 'batch-remove|' + issue)
+          markFocusControl(removeButton, 'button')
+          if (sending) {
+            removeButton.disabled = true
+            removeButton.setAttribute('disabled', 'disabled')
+          }
+          removeButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            batchRemoveEntry(issue)
+          })
+          removeButton.addEventListener('keydown', function (event) {
+            batchConfirmKeydown(event)
+            batchControlKeydown(event, function () {
+              batchRemoveEntry(issue)
+            })
+          })
+          item.appendChild(removeButton)
+          return item
+        }
+
+        function renderBatchSelecting(snapshot, page) {
+          var candidates = batchCandidates(snapshot)
+          var list = el('ul', 'batch-list')
+          list.setAttribute('aria-label', 'Tickets waiting for merge approval')
+          candidates.forEach(function (ticket) {
+            var row = el('li', 'batch-row')
+            row.setAttribute('data-batch-issue', ticket.key)
+            var titleButton = el(
+              'button',
+              'batch-title-button',
+              approveIsText(ticket.titleLabel) ? ticket.titleLabel : ticket.key,
+            )
+            titleButton.type = 'button'
+            titleButton.setAttribute('data-focus-id', 'batch-title|' + ticket.key)
+            markFocusControl(titleButton, 'button')
+            var openBatchTicketDetails = function () {
+              if (currentModel && !findModelTicket(currentModel, ticket.key)) {
+                repoFilter = ''
+                if (repoFilterSelect) repoFilterSelect.value = ''
+              }
+              var focusId = 'batch-title|' + ticket.key
+              chooseTicket(
+                ticket.key,
+                focusId,
+                focusInfoFromNode(titleButton, focusId),
+                'review-heading|' + ticket.key,
+              )
+            }
+            titleButton.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              openBatchTicketDetails()
+            })
+            titleButton.addEventListener('keydown', function (event) {
+              batchControlKeydown(event, openBatchTicketDetails)
+            })
+            var titleWrap = el('div', 'batch-row-title')
+            titleWrap.appendChild(titleButton)
+            row.appendChild(titleWrap)
+            var metaText =
+              ticket.key +
+              (approveIsText(ticket.repository) ? ', ' + ticket.repository : '')
+            row.appendChild(el('p', 'batch-row-meta', metaText))
+            var read = batchReads[ticket.key]
+            var state = batchRowState(ticket, snapshot, read)
+            if (state.selectable === true) {
+              var selected = batchFindSelection(ticket.key)
+              var label = el('label', 'batch-check')
+              var checkbox = document.createElement('input')
+              checkbox.type = 'checkbox'
+              checkbox.checked = selected !== null
+              checkbox.setAttribute('data-focus-id', 'batch-check|' + ticket.key)
+              checkbox.setAttribute('aria-label', 'Select ' + ticket.key)
+              label.appendChild(checkbox)
+              label.appendChild(document.createTextNode('Select'))
+              var toggleAction = function (event) {
+                if (event && event.repeat === true) return
+                var existing = batchFindSelection(ticket.key)
+                if (existing) {
+                  batchSelection = batchSelection.filter(function (item) {
+                    return item.issue !== ticket.key
+                  })
+                } else {
+                  batchSelection.push({ issue: ticket.key, head: state.headSha })
+                }
+                renderCurrentSnapshot()
+              }
+              checkbox.addEventListener('click', toggleAction)
+              checkbox.addEventListener('keydown', function (event) {
+                if (event.repeat === true) {
+                  if (event.preventDefault) event.preventDefault()
+                  return
+                }
+              })
+              row.appendChild(label)
+            } else {
+              row.appendChild(el('p', 'batch-row-reason', state.reason))
+              if (state.readAgain === true) {
+                var readAgain = el('button', 'batch-read-again', 'Read again')
+                readAgain.type = 'button'
+                readAgain.setAttribute('data-focus-id', 'batch-read-again|' + ticket.key)
+                markFocusControl(readAgain, 'button')
+                var readAgainAction = function () {
+                  if (batchFlow !== 'selecting') return
+                  batchQueueIssue(ticket.key, { keepReady: false })
+                  renderCurrentSnapshot()
+                }
+                readAgain.addEventListener('click', function (event) {
+                  if (event && event.repeat === true) return
+                  readAgainAction()
+                })
+                readAgain.addEventListener('keydown', function (event) {
+                  batchControlKeydown(event, readAgainAction)
+                })
+                row.appendChild(readAgain)
+              }
+            }
+            list.appendChild(row)
+          })
+          page.appendChild(list)
+        }
+
+        function renderBatchConfirm(snapshot, page) {
+          var sending = batchFlow === 'sending'
+          var entries = batchSelection.length > 0 ? batchSelection : batchSentEntries
+          var wrap = el('div', 'batch-confirm')
+          wrap.addEventListener('keydown', batchConfirmKeydown)
+          var heading = el('h4', 'batch-confirm-title', 'Are you sure?')
+          heading.setAttribute('tabindex', '-1')
+          heading.setAttribute('data-focus-id', 'batch-confirm-heading')
+          heading.addEventListener('keydown', batchConfirmKeydown)
+          wrap.appendChild(heading)
+          var entryList = el('ul', 'batch-confirm-entries')
+          entries.forEach(function (entry) {
+            entryList.appendChild(renderBatchConfirmEntry(entry, snapshot, sending))
+          })
+          wrap.appendChild(entryList)
+          var actions = el('div', 'batch-confirm-actions')
+          var cancelButton = el('button', 'batch-cancel', 'Cancel')
+          cancelButton.type = 'button'
+          cancelButton.setAttribute('data-focus-id', 'batch-cancel')
+          markFocusControl(cancelButton, 'button')
+          if (sending) {
+            cancelButton.disabled = true
+            cancelButton.setAttribute('disabled', 'disabled')
+          }
+          var cancelAction = function () {
+            if (batchFlow !== 'confirming') return
+            batchCancelConfirm(true)
+          }
+          cancelButton.addEventListener('keydown', function (event) {
+            batchConfirmKeydown(event)
+            batchControlKeydown(event, cancelAction)
+          })
+          cancelButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            cancelAction()
+          })
+          actions.appendChild(cancelButton)
+          var confirmButton = el('button', 'batch-confirm-button', 'Confirm')
+          confirmButton.type = 'button'
+          confirmButton.setAttribute('data-focus-id', 'batch-confirm-button')
+          markFocusControl(confirmButton, 'button')
+          var ready =
+            batchFlow === 'confirming' &&
+            (batchConfirmTimerFired === true || nowMs() >= batchConfirmReadyAt)
+          confirmButton.disabled = !ready
+          if (!ready) confirmButton.setAttribute('disabled', 'disabled')
+          var confirmAction = function () {
+            if (batchFlow !== 'confirming') return
+            if (batchConfirmTimerFired !== true && nowMs() < batchConfirmReadyAt) return
+            batchConfirmAction()
+          }
+          confirmButton.addEventListener('keydown', function (event) {
+            batchConfirmKeydown(event)
+            batchControlKeydown(event, confirmAction)
+          })
+          confirmButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            confirmAction()
+          })
+          actions.appendChild(confirmButton)
+          wrap.appendChild(actions)
+          batchConfirmNode = confirmButton
+          if (sending) {
+            var sendingNode = el('p', 'batch-sending', APPROVE_SENDING_TEXT)
+            sendingNode.setAttribute('tabindex', '-1')
+            sendingNode.setAttribute('data-focus-id', 'batch-sending')
+            wrap.appendChild(sendingNode)
+            var progressList = el('ul', 'batch-sending-entries')
+            entries.forEach(function (sent) {
+              var issue = sent.issue
+              var word = null
+              if (approveIsObject(batchLastRecord) && Array.isArray(batchLastRecord.entries)) {
+                for (var index = 0; index < batchLastRecord.entries.length; index += 1) {
+                  var row = batchLastRecord.entries[index]
+                  if (approveIsObject(row) && row.issue === issue && approveIsText(row.word)) {
+                    word = row.word
+                    break
+                  }
+                }
+              }
+              var item = el('li', 'batch-sending-entry')
+              item.appendChild(
+                el('p', 'batch-result-line', issue + ': ' + (word !== null ? batchResultText(word) : 'Waiting')),
+              )
+              progressList.appendChild(item)
+            })
+            wrap.appendChild(progressList)
+          }
+          page.appendChild(wrap)
+        }
+
+        function renderBatchResult(snapshot, page) {
+          var heading = el('h3', 'batch-title batch-result-title', 'Result')
+          heading.setAttribute('tabindex', '-1')
+          heading.setAttribute('data-focus-id', 'batch-result-heading')
+          page.appendChild(heading)
+          var list = el('ul', 'batch-result-entries')
+          batchResultEntries.forEach(function (resultEntry) {
+            var issue = resultEntry.issue
+            var word = approveIsText(resultEntry.word) ? resultEntry.word : 'unclear'
+            var group = batchResultGroup(word)
+            var ticket = batchEntryTicket({ issue: issue })
+            var item = el('li', 'batch-result-entry')
+            item.setAttribute('data-batch-result-issue', issue)
+            item.setAttribute('data-batch-result-group', group)
+            item.appendChild(
+              el(
+                'p',
+                'batch-confirm-entry-title',
+                (ticket.key || issue) +
+                  ', ' +
+                  (approveIsText(ticket.titleLabel) ? ticket.titleLabel : issue),
+              ),
+            )
+            var wordNode = el('p', 'batch-result-word', batchResultGroupLabel(group))
+            wordNode.setAttribute('data-group', group)
+            item.appendChild(wordNode)
+            item.appendChild(el('p', 'batch-result-line', batchResultText(word)))
+            list.appendChild(item)
+          })
+          page.appendChild(list)
+          page.appendChild(
+            el('p', 'batch-summary', batchSummaryText(batchResultCounts(batchResultEntries))),
+          )
+          var again = el('button', 'batch-again', 'Approve more changes')
+          again.type = 'button'
+          again.setAttribute('data-focus-id', 'batch-again')
+          markFocusControl(again, 'button')
+          again.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            batchStartAgain()
+          })
+          again.addEventListener('keydown', function (event) {
+            batchControlKeydown(event, function () {
+              batchStartAgain()
+            })
+          })
+          page.appendChild(again)
+        }
+
+        function renderBatchPage(target, snapshot, freshness) {
+          batchReconcileSelection(snapshot)
+          var page = el('div', 'batch-page')
+          page.setAttribute('data-batch-view', '')
+          var header = el('div', 'batch-header')
+          var back = el('button', 'back-button batch-back', 'Back')
+          back.type = 'button'
+          back.setAttribute('data-focus-id', 'batch-back')
+          markFocusControl(back, 'button')
+          back.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            batchCloseView()
+          })
+          back.addEventListener('keydown', function (event) {
+            batchControlKeydown(event, function () {
+              batchCloseView()
+            })
+          })
+          header.appendChild(back)
+          var title = el('h2', 'batch-title', 'Approve several')
+          title.setAttribute('tabindex', '-1')
+          title.setAttribute('data-focus-id', 'batch-heading')
+          header.appendChild(title)
+          page.appendChild(header)
+          if (batchNotes.length > 0) {
+            var notesList = el('ul', 'batch-notes')
+            batchNotes.forEach(function (note) {
+              notesList.appendChild(el('li', 'batch-note', note))
+            })
+            page.appendChild(notesList)
+          }
+          var firstWrap = el('div', 'batch-first')
+          var selectedCount = batchSelection.length
+          var continueButton = el(
+            'button',
+            'batch-continue',
+            'Continue with ' + String(selectedCount) + ' selected',
+          )
+          continueButton.type = 'button'
+          continueButton.setAttribute('data-focus-id', 'batch-continue')
+          markFocusControl(continueButton, 'button')
+          var selecting = batchFlow === 'selecting'
+          continueButton.hidden = !selecting
+          if (!selecting) continueButton.setAttribute('hidden', 'hidden')
+          continueButton.disabled = !selecting || selectedCount === 0
+          if (continueButton.disabled) continueButton.setAttribute('disabled', 'disabled')
+          continueButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            batchStartConfirm()
+          })
+          continueButton.addEventListener('keydown', function (event) {
+            batchControlKeydown(event, batchStartConfirm)
+          })
+          firstWrap.appendChild(continueButton)
+          page.appendChild(firstWrap)
+          if (batchFlow === 'selecting') {
+            renderBatchSelecting(snapshot, page)
+          } else if (batchFlow === 'confirming' || batchFlow === 'sending') {
+            renderBatchConfirm(snapshot, page)
+          } else if (batchFlow === 'result') {
+            renderBatchResult(snapshot, page)
+          }
+          target.appendChild(page)
+        }
+
+        function batchBeginSelecting(snapshot) {
+          batchFlow = 'selecting'
+          batchSelection = []
+          batchNotes = []
+          batchConfirmReadyAt = 0
+          batchConfirmTimerFired = false
+          batchConfirmNode = null
+          batchConfirmTimer && batchClearConfirmTimer()
+          batchClearConfirmTimer()
+          batchLastRecord = null
+          batchSentEntries = []
+          batchResultEntries = []
+          batchLastConfirmationId = null
+          batchStopPoll()
+          batchQueueInitialReads(snapshot)
+          pendingFocus = 'batch-heading'
+          pendingFocusInfo = null
+        }
+
+        function openBatchView() {
+          if (batchOpen) return
+          batchOpen = true
+          batchLastSeenSnapshot = currentSnapshot
+          if (batchFlow === 'sending' || batchFlow === 'result') {
+            if (batchFlow === 'sending') {
+              if (batchPollTimer === null) batchPollRead()
+            } else if (approveIsText(batchLastConfirmationId)) {
+              batchPollRead()
+            }
+            pendingFocus = batchFlow === 'result' ? 'batch-result-heading' : 'batch-heading'
+            pendingFocusInfo = null
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+            return
+          }
+          batchBeginSelecting(currentSnapshot)
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+          batchPumpReads()
+        }
+
+        function batchStartAgain() {
+          batchOpen = true
+          batchLastSeenSnapshot = currentSnapshot
+          batchBeginSelecting(currentSnapshot)
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+          batchPumpReads()
+        }
+
+        function batchCloseView() {
+          if (!batchOpen) return
+          batchOpen = false
+          batchNotes = []
+          batchClearConfirmTimer()
+          if (batchFlow === 'confirming') {
+            batchFlow = 'selecting'
+            batchConfirmReadyAt = 0
+            batchConfirmTimerFired = false
+            batchConfirmNode = null
+          }
+          batchSelection = []
+          if (batchFlow === 'selecting') {
+            batchResetReads()
+          }
+          pendingFocus = 'batch-entry'
+          pendingFocusInfo = null
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
+        if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+          window.addEventListener('keydown', batchKeydown)
+        }
+        // END BATCH APPROVE
 
         // BEGIN SETTINGS
         var SETTINGS_PAUSE_OWNER = 'owner'
@@ -6552,6 +8115,27 @@
         var approveConfirmTimerFired = false
         var approveConfirmNode = null
         var approveDemoOpened = false
+        var batchOpen = false
+        var batchFlow = 'selecting'
+        var batchSelection = []
+        var batchReads = {}
+        var batchReadQueue = []
+        var batchReadActive = null
+        var batchReadGeneration = 0
+        var batchNotes = []
+        var batchConfirmReadyAt = 0
+        var batchConfirmTimer = null
+        var batchConfirmTimerFired = false
+        var batchConfirmNode = null
+        var batchScrollTopPending = false
+        var batchLastConfirmationId = null
+        var batchLastRecord = null
+        var batchSentEntries = []
+        var batchResultEntries = []
+        var batchPollTimer = null
+        var batchPollToken = 0
+        var batchLastSeenSnapshot = null
+        var batchDemoOpened = false
         var settingsOpen = false
         var settingsReadToken = 0
         var settingsReadState = 'idle'
@@ -6771,7 +8355,11 @@
 
         function nowMs() {
           try {
-            if (window.Date && typeof window.Date.now === 'function') {
+            if (
+              typeof window !== 'undefined' &&
+              window.Date &&
+              typeof window.Date.now === 'function'
+            ) {
               var value = window.Date.now()
               if (typeof value === 'number' && isFinite(value)) return value
             }
@@ -8270,6 +9858,37 @@
               pr: '',
             }
           }
+          if (focusId.indexOf('batch-title|') === 0) {
+            return {
+              id: focusId,
+              kind: 'title',
+              key: focusId.slice('batch-title|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          if (
+            focusId === 'batch-heading' ||
+            focusId === 'batch-confirm-heading' ||
+            focusId === 'batch-result-heading'
+          ) {
+            return {
+              id: focusId,
+              kind: 'heading',
+              key: focusId,
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('batch-') === 0) {
+            return {
+              id: focusId,
+              kind: 'button',
+              key: focusId,
+              repository: '',
+              pr: '',
+            }
+          }
           var approveButtonPrefixes = [
             'approve|',
             'approve-cancel|',
@@ -8648,6 +10267,7 @@
             panelViewMode() !== previousPanelView
           currentSnapshot = snapshot
           currentFreshness = freshness
+          batchMaybeRefreshSelected(snapshot)
           tabMessageNode = null
           tabButtonNode = null
           clear(content)
@@ -8657,7 +10277,7 @@
           repoFilter = model.filter
           populateFilter(snapshot, model.filter)
           currentModel = model
-          if (settingsOpen && filterRow) filterRow.hidden = true
+          if ((settingsOpen || batchOpen) && filterRow) filterRow.hidden = true
 
           var selectedTicket = findModelTicket(model, selectedKey)
           if (!selectedTicket) {
@@ -8671,17 +10291,49 @@
           if (!settingsOpen) renderPausedNotice(content, snapshot, freshness)
           if (settingsOpen) {
             renderSettingsPage(content, snapshot, freshness)
-          } else if (surface === 'panel') {
-            renderWideTabRow()
-            renderNav(content, model, stale)
-            if (selectedTicket) {
+          } else if (selectedTicket) {
+            if (surface === 'panel') {
+              renderWideTabRow()
+              renderNav(content, model, stale)
               var detailsView = el('div', 'details-view')
-              var backLabel =
-                panelViewMode() === 'board' ? 'Back to the board' : 'Back to the list'
+              var backLabel = batchOpen
+                ? 'Back to Approve several'
+                : panelViewMode() === 'board'
+                  ? 'Back to the board'
+                  : 'Back to the list'
               detailsView.appendChild(renderBackButton(selectedTicket.key, backLabel))
               detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
               content.appendChild(detailsView)
-            } else if (panelViewMode() === 'board') {
+            } else {
+              renderNav(content, model, stale)
+              var layout = el('div', 'wide-layout')
+              var wideDetailsView = el('div', 'details-view')
+              wideDetailsView.appendChild(
+                renderBackButton(
+                  selectedTicket.key,
+                  batchOpen ? 'Back to Approve several' : 'Back to the board',
+                ),
+              )
+              wideDetailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
+              layout.appendChild(wideDetailsView)
+              content.appendChild(layout)
+            }
+            renderFooter(freshness)
+          } else if (batchOpen) {
+            if (surface === 'panel') {
+              renderWideTabRow()
+              renderNav(content, model, stale)
+            } else {
+              renderNav(content, model, stale)
+            }
+            renderBatchPage(content, snapshot, freshness)
+            renderFooter(freshness)
+          } else if (surface === 'panel') {
+            renderWideTabRow()
+            renderNav(content, model, stale)
+            var batchEntryPanel = renderBatchEntry(snapshot)
+            if (batchEntryPanel) content.appendChild(batchEntryPanel)
+            if (panelViewMode() === 'board') {
               var panelBoard = el('div', 'panel-board')
               var panelBoardNode = renderBoardInto(panelBoard, model, prAllowedHosts, stale)
               content.appendChild(panelBoard)
@@ -8710,25 +10362,17 @@
             renderFooter(freshness)
           } else {
             renderNav(content, model, stale)
+            var batchEntryWide = renderBatchEntry(snapshot)
+            if (batchEntryWide) content.appendChild(batchEntryWide)
             var layout = el('div', 'wide-layout')
-            if (selectedTicket) {
-              var wideDetailsView = el('div', 'details-view')
-              wideDetailsView.appendChild(
-                renderBackButton(selectedTicket.key, 'Back to the board'),
-              )
-              wideDetailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
-              layout.appendChild(wideDetailsView)
-              content.appendChild(layout)
-            } else {
-              var boardNode = renderBoardInto(layout, model, prAllowedHosts, stale)
-              content.appendChild(layout)
-              if (boardNode && savedBoardScrollLeft !== null) {
-                boardNode.scrollLeft = savedBoardScrollLeft
-              }
-              if (savedBoardScrollTop !== null) {
-                var boardRoot = document.documentElement
-                if (boardRoot) boardRoot.scrollTop = savedBoardScrollTop
-              }
+            var boardNode = renderBoardInto(layout, model, prAllowedHosts, stale)
+            content.appendChild(layout)
+            if (boardNode && savedBoardScrollLeft !== null) {
+              boardNode.scrollLeft = savedBoardScrollLeft
+            }
+            if (savedBoardScrollTop !== null) {
+              var boardRoot = document.documentElement
+              if (boardRoot) boardRoot.scrollTop = savedBoardScrollTop
             }
             renderFooter(freshness)
           }
@@ -8755,7 +10399,10 @@
                 ((currentOptions.demoState === 'approve-confirm' &&
                   requested.indexOf('approve-confirm-heading|') === 0) ||
                   (currentOptions.demoState === 'settings-confirm' &&
-                    requested === 'settings-confirm-heading'))
+                    requested === 'settings-confirm-heading') ||
+                  ((currentOptions.demoState === 'batch-confirm' ||
+                    currentOptions.demoState === 'batch-confirm-long') &&
+                    requested === 'batch-confirm-heading'))
               if (
                 demoConfirmHeading ||
                 (surface === 'editor' &&
@@ -8798,6 +10445,12 @@
             if (detailsRootAfter && typeof detailsRootAfter.scrollTop === 'number') {
               detailsRootAfter.scrollTop = detailsScrollTop
             }
+          }
+          if (batchScrollTopPending) {
+            batchScrollTopPending = false
+            var batchScrollRoot = document.documentElement
+            if (batchScrollRoot) batchScrollRoot.scrollTop = 0
+            if (document.body) document.body.scrollTop = 0
           }
         }
 
@@ -8941,6 +10594,7 @@
         }
 
         refreshButton.addEventListener('click', function () {
+          if (batchOpen) batchLastSeenSnapshot = null
           requestStatus()
         })
         if (openSettingsButton) {
@@ -9618,6 +11272,14 @@
         }
 
         function demoSnapshotFor(state) {
+          if (
+            state === 'batch-select' ||
+            state === 'batch-confirm' ||
+            state === 'batch-confirm-long' ||
+            state === 'batch-result'
+          ) {
+            return demoBatchSnapshot()
+          }
           if (state === 'source-failed') {
             var failed = demoSnapshotClone()
             failed.sources = failed.sources.map(function (source) {
@@ -10167,6 +11829,13 @@
 
         function demoReviewsFor(key, demoState) {
           var base = demoBaseReview(key)
+          if (
+            typeof demoState === 'string' &&
+            demoState.indexOf('batch-') === 0 &&
+            Object.prototype.hasOwnProperty.call(DEMO_BATCH_READS, key)
+          ) {
+            return demoReviewClone(DEMO_BATCH_READS[key])
+          }
           if (demoState === 'review-unsupported') {
             return {
               local: { state: 'unsupported', issue: key, review: null, factoryFilesOk: false, prNumber: null },
@@ -10211,6 +11880,288 @@
           }
           return base
         }
+
+        var DEMO_BATCH_CLAIM_SPECS = [
+          ['ZZ-110', 'Add a short welcome note', 'example-app', 110],
+          ['ZZ-111', 'Move the footer help link', 'example-site', 111],
+          ['ZZ-112', 'Keep the search box open', 'example-app', 112],
+          ['ZZ-113', 'Show the last update time', 'example-site', 113],
+          ['ZZ-114', 'Shorten the empty list text', 'example-app', 114],
+          ['ZZ-115', 'Fix the filter label width', 'example-site', 115],
+          ['ZZ-116', 'List the open comments first', 'example-app', 116],
+          ['ZZ-117', 'Wrap long ticket titles', 'example-site', 117],
+          ['ZZ-118', 'Keep the cancel button steady', 'example-app', 118],
+          ['ZZ-119', 'Name the changed settings', 'example-site', 119],
+          ['ZZ-120', 'Show when checks pass', 'example-app', 120],
+          ['ZZ-121', 'Clear the old review note', 'example-site', 121],
+          ['ZZ-122', 'Summarize the release checks', 'example-app', 122, 'checks are failing'],
+          ['ZZ-123', 'Update the hand merge guide', 'example-hand', 123],
+          ['ZZ-124', 'Describe the unlisted workflow', 'unlisted-repo', 124],
+        ]
+
+        function demoBatchHead(number) {
+          var text = String(number)
+          while (text.length < 40) text += String(number)
+          return text.slice(0, 40)
+        }
+
+        function demoBatchClaim(spec) {
+          var key = spec[0]
+          var title = spec[1]
+          var repo = spec[2]
+          var number = spec[3]
+          return {
+            issue: key,
+            title: title,
+            issueUrl: 'https://linear.app/example/issue/' + key,
+            kind: 'impl',
+            repository: repo,
+            stage: 'awaiting-approval',
+            status: 'needs-you-approve-merge',
+            statusReason: 'stage is awaiting-approval',
+            needsOwner: true,
+            ownerAction: 'Approve the merge',
+            attempts: 1,
+            skipped: [],
+            startedAt: '2026-01-14T09:00:00Z',
+            stageStartedAt: '2026-01-15T08:00:00Z',
+            lastProgressAt: '2026-01-15T08:30:00Z',
+            waitingSince: '2026-01-15T08:00:00Z',
+            timeoutAt: null,
+            blockedBy: { pr: null, issue: null },
+            review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+            pr: {
+              number: number,
+              url: 'https://github.com/example-org/' + repo + '/pull/' + number,
+              state: 'open',
+              checks: 'passing',
+            },
+            worker: { role: null, live: false, model: null },
+            workspace: { name: key.toLowerCase() + '-batch', branch: 'factory/' + key },
+          }
+        }
+
+        function demoBatchReadPair(spec, index) {
+          var key = spec[0]
+          var number = spec[3]
+          var reason = spec[4] || null
+          var head = demoBatchHead(number)
+          var ready = reason === null
+          var approval = { ready: ready, reason: reason, headMatches: true }
+          var pullRequest = {
+            number: number,
+            state: 'open',
+            headSha: head,
+            headShaShort: head.slice(0, 12),
+          }
+          return {
+            local: {
+              state: 'ok',
+              issue: key,
+              factoryFilesOk: true,
+              prNumber: number,
+              review: {
+                pr: number,
+                stopped: false,
+                rounds: [
+                  {
+                    round: 1,
+                    verdict: 'approved',
+                    head: head,
+                    at: '2026-01-15T09:50:00Z',
+                    count: 1,
+                    blocking: 0,
+                    new: 1,
+                    repeated: 0,
+                  },
+                ],
+                roundsOmitted: 0,
+                findings: [
+                  {
+                    id: 'F1',
+                    blocking: false,
+                    status: 'open',
+                    text: 'Keep the wording short',
+                    textShortened: false,
+                    answer: null,
+                    answerShortened: false,
+                    note: null,
+                    noteShortened: false,
+                    firstRound: 1,
+                    lastRound: 1,
+                  },
+                ],
+                findingsOmitted: 0,
+              },
+            },
+            remote: {
+              state: 'ok',
+              issue: key,
+              forgeOk: true,
+              approval: approval,
+              pullRequest: pullRequest,
+              remote: {
+                pullRequest: pullRequest,
+                diff: {
+                  files: 2 + (index % 4),
+                  additions: 12 + index,
+                  deletions: 3 + (index % 3),
+                },
+                checks: [{ name: 'unit', state: 'pass', at: '2026-01-15T09:30:00Z' }],
+                checksOmitted: 0,
+                checksSummary: 'passing',
+                threads: [
+                  {
+                    author: 'reviewer',
+                    authorIsBot: false,
+                    path: 'src/app.js',
+                    line: 7,
+                    body: 'Please keep this readable',
+                    bodyShortened: false,
+                    replyCount: 0,
+                    repliesOk: true,
+                  },
+                ],
+                threadsOmitted: 0,
+                unresolvedThreads: 1,
+                approval: approval,
+              },
+            },
+          }
+        }
+
+        var DEMO_BATCH_READS = (function () {
+          var map = {}
+          var existing = DEMO_REVIEWS['ZZ-102']
+          map['ZZ-102'] = {
+            local: demoReviewClone(existing.local),
+            remote: demoReviewClone(existing.remote),
+          }
+          DEMO_BATCH_CLAIM_SPECS.forEach(function (spec, index) {
+            map[spec[0]] = demoBatchReadPair(spec, index)
+          })
+          return map
+        })()
+
+        function demoBatchSnapshot() {
+          var snapshot = demoSnapshotClone()
+          snapshot.claims = snapshot.claims.filter(function (claim) {
+            return !(claim && claim.issue === 'ZZ-110')
+          })
+          snapshot.repositories.push({
+            name: 'Example Hand',
+            slug: 'example-hand',
+            forge: 'github',
+            url: 'https://github.com/example-org/example-hand',
+            mergeMode: 'never',
+          })
+          DEMO_BATCH_CLAIM_SPECS.forEach(function (spec) {
+            snapshot.claims.push(demoBatchClaim(spec))
+          })
+          snapshot.ownerNeeds = demoOwnerNeedsFor(snapshot)
+          return snapshot
+        }
+
+        function demoBatchReadsInto() {
+          batchReads = {}
+          Object.keys(DEMO_BATCH_READS).forEach(function (issue) {
+            var pair = DEMO_BATCH_READS[issue]
+            batchReads[issue] = batchReadFromAnswers(
+              demoReviewClone(pair.local),
+              demoReviewClone(pair.remote),
+              nowMs(),
+              nowMs(),
+            )
+          })
+        }
+
+        function demoPrepareBatchState(stateName) {
+          batchOpen = true
+          batchFlow = 'selecting'
+          batchSelection = []
+          batchNotes = []
+          batchSentEntries = []
+          batchResultEntries = []
+          batchLastConfirmationId = null
+          batchLastRecord = null
+          batchConfirmReadyAt = 0
+          batchConfirmTimerFired = false
+          batchConfirmNode = null
+          batchScrollTopPending = false
+          batchClearConfirmTimer()
+          batchStopPoll()
+          batchResetReads()
+          demoBatchReadsInto()
+          var snapshot = demoBatchSnapshot()
+          function select(issues) {
+            issues.forEach(function (issue) {
+              var ticket = batchTicketFor(snapshot, issue)
+              if (!ticket) return
+              var state = batchRowState(ticket, snapshot, batchReads[issue])
+              if (state.selectable === true && state.headSha) {
+                batchSelection.push({ issue: issue, head: state.headSha })
+              }
+            })
+          }
+          var longSelection = ['ZZ-102']
+          ;['ZZ-110', 'ZZ-111', 'ZZ-112', 'ZZ-113', 'ZZ-114', 'ZZ-115', 'ZZ-116', 'ZZ-117', 'ZZ-118', 'ZZ-119', 'ZZ-120', 'ZZ-121'].forEach(
+            function (issue) {
+              longSelection.push(issue)
+            },
+          )
+          if (stateName === 'batch-select') {
+            select(['ZZ-102', 'ZZ-110', 'ZZ-111'])
+            pendingFocus = 'batch-heading'
+            pendingFocusInfo = null
+            return
+          }
+          if (stateName === 'batch-confirm' || stateName === 'batch-confirm-long') {
+            select(stateName === 'batch-confirm' ? ['ZZ-102', 'ZZ-110', 'ZZ-111'] : longSelection)
+            batchFlow = 'confirming'
+            batchConfirmReadyAt = nowMs() + 1000
+            batchConfirmTimerFired = false
+            batchConfirmNode = null
+            batchScrollTopPending = true
+            batchScheduleConfirmTimer()
+            pendingFocus = 'batch-confirm-heading'
+            pendingFocusInfo = null
+            return
+          }
+          if (stateName === 'batch-result') {
+            batchFlow = 'result'
+            var resultWords = [
+              ['ZZ-102', 'approved'],
+              ['ZZ-110', 'already-approved'],
+              ['ZZ-111', 'changed'],
+              ['ZZ-112', 'label-left-behind'],
+              ['ZZ-113', 'unclear'],
+            ]
+            resultWords.forEach(function (item) {
+              var ticket = batchTicketFor(snapshot, item[0])
+              var read = batchReads[item[0]]
+              var head =
+                read &&
+                approveIsObject(read.remoteAnswer) &&
+                approveIsObject(read.remoteAnswer.pullRequest)
+                  ? read.remoteAnswer.pullRequest.headSha
+                  : null
+              batchSentEntries.push({
+                issue: item[0],
+                head: head,
+                title: ticket && approveIsText(ticket.title) ? ticket.title : null,
+                repository: ticket && approveIsText(ticket.repository) ? ticket.repository : '',
+              })
+              batchResultEntries.push({ issue: item[0], word: item[1] })
+            })
+            approveLeftBehindNotices['ZZ-112'] = {
+              key: 'ZZ-112',
+              text: batchResultText('label-left-behind'),
+            }
+            pendingFocus = 'batch-result-heading'
+            pendingFocusInfo = null
+          }
+        }
+
         // END DEMO DATA
 
         function demoParams() {
@@ -10257,6 +12208,9 @@
           if (settingsOpen && stateName === 'settings-confirm') {
             pendingFocus = 'settings-confirm-heading'
             pendingFocusInfo = null
+          }
+          if (isText(stateName) && stateName.indexOf('batch-') === 0) {
+            demoPrepareBatchState(stateName)
           }
           renderDataPayload(demoPayloadFor(stateName), { demo: true, demoState: stateName })
         }
