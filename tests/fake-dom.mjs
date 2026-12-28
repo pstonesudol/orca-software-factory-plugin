@@ -272,32 +272,66 @@ export function createDocument() {
 export function createPanelDocument() {
   const document = createDocument()
 
+  const title = document.createElement('h1')
+  title.textContent = 'Software Factory'
+
   const statusLine = document.createElement('p')
   statusLine.id = 'status-line'
   statusLine.className = 'status'
   statusLine.setAttribute('role', 'status')
   statusLine.textContent = 'Reading factory status...'
 
+  const filterRow = document.createElement('div')
+  filterRow.id = 'filter-row'
+  filterRow.className = 'filter-row'
+  filterRow.hidden = true
+
+  const label = document.createElement('label')
+  label.setAttribute('for', 'repo-filter')
+  label.textContent = 'Project'
+
+  const select = document.createElement('select')
+  select.id = 'repo-filter'
+
+  filterRow.appendChild(label)
+  filterRow.appendChild(select)
+
+  const headerActions = document.createElement('div')
+  headerActions.className = 'header-actions'
+
+  const refresh = document.createElement('button')
+  refresh.id = 'refresh'
+  refresh.className = 'icon-button'
+  refresh.type = 'button'
+  refresh.setAttribute('title', 'Refresh')
+  const refreshGlyph = document.createElement('span')
+  refreshGlyph.setAttribute('aria-hidden', 'true')
+  refreshGlyph.textContent = '\u21bb'
+  const refreshHidden = document.createElement('span')
+  refreshHidden.className = 'visually-hidden'
+  refreshHidden.textContent = 'Refresh'
+  const refreshWord = document.createElement('span')
+  refreshWord.id = 'refresh-word'
+  refreshWord.className = 'refresh-word'
+  refreshWord.hidden = true
+  refreshWord.textContent = 'Refresh'
+  refresh.appendChild(refreshGlyph)
+  refresh.appendChild(refreshHidden)
+  refresh.appendChild(refreshWord)
+
   const openSettings = document.createElement('button')
   openSettings.id = 'open-settings'
   openSettings.type = 'button'
   openSettings.textContent = 'Settings'
-
-  const refresh = document.createElement('button')
-  refresh.id = 'refresh'
-  refresh.type = 'button'
-  refresh.textContent = 'Refresh'
-
-  const lastUpdated = document.createElement('p')
-  lastUpdated.id = 'last-updated'
-  lastUpdated.className = 'last-updated'
+  headerActions.appendChild(refresh)
+  headerActions.appendChild(openSettings)
 
   const header = document.createElement('header')
   header.id = 'app-header'
-  header.appendChild(lastUpdated)
+  header.appendChild(title)
   header.appendChild(statusLine)
-  header.appendChild(openSettings)
-  header.appendChild(refresh)
+  header.appendChild(filterRow)
+  header.appendChild(headerActions)
 
   const notices = document.createElement('div')
   notices.id = 'notices'
@@ -307,21 +341,6 @@ export function createPanelDocument() {
   demoBanner.className = 'banner'
   demoBanner.hidden = true
   demoBanner.textContent = 'Sample data (demo mode)'
-
-  const filterRow = document.createElement('div')
-  filterRow.id = 'filter-row'
-  filterRow.className = 'filter-row'
-  filterRow.hidden = true
-
-  const label = document.createElement('label')
-  label.setAttribute('for', 'repo-filter')
-  label.textContent = 'Repository'
-
-  const select = document.createElement('select')
-  select.id = 'repo-filter'
-
-  filterRow.appendChild(label)
-  filterRow.appendChild(select)
 
   const content = document.createElement('main')
   content.id = 'content'
@@ -335,17 +354,19 @@ export function createPanelDocument() {
   document.body.appendChild(header)
   document.body.appendChild(notices)
   document.body.appendChild(demoBanner)
-  document.body.appendChild(filterRow)
   document.body.appendChild(content)
   document.body.appendChild(sessionStatus)
 
   return {
     document,
     header,
+    title,
     statusLine,
-    lastUpdated,
     openSettings,
     refresh,
+    refreshGlyph,
+    refreshHidden,
+    refreshWord,
     demoBanner,
     filterRow,
     label,

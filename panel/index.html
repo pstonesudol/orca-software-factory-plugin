@@ -77,9 +77,9 @@
         top: 0;
         z-index: 2;
         display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
         margin: 0 0 4px;
         padding: 2px 0 4px;
         background: var(--sf-bg);
@@ -88,9 +88,20 @@
       header > div {
         min-width: 0;
       }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: auto;
+      }
       header button {
         flex: 0 0 auto;
         white-space: nowrap;
+      }
+      .refresh-word {
+        margin-left: 4px;
+        font-size: 11px;
+        font-weight: 600;
       }
       h1 {
         margin: 0;
@@ -115,10 +126,22 @@
         margin: 0;
       }
       .status {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        min-width: 0;
         margin-top: 1px;
         color: var(--sf-muted);
         font-size: 11px;
         line-height: 1.2;
+      }
+      .status-dot {
+        flex: 0 0 auto;
+        width: 8px;
+        height: 8px;
+        border-radius: var(--sf-radius);
+        background: currentColor;
       }
       .status[data-state='ok'] {
         color: var(--sf-ok);
@@ -223,8 +246,10 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
+        flex: 1 1 140px;
         gap: 4px 6px;
-        margin: 3px 0;
+        margin: 0;
+        min-width: 0;
       }
       .filter-row label {
         font-size: 11px;
@@ -316,6 +341,63 @@
         border: 1px solid var(--sf-border);
         border-radius: var(--sf-radius);
         background: var(--sf-bg);
+      }
+      .capacity {
+        margin: 0 0 6px;
+        padding: 4px 6px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-bg);
+        color: var(--sf-text);
+      }
+      .capacity.muted {
+        color: var(--sf-muted);
+      }
+      .capacity-bar {
+        display: flex;
+        gap: 2px;
+        height: 6px;
+        margin-bottom: 4px;
+        overflow: hidden;
+      }
+      .capacity-slot {
+        flex: 1 1 0;
+        min-width: 0;
+        border-radius: var(--sf-radius);
+        background: var(--sf-border);
+      }
+      .capacity-slot-filled {
+        background: var(--sf-text);
+      }
+      .capacity-slot-empty {
+        background: var(--sf-border);
+      }
+      .capacity-bar-proportional {
+        display: block;
+        background: var(--sf-border);
+        border-radius: var(--sf-radius);
+      }
+      .capacity-fill {
+        display: block;
+        height: 100%;
+        background: var(--sf-text);
+        border-radius: var(--sf-radius);
+      }
+      .capacity-words {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 8px;
+        font-size: 11px;
+        line-height: 1.25;
+      }
+      .capacity-words.muted {
+        color: var(--sf-muted);
+      }
+      .capacity-unknown {
+        font-size: 11px;
+        line-height: 1.25;
+        color: var(--sf-muted);
       }
       .steps {
         margin: 0;
@@ -428,6 +510,9 @@
         border-color: var(--sf-hover-text);
         box-shadow: inset 3px 0 0 0 var(--sf-hover-text);
       }
+      .card.card-needs-you {
+        border-color: var(--sf-warn);
+      }
       .card.selected .title {
         font-weight: 600;
       }
@@ -435,16 +520,54 @@
         border-style: dashed;
         border-color: var(--sf-muted);
       }
+      body.stale-data .tickets .card.card-needs-you {
+        border-color: var(--sf-warn);
+      }
       body.stale-data .tickets .card:hover,
       body.stale-data .tickets .card.selected {
         border-color: var(--sf-hover-text);
+      }
+      .card-meta-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1px 8px;
+        margin-top: 3px;
+        color: var(--sf-card-muted);
+        font-size: 11px;
+        line-height: 1.25;
+      }
+      .card-meta-row .role-line,
+      .card-meta-row .meta {
+        margin: 0;
+        min-width: 0;
+      }
+      .role-dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        margin-right: 4px;
+        border-radius: var(--sf-radius);
+        background: currentColor;
+        vertical-align: middle;
+      }
+      .card-status-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px 6px;
+        margin-top: 2px;
+        color: var(--sf-card-muted);
+        font-size: 11px;
+        line-height: 1.25;
       }
       .card-top {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 1px 3px;
-        margin-top: 1px;
+        gap: 1px 6px;
+        margin-top: 2px;
         color: var(--sf-card-muted);
         font-size: 11px;
         line-height: 1.25;
@@ -617,6 +740,22 @@
         border-radius: var(--sf-radius);
         background: var(--sf-bg);
         color: var(--sf-text);
+      }
+      .board-column-empty {
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 6px 2px;
+      }
+      .board-column-empty .column-heading-row {
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        margin: 0;
+        writing-mode: vertical-rl;
+      }
+      .board-column-empty .count-badge {
+        writing-mode: vertical-rl;
       }
       .column-heading-row {
         display: flex;
@@ -1419,20 +1558,19 @@
   </head>
   <body>
     <header id="app-header">
-      <div>
-        <h1>Software Factory</h1>
-        <p id="last-updated" class="last-updated"></p>
-        <p id="status-line" class="status" role="status">Reading factory status...</p>
+      <h1>Software Factory</h1>
+      <p id="status-line" class="status" role="status">Reading factory status...</p>
+      <div id="filter-row" class="filter-row" hidden>
+        <label for="repo-filter">Project</label>
+        <select id="repo-filter"></select>
       </div>
-      <button id="open-settings" type="button">Settings</button>
-      <button id="refresh" class="primary-button" type="button">Refresh</button>
+      <div class="header-actions">
+        <button id="refresh" class="icon-button" type="button" title="Refresh"><span aria-hidden="true">&#8635;</span><span class="visually-hidden">Refresh</span><span id="refresh-word" class="refresh-word" hidden>Refresh</span></button>
+        <button id="open-settings" type="button">Settings</button>
+      </div>
     </header>
     <div id="notices"></div>
     <div id="demo-banner" class="banner" hidden>Sample data (demo mode)</div>
-    <div id="filter-row" class="filter-row" hidden>
-      <label for="repo-filter">Repository</label>
-      <select id="repo-filter"></select>
-    </div>
     <main id="content"></main>
     <p id="session-status" class="visually-hidden" role="status" aria-live="polite"></p>
     <script>
@@ -1488,10 +1626,10 @@
         ]
 
         var COLUMN_DEFS = [
+          { key: 'needs-you', title: 'Needs you' },
           { key: 'planning', title: 'Planning' },
           { key: 'building', title: 'Building' },
-          { key: 'checking', title: 'Checking and fixing' },
-          { key: 'needs-you', title: 'Needs you' },
+          { key: 'checking', title: 'Checking' },
           { key: 'merging', title: 'Merging' },
           { key: 'other', title: 'Other' },
         ]
@@ -1996,6 +2134,32 @@
           var slash = url.lastIndexOf('/')
           if (slash === -1) return null
           return url.slice(slash + 1) === String(entryPr) ? claim.prUrl : null
+        }
+
+        function capacityFor(snapshot) {
+          var snap = snapshot && typeof snapshot === 'object' ? snapshot : null
+          var limits =
+            snap && snap.limits && typeof snap.limits === 'object' && !Array.isArray(snap.limits)
+              ? snap.limits
+              : null
+          var usable =
+            limits !== null &&
+            typeof limits.slots === 'number' &&
+            isFinite(limits.slots) &&
+            limits.slots >= 0 &&
+            typeof limits.slotsUsed === 'number' &&
+            isFinite(limits.slotsUsed) &&
+            limits.slotsUsed >= 0 &&
+            limits.slotsUsed <= limits.slots &&
+            snap !== null &&
+            Array.isArray(snap.claims)
+          if (!usable) return { known: false, used: null, total: null, free: null }
+          return {
+            known: true,
+            used: limits.slotsUsed,
+            total: limits.slots,
+            free: Math.max(0, limits.slots - limits.slotsUsed),
+          }
         }
 
         function buildViewModel(snapshot, repoFilter) {
@@ -2744,6 +2908,7 @@
               card.mergeRepository = entry.repository
               card.mergeStatus = entry.status
               card.mergePr = entry.prNumber
+              card.waitingSince = entry.waitingSince
               return card
             })
             columnBuckets['merging'] = lineCards.concat(columnBuckets['merging'])
@@ -2772,6 +2937,7 @@
 
           return {
             steps: steps,
+            capacity: capacityFor(snap),
             groups: groups,
             columns: columns,
             mergeLine: mergeLine,
@@ -2880,6 +3046,18 @@
           var text = 'Last updated ' + moment
           if (opts.demo) return text
           return text + ' (' + ageText(nowValue - ms) + ')'
+        }
+
+        function agePhrase(ms) {
+          if (typeof ms !== 'number' || !isFinite(ms) || ms < 60000) return 'just now'
+          var totalMinutes = Math.floor(ms / 60000)
+          if (totalMinutes < 60) {
+            return totalMinutes + (totalMinutes === 1 ? ' minute ago' : ' minutes ago')
+          }
+          var hours = Math.floor(totalMinutes / 60)
+          if (hours < 24) return hours + (hours === 1 ? ' hour ago' : ' hours ago')
+          var days = Math.floor(hours / 24)
+          return days + (days === 1 ? ' day ago' : ' days ago')
         }
 
         function sourceLabel(name) {
@@ -3010,6 +3188,24 @@
             statusText = failureMessage(state)
             statusTone = state && state !== 'ok' ? state : 'error'
           }
+          var signWord = null
+          var signText = statusText
+          if (snapshot) {
+            var incomplete =
+              !stale &&
+              goodSnapshot !== null &&
+              (!frListsAvailable(snapshot) || failedInfo.labels.length > 0 || failedInfo.missing)
+            signWord = stale ? 'Out of date' : incomplete ? 'Incomplete' : 'Live'
+            if (lastUpdateIso !== null) {
+              if (demo) {
+                signText = signWord + ', updated ' + updateMomentText(lastUpdateIso, nowValue)
+              } else {
+                signText = signWord + ', updated ' + agePhrase(nowValue - updateMs)
+              }
+            } else {
+              signText = signWord + ', last update time unknown'
+            }
+          }
           return {
             snapshot: snapshot,
             lastUpdateIso: lastUpdateIso,
@@ -3019,6 +3215,8 @@
             notInstalled: state === 'missing-command',
             statusText: statusText,
             statusTone: statusTone,
+            signWord: signWord,
+            signText: signText,
             failedSources: failedInfo.labels,
             sourcesMissing: failedInfo.missing,
           }
@@ -6557,9 +6755,9 @@
 
         var appHeader = document.getElementById('app-header')
         var statusLine = document.getElementById('status-line')
-        var lastUpdatedLine = document.getElementById('last-updated')
         var openSettingsButton = document.getElementById('open-settings')
         var refreshButton = document.getElementById('refresh')
+        var refreshWord = document.getElementById('refresh-word')
         var demoBanner = document.getElementById('demo-banner')
         var filterRow = document.getElementById('filter-row')
         var repoFilterSelect = document.getElementById('repo-filter')
@@ -6570,6 +6768,7 @@
         var busy = false
         var repoFilter = ''
         var currentPayload = null
+        var livePayloadSeen = false
         var currentOptions = {}
         var currentSnapshot = null
         var currentModel = null
@@ -6582,7 +6781,6 @@
         var selectedKey = null
         var selectedFocusId = null
         var selectedFocusInfo = null
-        var savedOpenGroups = {}
         var savedBoardScrollLeft = null
         var savedBoardScrollTop = null
         var savedListScrollTop = null
@@ -6850,7 +7048,7 @@
                 'muted small filter-note questions-hidden-note',
                 hiddenCount +
                   (hiddenCount === 1 ? ' question is' : ' questions are') +
-                  ' hidden by the repository filter.',
+                  ' hidden by the project filter.',
               ),
             )
           }
@@ -6897,8 +7095,26 @@
           if (offset !== null) root.style.setProperty('--sf-header-height', offset + 'px')
         }
 
-        function setStatus(message, state) {
-          if (statusLine.textContent !== message) statusLine.textContent = message
+        var statusDotNode = null
+        var statusWordsNode = null
+
+        function setStatus(message, state, showDot) {
+          if (showDot === true) {
+            if (!statusDotNode || !statusWordsNode) {
+              clear(statusLine)
+              statusDotNode = el('span', 'status-dot')
+              statusDotNode.setAttribute('aria-hidden', 'true')
+              statusLine.appendChild(statusDotNode)
+              statusWordsNode = el('span', 'status-words')
+              statusLine.appendChild(statusWordsNode)
+            }
+          } else if (!statusWordsNode || statusDotNode) {
+            clear(statusLine)
+            statusDotNode = null
+            statusWordsNode = el('span', 'status-words')
+            statusLine.appendChild(statusWordsNode)
+          }
+          if (statusWordsNode.textContent !== message) statusWordsNode.textContent = message
           var nextState = state ? String(state) : null
           if (statusLine.getAttribute('data-state') !== nextState) {
             if (nextState) statusLine.setAttribute('data-state', nextState)
@@ -6949,7 +7165,7 @@
           filterRow.hidden = false
           var all = document.createElement('option')
           all.value = ''
-          all.textContent = 'All repositories'
+          all.textContent = 'All projects'
           repoFilterSelect.appendChild(all)
           choices.forEach(function (choice) {
             var option = document.createElement('option')
@@ -7099,10 +7315,9 @@
 
         function applyFreshnessView(freshness, model) {
           currentFreshness = freshness
-          if (lastUpdatedLine && lastUpdatedLine.textContent !== freshness.lastUpdateText) {
-            lastUpdatedLine.textContent = freshness.lastUpdateText
-          }
-          setStatus(freshness.statusText, freshness.statusTone)
+          var sign = isText(freshness.signText) ? freshness.signText : freshness.statusText
+          setStatus(sign, freshness.statusTone, freshness.signWord !== null)
+          if (refreshWord) refreshWord.hidden = freshness.stale !== true
           renderNotices(freshness, model)
           document.body.classList.toggle('stale-data', freshness.stale === true)
           syncHeaderOffset()
@@ -7133,10 +7348,17 @@
           return null
         }
 
+        function cardWordRepeatsColumn(columnKey, word) {
+          if (columnKey === 'building' && word === 'Working') return true
+          if (columnKey === 'merging' && word === 'Merging') return true
+          return false
+        }
+
         function renderTicket(ticket, group, prAllowedHosts, options) {
           var opts = options && typeof options === 'object' ? options : {}
           var selected = ticket.selectable === true && ticket.key === selectedKey
           var cardGroupKey = isText(ticket.group) ? ticket.group : group.key
+          var columnKey = isText(group && group.key) ? group.key : null
           var cardTone = groupToneFor(cardGroupKey)
           var boardMergeLine = opts.board === true && ticket.inMergeLine === true
           var mergeRepositoryKey =
@@ -7154,7 +7376,11 @@
           var titleFocusId = boardMergeLine
             ? 'merge-title|' + mergeIdentity
             : 'title|' + ticket.key
-          var card = el('li', 'card card-' + cardGroupKey + (selected ? ' selected' : ''))
+          var cardClass = 'card card-' + cardGroupKey
+          if (cardGroupKey === 'needs-you') cardClass += ' card-needs-you'
+          if (boardMergeLine) cardClass += ' card-merge-line'
+          if (selected) cardClass += ' selected'
+          var card = el('li', cardClass)
           card.setAttribute('data-focus-card', boardMergeLine ? 'merge' : 'list')
           card.setAttribute('data-ticket-key', ticket.key)
           card.setAttribute(
@@ -7192,35 +7418,27 @@
             card.appendChild(el('p', titleClass, ticket.titleLabel))
           }
 
-          var top = el('div', 'card-top')
-          if (!ticket.titleMuted && ticket.keyUnknown !== true) {
-            top.appendChild(
-              markFocusControl(
-                linkButton(
-                  ticket.key,
-                  ticket.issueUrl,
-                  ALLOWED_HOSTS.issue,
-                  boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
-                ),
-                'ticket',
-              ),
-            )
+          var metaRow = el('div', 'card-meta-row')
+          if (isText(ticket.roleLine)) {
+            var roleLineNode = el('p', 'role-line')
+            var roleDot = el('span', 'role-dot')
+            roleDot.setAttribute('aria-hidden', 'true')
+            roleLineNode.appendChild(roleDot)
+            roleLineNode.appendChild(document.createTextNode(ticket.roleLine))
+            metaRow.appendChild(roleLineNode)
           }
-          var metaParts = []
-          if (isText(ticket.repository)) metaParts.push(ticket.repository)
-          else if (boardMergeLine) metaParts.push('Repository unknown')
-          if (isText(ticket.step)) metaParts.push(ticket.step)
-          if (metaParts.length > 0) {
-            top.appendChild(el('p', 'meta', metaParts.join(' \u00b7 ')))
-          }
-          if (boardMergeLine) {
-            top.appendChild(
-              el('span', 'place', 'Place ' + ticket.place + ' of ' + ticket.placeTotal),
-            )
-          }
+          var projectText = isText(ticket.repository)
+            ? ticket.repository
+            : boardMergeLine
+              ? 'Repository unknown'
+              : ''
+          if (isText(projectText)) metaRow.appendChild(el('p', 'meta', projectText))
+          if (metaRow.childNodes.length > 0) card.appendChild(metaRow)
+
           var wordClass = 'status-word'
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
+          var statusRow = el('div', 'card-status-row')
           var statusWordTexts = []
           if (boardMergeLine) {
             mergeCardWords(
@@ -7228,7 +7446,7 @@
               ticket.mergeLineUnmatched === true ? null : boardWordForTicket(ticket),
             ).forEach(function (item) {
               statusWordTexts.push(item.text)
-              top.appendChild(
+              statusRow.appendChild(
                 approveMergeWordNode(
                   item.text,
                   item.fromTicket ? wordClass : 'status-word',
@@ -7239,10 +7457,17 @@
           } else {
             var cardWord = opts.board === true ? boardWordForTicket(ticket) : ticket.word
             statusWordTexts.push(cardWord)
-            top.appendChild(approveMergeWordNode(cardWord, wordClass, ticket))
+            if (!cardWordRepeatsColumn(columnKey, cardWord)) {
+              statusRow.appendChild(approveMergeWordNode(cardWord, wordClass, ticket))
+            }
           }
-          if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
-            top.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
+          var kindTexts = Array.isArray(ticket.kinds) ? ticket.kinds : []
+          if (
+            ticket.needsOwner === true &&
+            ticket.ownerCounted !== true &&
+            kindTexts.indexOf('Needs the owner') === -1
+          ) {
+            statusRow.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
           }
           if (Array.isArray(ticket.kinds)) {
             ticket.kinds.forEach(function (kind) {
@@ -7253,14 +7478,29 @@
                   : kind === 'Question'
                     ? 'question-kind'
                     : 'owner-kind'
-              top.appendChild(el('span', 'needs-kind ' + kindClass, kind))
+              statusRow.appendChild(el('span', 'needs-kind ' + kindClass, kind))
             })
           }
-          if (isText(ticket.roleLine)) {
-            top.appendChild(el('p', 'role-line', ticket.roleLine))
+          if (statusRow.childNodes.length > 0) card.appendChild(statusRow)
+
+          var quiet = el('div', 'card-top')
+          var quietAdded = false
+          if (!ticket.titleMuted && ticket.keyUnknown !== true) {
+            quiet.appendChild(
+              markFocusControl(
+                linkButton(
+                  ticket.key,
+                  ticket.issueUrl,
+                  ALLOWED_HOSTS.issue,
+                  boardMergeLine ? 'merge-ticket|' + mergeIdentity : null,
+                ),
+                'ticket',
+              ),
+            )
+            quietAdded = true
           }
           if (ticket.titleMuted && isText(ticket.issueUrl)) {
-            top.appendChild(
+            quiet.appendChild(
               markFocusControl(
                 linkButton(
                   'Open ticket',
@@ -7271,9 +7511,10 @@
                 'ticket',
               ),
             )
+            quietAdded = true
           }
           if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
-            top.appendChild(
+            quiet.appendChild(
               markFocusControl(
                 linkButton(
                   'PR #' + ticket.prNumber,
@@ -7284,8 +7525,9 @@
                 'pr',
               ),
             )
+            quietAdded = true
           } else if (isText(ticket.prUrl)) {
-            top.appendChild(
+            quiet.appendChild(
               markFocusControl(
                 linkButton(
                   'Pull request',
@@ -7296,10 +7538,24 @@
                 'pr',
               ),
             )
+            quietAdded = true
           }
-          card.appendChild(top)
           var generatedAt =
             currentSnapshot && isText(currentSnapshot.generatedAt) ? currentSnapshot.generatedAt : null
+          if (boardMergeLine) {
+            quiet.appendChild(
+              el('span', 'place', 'Place ' + ticket.place + ' of ' + ticket.placeTotal),
+            )
+            var waiting = el(
+              'p',
+              'waiting',
+              mergeWaitingText(ticket.waitingSince, generatedAt),
+            )
+            waiting.setAttribute('data-kind', 'so-far')
+            quiet.appendChild(waiting)
+            quietAdded = true
+          }
+          if (quietAdded) card.appendChild(quiet)
           var questionSummary = renderQuestionSummary(ticket, generatedAt)
           if (questionSummary) card.appendChild(questionSummary)
           return card
@@ -7325,28 +7581,47 @@
           return null
         }
 
-        function renderNav(target, model, stale) {
-          var nav = el('nav', 'line' + (stale ? ' muted' : ''))
-          nav.setAttribute('aria-label', 'Factory line')
-          var stepList = el('ol', 'steps')
-          model.steps.forEach(function (step) {
-            var item = el('li', 'step' + (step.count > 0 && !stale ? ' step-active' : ''))
-            item.setAttribute('data-step', step.name)
-            item.appendChild(el('span', 'step-name', step.name))
-            item.appendChild(
-              el(
-                'span',
-                'step-count',
-                model.claimsReadable === false ? '?' : String(step.count),
-              ),
-            )
-            if (model.claimsReadable !== false && step.keys.length > 0) {
-              item.appendChild(el('span', 'step-keys', step.keys.join(', ')))
+        function renderCapacity(target, model, stale) {
+          var capacity = model && model.capacity ? model.capacity : { known: false }
+          var container = el('div', 'capacity' + (stale ? ' muted' : ''))
+          container.setAttribute('role', 'img')
+          if (!capacity.known) {
+            container.setAttribute('aria-label', 'Places in use are unknown')
+            container.appendChild(el('p', 'capacity-unknown', 'Places in use are unknown'))
+            target.appendChild(container)
+            return
+          }
+          var usedText = capacity.used + ' of ' + capacity.total + ' places in use'
+          var freeText = capacity.free + ' free'
+          container.setAttribute('aria-label', usedText + ', ' + freeText)
+          var totalSegments = Math.max(0, Math.floor(capacity.total))
+          var filledSegments = Math.max(0, Math.min(totalSegments, Math.floor(capacity.used)))
+          if (totalSegments > 40) {
+            var proportional = el('div', 'capacity-bar capacity-bar-proportional')
+            proportional.setAttribute('aria-hidden', 'true')
+            var fill = el('span', 'capacity-fill')
+            var width = totalSegments > 0 ? (filledSegments / totalSegments) * 100 : 0
+            fill.style.setProperty('width', width + '%')
+            proportional.appendChild(fill)
+            container.appendChild(proportional)
+          } else {
+            var bar = el('div', 'capacity-bar')
+            bar.setAttribute('aria-hidden', 'true')
+            for (var index = 0; index < totalSegments; index += 1) {
+              bar.appendChild(
+                el(
+                  'span',
+                  'capacity-slot ' + (index < filledSegments ? 'capacity-slot-filled' : 'capacity-slot-empty'),
+                ),
+              )
             }
-            stepList.appendChild(item)
-          })
-          nav.appendChild(stepList)
-          target.appendChild(nav)
+            if (totalSegments > 0) container.appendChild(bar)
+          }
+          var words = el('div', 'capacity-words')
+          words.appendChild(el('span', 'capacity-used', usedText))
+          words.appendChild(el('span', 'capacity-free', freeText))
+          container.appendChild(words)
+          target.appendChild(container)
         }
 
         function renderMergeLineEntry(entry, prAllowedHosts, generatedAt) {
@@ -7479,14 +7754,20 @@
                 hiddenCount +
                   ' merge line ' +
                   (hiddenCount === 1 ? 'entry is' : 'entries are') +
-                  ' hidden by the repository filter.',
+                  ' hidden by the project filter.',
               ),
             )
           }
           target.appendChild(section)
         }
 
-        function renderListInto(target, model, prAllowedHosts, openGroups, stale) {
+        function joinColumnNames(names) {
+          if (names.length === 0) return ''
+          if (names.length === 1) return names[0]
+          return names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1]
+        }
+
+        function renderListInto(target, model, prAllowedHosts, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
@@ -7497,64 +7778,79 @@
             ownerQueueUnavailable.appendChild(el('p', null, 'Owner queue is unavailable'))
             target.appendChild(ownerQueueUnavailable)
           }
-          renderMergeLineInto(target, model, prAllowedHosts, stale)
 
-          var hasNeedsYouGroup =
-            Array.isArray(model.groups) &&
-            model.groups.some(function (group) {
-              return group && group.key === 'needs-you'
-            })
-          if (!hasNeedsYouGroup && model.ownerNeedsPresent === true) {
-            var notesSection = el('section', 'group group-needs-you')
-            var notesHeadingRow = el('div', 'group-heading-row')
-            var notesHeading = el('h2', 'group-heading tone-owner', 'Needs you')
-            notesHeading.setAttribute('tabindex', '-1')
-            notesHeading.setAttribute('data-focus-id', 'group-heading|needs-you')
-            notesHeading.setAttribute('data-focus-heading', '')
-            notesHeadingRow.appendChild(notesHeading)
-            notesHeadingRow.appendChild(el('span', 'count-badge', '0'))
-            notesSection.appendChild(notesHeadingRow)
-            renderQuestionNotes(notesSection, model, model.mergeLineListNeedsCount)
-            target.appendChild(notesSection)
-          }
-
-          model.groups.forEach(function (group) {
-            if (group.collapsed) {
-              var details = document.createElement('details')
-              details.className = 'group group-' + group.key
-              details.setAttribute('data-group', group.key)
-              if (openGroups[group.key]) details.open = true
-              var summary = el('summary', null)
-              summary.appendChild(el('span', 'group-title', group.title))
-              summary.appendChild(el('span', 'summary-space', ' '))
-              summary.appendChild(el('span', 'count-badge', String(group.tickets.length)))
-              summary.setAttribute('data-focus-id', 'summary|' + group.key)
-              details.appendChild(summary)
-              details.appendChild(renderTicketList(group, prAllowedHosts, stale))
-              target.appendChild(details)
+          var emptyNames = []
+          model.columns.forEach(function (column) {
+            var isNeedsYou = column.key === 'needs-you'
+            var isMerging = column.key === 'merging'
+            var mergeColumnMessage = isMerging ? mergeLineMessage(model.mergeLine) : null
+            var hasMergeMessage = !!(mergeColumnMessage && isText(mergeColumnMessage.text))
+            var hasNotes = isNeedsYou && model.ownerNeedsPresent === true
+            if (column.count === 0 && !hasMergeMessage && !hasNotes) {
+              if (column.key !== 'other') emptyNames.push(column.title)
               return
             }
             var section = document.createElement('section')
-            section.className = 'group group-' + group.key
+            section.className = 'group group-' + column.key
             var headingRow = el('div', 'group-heading-row')
             var headingClass = 'group-heading'
-            if (group.tone === 'owner') headingClass += ' tone-owner'
-            if (group.tone === 'alert') headingClass += ' tone-alert'
-            var groupHeading = el('h2', headingClass, group.title)
+            if (isNeedsYou) headingClass += ' tone-owner'
+            var groupHeading = el('h2', headingClass, column.title)
             groupHeading.setAttribute('tabindex', '-1')
-            groupHeading.setAttribute('data-focus-id', 'group-heading|' + group.key)
+            groupHeading.setAttribute('data-focus-id', 'group-heading|' + column.key)
             groupHeading.setAttribute('data-focus-heading', '')
             headingRow.appendChild(groupHeading)
-            headingRow.appendChild(el('span', 'count-badge', String(group.tickets.length)))
-            section.appendChild(headingRow)
-            if (group.key === 'needs-you') {
-              renderQuestionNotes(section, model, model.mergeLineListNeedsCount)
+            var showCount =
+              column.count > 0 ||
+              !isMerging ||
+              !hasMergeMessage ||
+              (model.mergeLine && model.mergeLine.readable === true)
+            if (showCount) {
+              headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             }
-            section.appendChild(renderTicketList(group, prAllowedHosts, stale))
+            section.appendChild(headingRow)
+            if (isNeedsYou) {
+              renderQuestionNotes(section, model, model.mergeLineNeedsCount)
+            }
+            if (isMerging && hasMergeMessage) {
+              var messageClass =
+                mergeColumnMessage.tone === 'unknown'
+                  ? 'merge-line-message merge-line-unknown'
+                  : 'merge-line-message muted'
+              section.appendChild(el('p', messageClass, mergeColumnMessage.text))
+            }
+            if (column.count > 0) {
+              section.appendChild(
+                renderTicketList(
+                  { key: column.key, tickets: column.tickets, tone: isNeedsYou ? 'owner' : null },
+                  prAllowedHosts,
+                  stale,
+                  { board: true },
+                ),
+              )
+            }
             target.appendChild(section)
           })
+          if (emptyNames.length > 0) {
+            target.appendChild(
+              el('p', 'muted small empty-columns-note', 'Nothing in ' + joinColumnNames(emptyNames)),
+            )
+          }
 
           renderOwnerQueueHiddenNote(target, model)
+          if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
+            var hiddenLineCount = model.mergeLine.hiddenByFilter
+            target.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                hiddenLineCount +
+                  ' merge line ' +
+                  (hiddenLineCount === 1 ? 'entry is' : 'entries are') +
+                  ' hidden by the project filter.',
+              ),
+            )
+          }
         }
 
         function renderOwnerQueueHiddenNote(target, model) {
@@ -7567,7 +7863,7 @@
                 count +
                   ' owner queue ' +
                   (count === 1 ? 'item is' : 'items are') +
-                  ' hidden by the repository filter.',
+                  ' hidden by the project filter.',
               ),
             )
           }
@@ -7592,17 +7888,6 @@
           return currentSurface === 'panel' && panelBoardShown ? 'board' : 'list'
         }
 
-        function openGroupForKey(key) {
-          if (!isText(key) || !currentModel || !Array.isArray(currentModel.groups)) return
-          currentModel.groups.forEach(function (group) {
-            if (!group || !group.collapsed || !Array.isArray(group.tickets)) return
-            var holdsKey = group.tickets.some(function (ticket) {
-              return ticket && ticket.key === key
-            })
-            if (holdsKey) savedOpenGroups[group.key] = true
-          })
-        }
-
         function applyPanelWidth(width) {
           if (currentSurface !== 'panel') return
           if (typeof width !== 'number' || !isFinite(width) || width <= 0) return
@@ -7611,9 +7896,6 @@
           if (panelBoardShown && width < BOARD_DROP_WIDTH_PX) {
             panelBoardShown = false
             changed = true
-            var focused = focusedLinkInfo()
-            var key = selectedKey !== null ? selectedKey : focused ? focused.key : null
-            openGroupForKey(key)
           } else if (!panelBoardShown && width >= BOARD_MIN_WIDTH_PX) {
             panelBoardShown = true
             changed = true
@@ -7690,12 +7972,32 @@
           var board = el('div', 'board')
           board.setAttribute('role', 'region')
           board.setAttribute('aria-label', 'Factory board')
-          model.columns.forEach(function (column) {
-            if (onlyMergingColumn && column.key !== 'merging') return
-            if (column.key === 'other' && column.count === 0) return
+          var mergeColumnMessage = mergeLineMessage(model.mergeLine)
+          var hasMergeMessage = !!(mergeColumnMessage && isText(mergeColumnMessage.text))
+          var visibleColumns = model.columns.filter(function (column) {
+            if (onlyMergingColumn && column.key !== 'merging') return false
+            if (column.key === 'other' && column.count === 0) return false
+            return true
+          })
+          var columnTemplate = visibleColumns
+            .map(function (column) {
+              var empty =
+                column.count === 0 &&
+                !(column.key === 'merging' && hasMergeMessage)
+              return empty ? '40px' : 'minmax(220px, 1fr)'
+            })
+            .join(' ')
+          board.style.setProperty('grid-template-columns', columnTemplate)
+          var deferredNotes = null
+          visibleColumns.forEach(function (column) {
+            var isEmptyColumn =
+              column.count === 0 && !(column.key === 'merging' && hasMergeMessage)
             var section = el(
               'section',
-              'board-column board-column-' + column.key + (stale ? ' muted' : ''),
+              'board-column board-column-' +
+                column.key +
+                (isEmptyColumn ? ' board-column-empty' : '') +
+                (stale ? ' muted' : ''),
             )
             section.setAttribute('data-column', column.key)
             var headingRow = el('div', 'column-heading-row')
@@ -7707,23 +8009,23 @@
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
             if (column.key === 'needs-you') {
-              renderQuestionNotes(section, model, model.mergeLineNeedsCount)
-            }
-            if (column.key === 'merging') {
-              var mergeColumnMessage = mergeLineMessage(model.mergeLine)
-              if (mergeColumnMessage && isText(mergeColumnMessage.text)) {
-                var columnNoteClass =
-                  mergeColumnMessage.tone === 'unknown'
-                    ? 'column-note merge-line-unknown'
-                    : 'column-note muted small'
-                section.appendChild(el('p', columnNoteClass, mergeColumnMessage.text))
+              if (isEmptyColumn) {
+                if (model.ownerNeedsPresent === true) {
+                  deferredNotes = el('div', 'board-notes')
+                  renderQuestionNotes(deferredNotes, model, model.mergeLineNeedsCount)
+                }
+              } else {
+                renderQuestionNotes(section, model, model.mergeLineNeedsCount)
               }
             }
-            if (column.count === 0) {
-              if (!(onlyMergingColumn && column.key === 'merging')) {
-                section.appendChild(el('p', 'column-empty muted small', 'No tickets'))
-              }
-            } else {
+            if (column.key === 'merging' && hasMergeMessage) {
+              var columnNoteClass =
+                mergeColumnMessage.tone === 'unknown'
+                  ? 'column-note merge-line-unknown'
+                  : 'column-note muted small'
+              section.appendChild(el('p', columnNoteClass, mergeColumnMessage.text))
+            }
+            if (column.count > 0) {
               section.appendChild(
                 renderTicketList(
                   { key: column.key, tickets: column.tickets, tone: null },
@@ -7736,6 +8038,7 @@
             board.appendChild(section)
           })
           target.appendChild(board)
+          if (deferredNotes && deferredNotes.childNodes.length > 0) target.appendChild(deferredNotes)
           renderOwnerQueueUnshownNote(target, model)
           renderOwnerQueueHiddenNote(target, model)
           if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
@@ -7747,7 +8050,7 @@
                 hiddenLineCount +
                   ' merge line ' +
                   (hiddenLineCount === 1 ? 'entry is' : 'entries are') +
-                  ' hidden by the repository filter.',
+                  ' hidden by the project filter.',
               ),
             )
           }
@@ -8280,7 +8583,6 @@
             focusInfo && focusInfo.id === pendingFocus
               ? focusInfo
               : focusInfoFromFocusId(pendingFocus)
-          openGroupForKey(key)
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
@@ -8644,18 +8946,6 @@
           return null
         }
 
-        function collectOpenGroups(node, open) {
-          var children = node && node.childNodes ? node.childNodes : []
-          for (var index = 0; index < children.length; index += 1) {
-            var child = children[index]
-            if (child && child.tagName === 'DETAILS') {
-              var key = child.getAttribute('data-group')
-              if (key) open[key] = child.open === true || child.hasAttribute('open')
-            }
-            collectOpenGroups(child, open)
-          }
-        }
-
         function containsClass(node, name) {
           if (!node) return false
           if (node.nodeType === 1 && typeof node.classList === 'object' && node.classList.contains(name)) {
@@ -8679,12 +8969,6 @@
             if (found) return found
           }
           return null
-        }
-
-        function captureOpenGroups() {
-          var open = {}
-          collectOpenGroups(content, open)
-          return open
         }
 
         function isNodeInside(node, root) {
@@ -8729,10 +9013,7 @@
           if (surface === 'panel' && !detailsViewShown) {
             previousPanelView = findByClass(content, 'panel-board') ? 'board' : 'list'
           }
-          var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
-            savedOpenGroups = Object.assign({}, savedOpenGroups, openGroups)
-            openGroups = savedOpenGroups
             var currentBoard = findByClass(content, 'board')
             var docRoot = document.documentElement
             if (surface === 'editor' || previousPanelView === 'board') {
@@ -8780,7 +9061,7 @@
             renderSettingsPage(content, snapshot, freshness)
           } else if (surface === 'panel') {
             renderWideTabRow()
-            renderNav(content, model, stale)
+            renderCapacity(content, model, stale)
             if (selectedTicket) {
               var detailsView = el('div', 'details-view')
               var backLabel =
@@ -8804,7 +9085,7 @@
                 }
               }
             } else {
-              renderListInto(content, model, prAllowedHosts, openGroups, stale)
+              renderListInto(content, model, prAllowedHosts, stale)
               var panelListRoot = document.documentElement
               if (panelListRoot && typeof panelListRoot.scrollTop === 'number') {
                 if (savedListScrollTop !== null) {
@@ -8816,7 +9097,7 @@
             }
             renderFooter(freshness)
           } else {
-            renderNav(content, model, stale)
+            renderCapacity(content, model, stale)
             var layout = el('div', 'wide-layout')
             if (selectedTicket) {
               var wideDetailsView = el('div', 'details-view')
@@ -9013,8 +9294,9 @@
           if (currentSnapshot !== null) renderCurrentSnapshot()
         })
 
-        function requestStatus() {
+        function requestStatus(method) {
           if (busy) return
+          var requestMethod = method === 'status.refresh' ? 'status.refresh' : 'status.read'
           setBusy(true)
           if (currentSnapshot === null) {
             currentPayload = null
@@ -9023,32 +9305,59 @@
             currentFreshness = null
             clear(notices)
             document.body.classList.toggle('stale-data', false)
-            if (lastUpdatedLine) lastUpdatedLine.textContent = ''
             setStatus('Reading factory status...', 'reading')
             if (settingsOpen) renderSettingsView()
             else showStateMessage('Reading factory status...')
           }
           var request
           try {
-            request = window.orca.plugin.request('status.read', null, { timeoutMs: 30000 })
+            request =
+              requestMethod === 'status.refresh'
+                ? window.orca.plugin.request('status.refresh', null, { timeoutMs: 30000 })
+                : window.orca.plugin.request('status.read', null, { timeoutMs: 30000 })
           } catch (error) {
+            livePayloadSeen = true
             setBusy(false)
             handleUnreachable()
             return
           }
           Promise.resolve(request)
             .then(function (payload) {
+              livePayloadSeen = true
               setBusy(false)
               renderPayload(payload)
             })
             .catch(function () {
+              livePayloadSeen = true
               setBusy(false)
               handleUnreachable()
             })
         }
 
+        function requestCachedStatus() {
+          if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+            return Promise.resolve(null)
+          }
+          var request
+          try {
+            request = window.orca.plugin.request('status.cached', null, { timeoutMs: 2000 })
+          } catch (error) {
+            return Promise.resolve(null)
+          }
+          return Promise.resolve(request)
+            .then(function (payload) {
+              if (!payload || typeof payload !== 'object') return null
+              if (livePayloadSeen) return null
+              renderPayload(payload)
+              return payload
+            })
+            .catch(function () {
+              return null
+            })
+        }
+
         refreshButton.addEventListener('click', function () {
-          requestStatus()
+          requestStatus('status.refresh')
         })
         if (openSettingsButton) {
           openSettingsButton.addEventListener('click', function () {
@@ -9861,6 +10170,31 @@
             delete pausedUnsupported.factory.intakePause
             return pausedUnsupported
           }
+          if (state === 'long-text') {
+            var longText = demoSnapshotClone()
+            var longProject = 'example-project-with-a-very-long-name-that-keeps-going'
+            longText.repositories.push({
+              name: 'Example Project With A Very Long Name That Keeps Going',
+              slug: longProject,
+              forge: 'github',
+              url: 'https://github.com/example-org/long-project',
+              mergeMode: 'onApproval',
+            })
+            if (longText.claims.length > 0) {
+              longText.claims[0].repository = longProject
+              longText.claims[0].title =
+                'A very long invented ticket title that keeps going and includes one unbroken word ' +
+                'Supercalifragilisticexpialidocious'.repeat(4)
+              longText.claims[0].worker.role =
+                'Very long role name that keeps going for a while and does not stop'
+            }
+            if (longText.claims.length > 1) {
+              longText.claims[1].title =
+                'Another long invented ticket title with many ordinary words and an unbroken word ' +
+                'abcdefghijklmnopqrstuvwxyz'.repeat(5)
+            }
+            return longText
+          }
           return demoSnapshotClone()
         }
 
@@ -10365,6 +10699,11 @@
             pendingFocus = 'settings-confirm-heading'
             pendingFocusInfo = null
           }
+          if (stateName === 'loading') {
+            setStatus('Reading factory status...', 'reading')
+            showStateMessage('Reading factory status...')
+            return
+          }
           renderDataPayload(demoPayloadFor(stateName), { demo: true, demoState: stateName })
         }
 
@@ -10490,15 +10829,22 @@
           return
         }
 
-        readSurface().then(function (surface) {
-          currentSurface = surface === 'editor' ? 'editor' : 'panel'
-          if (currentSurface === 'editor') requestEditorDocumentOnce()
-          window.orca.plugin.on('status.changed', function (payload) {
-            if (busy) return
-            renderPayload(payload)
-          })
-          requestStatus()
+        window.orca.plugin.on('status.changed', function (payload) {
+          if (busy) return
+          livePayloadSeen = true
+          renderPayload(payload)
         })
+        var surfaceRequest = readSurface()
+        var cachedRequest = requestCachedStatus()
+        requestStatus()
+        surfaceRequest.then(function (surface) {
+          var nextSurface = surface === 'editor' ? 'editor' : 'panel'
+          var changed = nextSurface !== currentSurface
+          currentSurface = nextSurface
+          if (currentSurface === 'editor') requestEditorDocumentOnce()
+          if (changed && currentSnapshot !== null) renderCurrentSnapshot()
+        })
+        cachedRequest.then(function () {})
       })()
     </script>
   </body>

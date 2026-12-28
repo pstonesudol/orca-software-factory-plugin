@@ -75,7 +75,7 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.doesNotMatch(html, /\binnerHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b|\beval\s*\(|\bnew\s+Function\b/)
   assert.doesNotMatch(html, /<input\b|<textarea\b|<form\b/i)
   assert.equal((html.match(/<select\b/gi) || []).length, 1)
-  assert.match(html, /<label\s+for="repo-filter">Repository<\/label>/)
+  assert.match(html, /<label\s+for="repo-filter">Project<\/label>/)
   assert.match(html, /<select\s+id="repo-filter">/)
   assert.match(html, /orca\.plugin\.request\(\s*['"]status\.read['"]/)
   assert.match(html, /timeoutMs:\s*30000/)
@@ -95,7 +95,8 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /Factory is off/)
   assert.match(html, /Nothing active/)
   assert.match(html, /Could not read:/)
-  assert.match(html, /<p id="last-updated" class="last-updated"><\/p>/)
+  assert.match(html, /<p id="status-line" class="status" role="status">Reading factory status\.\.\.<\/p>/)
+  assert.doesNotMatch(html, /id="last-updated"/)
   assert.match(html, /<div id="notices"><\/div>/)
   assert.match(html, /var\(--orca-foreground,/)
   assert.doesNotMatch(

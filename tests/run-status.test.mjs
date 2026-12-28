@@ -1042,3 +1042,67 @@ test('exitCodeOnly keeps no stdout, maps 0, 1 and 2 and still enforces the byte 
   assert.equal(largeResult.state, 'bad-output')
   assert.equal(largeResult.reason, 'output-too-large')
 })
+
+test('status.cached answers null before any read, returns the settled payload, spawns nothing and leaves a read in flight', async () => {
+  const orca = makeOrca()
+  const fakeClock = makeClock()
+  const records = []
+  const children = []
+  const spawn = (command, args, options) => {
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    if (args.includes('--remote')) {
+      child.kill = () => true
+      return child
+    }
+    const record = { command, args, options, signals: [] }
+    records.push(record)
+    child.kill = (signal) => {
+      record.signals.push(signal)
+      return true
+    }
+    children.push(child)
+    return child
+  }
+  const deps = {
+    home: HOME,
+    stat: makeStat(),
+    spawn,
+    clock: fakeClock.clock,
+    env: { TMPDIR: '/tmp/invented-tmp' },
+  }
+  activate(orca, deps)
+  const cached = orca.handlers.get('status.cached')
+  const read = orca.handlers.get('status.read')
+  assert.equal(typeof cached, 'function')
+  assert.equal(typeof read, 'function')
+
+  const first = read(null, {})
+  await flush()
+  assert.equal(records.length, 1)
+  assert.equal(cached(null, {}), null, 'nothing remembered while the first read is in flight')
+
+  children[0].stdout.emit('data', JSON.stringify(sample))
+  children[0].emit('close', 0)
+  const settled = await first
+  assert.equal(settled.state, 'ok')
+  const hit = cached(null, {})
+  assert.equal(records.length, 1, 'status.cached spawned nothing')
+  assert.deepEqual(Object.keys(hit).sort(), Object.keys(settled).sort())
+  assert.equal(hit.state, settled.state)
+  assert.equal(hit.readAt, settled.readAt)
+  assert.deepEqual(hit.snapshot, settled.snapshot)
+  assert.deepEqual(hit.lastGood, settled.lastGood)
+
+  const second = read(null, {})
+  await flush()
+  assert.equal(records.length, 2)
+  const whileInFlight = cached(null, {})
+  assert.equal(records.length, 2, 'status.cached did not start another read')
+  assert.equal(whileInFlight.readAt, settled.readAt)
+  children[1].emit('close', 1)
+  const failure = await second
+  assert.equal(failure.state, 'bad-output')
+  assert.equal(orca.posts.length, 2)
+})
