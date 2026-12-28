@@ -1410,6 +1410,10 @@
         line-height: 1.3;
         color: var(--sf-text);
       }
+      .settings-part {
+        display: grid;
+        gap: 10px;
+      }
       .settings-section {
         display: grid;
         gap: 5px;
@@ -1693,6 +1697,152 @@
       body.stale-data .tickets .card .question-waiting,
       body.stale-data .details-questions .question-waiting {
         color: var(--sf-card-muted);
+      }
+      .board-stage {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        align-items: start;
+        width: 100%;
+        min-width: 0;
+      }
+      .board-stage > * {
+        grid-area: 1 / 1;
+        min-width: 0;
+      }
+      .board-stage-ticket-open > .board-area {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+      }
+      .board-inert {
+        pointer-events: none;
+      }
+      .ticket-panel {
+        position: sticky;
+        top: var(--sf-header-height, 72px);
+        align-self: start;
+        justify-self: end;
+        min-height: 200px;
+        max-height: calc(100dvh - var(--sf-ticket-top, var(--sf-header-height, 72px)) - 24px);
+        overflow-y: auto;
+        padding: 10px 12px;
+        background: var(--sf-bg);
+        color: var(--sf-text);
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        box-shadow: 0 6px 20px var(--sf-border);
+      }
+      .ticket-panel-wide {
+        width: 470px;
+        max-width: 100%;
+      }
+      .ticket-panel-full {
+        width: 100%;
+      }
+      .ticket-panel-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 4px 8px;
+      }
+      .ticket-panel-top-main {
+        min-width: 0;
+        flex: 1 1 160px;
+      }
+      .ticket-panel-close {
+        flex: 0 0 auto;
+      }
+      .ticket-section {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+        display: grid;
+        gap: 4px;
+        color: var(--sf-text);
+      }
+      .ticket-section-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .ticket-steps {
+        margin: 2px 0 4px;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 4px;
+      }
+      .ticket-step {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+      }
+      .step-label {
+        font-weight: 600;
+        color: var(--sf-text);
+      }
+      .step-word {
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .step-word-done {
+        color: var(--sf-ok);
+      }
+      .step-word-now {
+        color: var(--sf-warn);
+      }
+      .step-word-to-come,
+      .step-word-not-known {
+        color: var(--sf-muted);
+      }
+      .check-state {
+        font-weight: 600;
+      }
+      .check-state[data-state='ok'],
+      .check-mark {
+        color: var(--sf-ok);
+      }
+      .check-state[data-state='warn'] {
+        color: var(--sf-warn);
+      }
+      .check-state[data-state='danger'] {
+        color: var(--sf-danger);
+      }
+      .summary-empty {
+        margin-top: 3px;
+        color: var(--sf-muted);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      .ticket-links-row {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+      }
+      .settings-sentence {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        @keyframes ticket-panel-slide-in {
+          from {
+            transform: translateX(24px);
+          }
+          to {
+            transform: translateX(0);
+          }
+        }
+        .ticket-panel-slide {
+          animation: ticket-panel-slide-in 180ms ease-out;
+        }
       }
       @media (max-width: 420px) {
         body {
@@ -2403,6 +2553,91 @@
           }
         }
 
+        var TICKET_STEP_DEFS = [
+          { label: 'Planned', stages: ['claimed', 'triage', 'architect', 'spec'] },
+          { label: 'Built', stages: ['dev', 'fix', 'pr-maintenance'] },
+          { label: 'Checked', stages: ['qa'] },
+          { label: 'Reviewed', stages: ['review', 'ci-wait'] },
+          { label: 'Your OK', stages: ['awaiting-approval'] },
+          { label: 'Merged', stages: ['merge-queue', 'merging'] },
+        ]
+
+        function ticketMergedEvidence(snapshot, ticket) {
+          var t = ticket && typeof ticket === 'object' ? ticket : {}
+          var key = vmIsText(t.key) ? t.key : null
+          if (key !== null) {
+            var recent = snapshot && Array.isArray(snapshot.recent) ? snapshot.recent : []
+            for (var index = 0; index < recent.length; index += 1) {
+              var item = recent[index]
+              if (!item || typeof item !== 'object') continue
+              if (item.type === 'merged' && item.issue === key) return true
+            }
+          }
+          if (t.merged === true || t.prMerged === true) return true
+          var states = [t.prState, t.pullRequestState, t.remotePullRequestState]
+          for (var stateIndex = 0; stateIndex < states.length; stateIndex += 1) {
+            if (states[stateIndex] === 'merged') return true
+          }
+          if (t.pr && typeof t.pr === 'object' && t.pr.state === 'merged') return true
+          if (t.pullRequest && typeof t.pullRequest === 'object' && t.pullRequest.state === 'merged') {
+            return true
+          }
+          if (
+            t.remote &&
+            typeof t.remote === 'object' &&
+            t.remote.pullRequest &&
+            typeof t.remote.pullRequest === 'object' &&
+            t.remote.pullRequest.state === 'merged'
+          ) {
+            return true
+          }
+          return false
+        }
+
+        function ticketSteps(snapshot, ticket) {
+          var t = ticket && typeof ticket === 'object' ? ticket : {}
+          if (t.kind !== 'impl') return null
+          var stage = vmIsText(t.stage) ? t.stage : null
+          var labels = TICKET_STEP_DEFS.map(function (def) {
+            return def.label
+          })
+          function stepEntry(label, word) {
+            return { label: label, state: word, word: word }
+          }
+          function all(word) {
+            return labels.map(function (label) {
+              return stepEntry(label, word)
+            })
+          }
+          if (stage === null) return all('Not known')
+          if (stage === 'released') {
+            return all(ticketMergedEvidence(snapshot, t) ? 'Done' : 'Not known')
+          }
+          if (stage === 'done') {
+            var merged = ticketMergedEvidence(snapshot, t)
+            return labels.map(function (label, index) {
+              if (index === labels.length - 1) {
+                return stepEntry(label, merged ? 'Done' : 'Not known')
+              }
+              return stepEntry(label, 'Done')
+            })
+          }
+          var currentIndex = -1
+          var knownStage = false
+          TICKET_STEP_DEFS.forEach(function (def, index) {
+            if (def.stages.indexOf(stage) !== -1) {
+              knownStage = true
+              currentIndex = index
+            }
+          })
+          if (!knownStage || currentIndex === -1) return all('Not known')
+          return labels.map(function (label, index) {
+            if (index < currentIndex) return stepEntry(label, 'Done')
+            if (index === currentIndex) return stepEntry(label, 'Now')
+            return stepEntry(label, 'To come')
+          })
+        }
+
         function queueWord(type) {
           if (type === 'approve-merge') return 'Approve the merge'
           if (type === 'decision') return 'Needs a decision'
@@ -2646,6 +2881,7 @@
               prNumber:
                 pr.number !== null && pr.number !== undefined ? pr.number : null,
               prUrl: vmIsText(pr.url) ? pr.url : null,
+              prState: vmIsText(pr.state) ? pr.state : null,
               fromOwnerQueue: false,
               selectable: vmIsText(claim.issue),
               kind: vmIsText(claim.kind) ? claim.kind : null,
@@ -3789,14 +4025,42 @@
           return newest && reviewIsText(newest.head) ? newest.head : null
         }
 
-        function reviewLocalMessage(answer) {
+        var REVIEW_READ_UNKNOWN_MESSAGE = 'The read result is unknown'
+
+        function reviewReadNotice(answer, readingText) {
           var item = reviewIsObject(answer) ? answer : {}
           var state = item.state
-          if (state === 'reading' || state === 'idle') return 'Reading the review...'
-          if (state === 'unsupported') return 'Update the factory to use this'
-          if (state === 'no-claim') return 'No review recorded'
-          if (state === 'ambiguous') return REVIEW_AMBIGUOUS_MESSAGE
-          if (state === 'ok') {
+          if (state === 'reading' || state === 'idle') {
+            return {
+              kind: 'reading',
+              message: reviewIsText(readingText) ? readingText : 'Reading from GitHub',
+            }
+          }
+          if (state === 'ok') return { kind: 'ok', message: null }
+          if (state === 'unsupported') {
+            return { kind: 'state', message: 'Update the factory to use this' }
+          }
+          if (state === 'no-pull-request') {
+            return { kind: 'state', message: 'No pull request yet' }
+          }
+          if (state === 'no-claim') return { kind: 'state', message: 'No review recorded' }
+          if (state === 'ambiguous') return { kind: 'state', message: REVIEW_AMBIGUOUS_MESSAGE }
+          if (
+            state === 'read-failed' ||
+            state === 'failed' ||
+            state === 'timed-out' ||
+            state === 'busy' ||
+            state === 'unavailable'
+          ) {
+            return { kind: 'failure', message: null }
+          }
+          return { kind: 'unknown', message: REVIEW_READ_UNKNOWN_MESSAGE }
+        }
+
+        function reviewLocalMessage(answer) {
+          var item = reviewIsObject(answer) ? answer : {}
+          var notice = reviewReadNotice(item, 'Reading the review...')
+          if (notice.kind === 'ok') {
             if (!reviewIsObject(item.review)) {
               return item.factoryFilesOk === false
                 ? 'The review could not be read'
@@ -3804,7 +4068,8 @@
             }
             return null
           }
-          return 'The review could not be read'
+          if (notice.kind === 'failure') return 'The review could not be read'
+          return notice.message
         }
 
         function reviewWordLine(prefix, info) {
@@ -4002,9 +4267,11 @@
         }
 
         function renderReviewChecks(section, remote, stale) {
-          section.appendChild(el('h4', 'review-subtitle', 'Checks'))
           if (!reviewIsObject(remote) || !Array.isArray(remote.checks)) {
             section.appendChild(el('p', 'review-message', 'Checks: could not read'))
+            section.appendChild(
+              el('p', 'review-message', 'Overall checks result: could not read'),
+            )
             return
           }
           var summary = reviewChecksSummaryInfo(remote.checksSummary)
@@ -4022,13 +4289,32 @@
             remote.checks.forEach(function (check) {
               if (!reviewIsObject(check)) return
               var entry = el('li', 'review-entry')
-              var parts = []
-              parts.push(isText(check.name) ? check.name : 'Unnamed check')
-              parts.push(reviewCheckStateWord(check.state))
-              if (isText(check.at)) parts.push(check.at)
-              entry.appendChild(
-                el('p', 'review-facts' + (stale ? ' muted' : ''), parts.join(', ')),
-              )
+              var facts = el('p', 'review-facts' + (stale ? ' muted' : ''))
+              facts.appendChild(document.createTextNode(
+                (isText(check.name) ? check.name : 'Unnamed check') + ', ',
+              ))
+              var stateWord = reviewCheckStateWord(check.state)
+              var stateTone =
+                check.state === 'pass'
+                  ? 'ok'
+                  : check.state === 'fail'
+                    ? 'danger'
+                    : check.state === 'pending'
+                      ? 'warn'
+                      : null
+              if (check.state === 'pass') {
+                var mark = el('span', 'check-mark', '\u2713')
+                mark.setAttribute('aria-hidden', 'true')
+                facts.appendChild(mark)
+                facts.appendChild(document.createTextNode(' '))
+              }
+              var stateNode = el('span', 'check-state', stateWord)
+              if (stateTone !== null) stateNode.setAttribute('data-state', stateTone)
+              facts.appendChild(stateNode)
+              if (isText(check.at)) {
+                facts.appendChild(document.createTextNode(', ' + check.at))
+              }
+              entry.appendChild(facts)
               list.appendChild(entry)
             })
             section.appendChild(list)
@@ -4040,8 +4326,19 @@
           }
         }
 
-        function renderReviewSize(section, remote) {
+        function renderReviewSize(section, answer) {
           section.appendChild(el('h4', 'review-subtitle', 'Size of the change'))
+          var item = reviewIsObject(answer) ? answer : {}
+          var notice = reviewReadNotice(item, 'Reading from GitHub')
+          if (notice.kind !== 'ok') {
+            if (notice.kind === 'failure') {
+              section.appendChild(el('p', 'review-message', 'Size of the change: could not read'))
+              return
+            }
+            section.appendChild(el('p', 'review-message', notice.message))
+            return
+          }
+          var remote = reviewIsObject(item.remote) ? item.remote : null
           if (!reviewIsObject(remote) || !reviewIsObject(remote.diff)) {
             section.appendChild(el('p', 'review-message', 'Size of the change: could not read'))
             return
@@ -4105,23 +4402,17 @@
 
         function renderReviewRemote(section, answer, localAnswer, stale) {
           var item = reviewIsObject(answer) ? answer : {}
-          var state = item.state
-          if (state === 'reading' || state === 'idle') {
-            section.appendChild(el('p', 'review-message', 'Reading from GitHub'))
+          var notice = reviewReadNotice(item, 'Reading from GitHub')
+          if (notice.kind !== 'ok') {
+            if (notice.kind === 'failure') {
+              renderReviewComments(section, null, stale)
+              return
+            }
+            section.appendChild(el('p', 'review-message', notice.message))
             return
           }
-          if (state === 'unsupported') {
-            section.appendChild(el('p', 'review-message', 'Update the factory to use this'))
-            return
-          }
-          if (state === 'no-pull-request') {
-            section.appendChild(el('p', 'review-message', 'No pull request yet'))
-            return
-          }
-          var remote = state === 'ok' && reviewIsObject(item.remote) ? item.remote : null
+          var remote = reviewIsObject(item.remote) ? item.remote : null
           renderReviewComments(section, remote, stale)
-          renderReviewChecks(section, remote, stale)
-          renderReviewSize(section, remote)
         }
 
         function reviewLocalAnswer() {
@@ -4172,34 +4463,42 @@
           return { state: remoteStatus, remote: null, approval: null, pullRequest: null }
         }
 
-        function renderReview(ticket, snapshot) {
+        function currentReviewAnswers(ticket) {
+          if (currentOptions && currentOptions.demo === true) {
+            return demoReviewsFor(ticket.key, currentOptions.demoState)
+          }
+          return {
+            local: reviewLocalAnswer(),
+            remote: reviewRemoteAnswerData(),
+          }
+        }
+
+        function reviewRemoteMerged(answers) {
+          var answer = answers && reviewIsObject(answers.remote) ? answers.remote : null
+          if (!answer || answer.state !== 'ok') return false
+          var pullRequest = reviewIsObject(answer.pullRequest) ? answer.pullRequest : null
+          if (
+            !pullRequest &&
+            reviewIsObject(answer.remote) &&
+            reviewIsObject(answer.remote.pullRequest)
+          ) {
+            pullRequest = answer.remote.pullRequest
+          }
+          return !!(pullRequest && pullRequest.state === 'merged')
+        }
+
+        function renderReview(ticket, snapshot, answers) {
           var section = el('section', 'review')
           section.setAttribute('data-review', ticket.key)
-          var reviewTitle = el('h3', 'review-title', 'Review')
+          var reviewTitle = el('h3', 'review-title', 'Code review')
           reviewTitle.setAttribute('tabindex', '-1')
           reviewTitle.setAttribute('data-focus-id', 'review-heading|' + ticket.key)
           section.appendChild(reviewTitle)
           var stale = currentFreshness !== null && currentFreshness.stale === true
-          if (currentOptions && currentOptions.demo === true) {
-            var demoAnswers = demoReviewsFor(ticket.key, currentOptions.demoState)
-            renderReviewLocal(section, demoAnswers.local, stale)
-            if (
-              demoAnswers.local.state !== 'unsupported' &&
-              demoAnswers.local.state !== 'no-claim' &&
-              demoAnswers.local.state !== 'ambiguous'
-            ) {
-              renderReviewedCommit(
-                section,
-                demoAnswers.local.review,
-                demoAnswers.remote,
-              )
-              renderReviewRemote(section, demoAnswers.remote, demoAnswers.local, stale)
-            }
-            return section
-          }
-          var localAnswer = reviewLocalAnswer()
+          var reviewAnswers = answers || currentReviewAnswers(ticket)
+          var localAnswer = reviewAnswers.local
           renderReviewLocal(section, localAnswer, stale)
-          var remoteAnswer = reviewRemoteAnswerData()
+          var remoteAnswer = reviewAnswers.remote
           if (
             localAnswer.state !== 'unsupported' &&
             localAnswer.state !== 'no-claim' &&
@@ -4209,6 +4508,24 @@
             renderReviewRemote(section, remoteAnswer, localAnswer, stale)
           }
           return section
+        }
+
+        function renderChecksSection(section, answers, stale) {
+          var remoteAnswer = answers && answers.remote ? answers.remote : null
+          var notice = reviewReadNotice(remoteAnswer, 'Reading from GitHub')
+          if (notice.kind !== 'ok') {
+            if (notice.kind === 'failure') {
+              section.appendChild(el('p', 'review-message', 'Checks: could not read'))
+              section.appendChild(
+                el('p', 'review-message', 'Overall checks result: could not read'),
+              )
+              return
+            }
+            section.appendChild(el('p', 'review-message', notice.message))
+            return
+          }
+          var remote = reviewIsObject(remoteAnswer.remote) ? remoteAnswer.remote : null
+          renderReviewChecks(section, remote, stale)
         }
 
         function refreshReviewView() {
@@ -4299,7 +4616,10 @@
                 refreshReviewView()
                 return
               }
-              finish('failed')
+              reviewStatus = result.state
+              reviewData = null
+              localReadAt = null
+              refreshReviewView()
             })
             .catch(function () {
               finish('failed')
@@ -4399,7 +4719,10 @@
                 refreshReviewView()
                 return
               }
-              finish('failed')
+              remoteStatus = result.state
+              remoteData = null
+              remoteReadAt = null
+              refreshReviewView()
             })
             .catch(function () {
               finish('failed')
@@ -5300,6 +5623,8 @@
         function approveCancelOrEscape(event) {
           if (!event) return
           if (event.defaultPrevented === true) return
+          if (event.repeat === true) return
+          if (settingsOpen) return
           if (event.key === 'Escape' && approveFlow === 'confirming') {
             if (event.preventDefault) event.preventDefault()
             closeApproveConfirm(true)
@@ -5307,12 +5632,13 @@
         }
 
         function approveConfirmKeydown(event) {
-          if (event && event.repeat === true) return
-          if (event && event.key === 'Escape') {
-            if (event.preventDefault) event.preventDefault()
-            if (event.stopPropagation) event.stopPropagation()
-            if (approveFlow === 'confirming') closeApproveConfirm(true)
-          }
+          if (!event) return
+          if (event.repeat === true) return
+          if (event.key !== 'Escape') return
+          if (approveFlow !== 'confirming') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          closeApproveConfirm(true)
         }
 
         function approveButtonKeydown(event, action) {
@@ -5568,8 +5894,22 @@
           return section
         }
 
+        function ticketPanelEscape(event) {
+          if (!event) return
+          if (event.defaultPrevented === true) return
+          if (event.repeat === true) return
+          if (settingsOpen) return
+          if (selectedKey === null) return
+          if (event.key !== 'Escape') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          if (event.stopImmediatePropagation) event.stopImmediatePropagation()
+          returnToList()
+        }
+
         if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
           window.addEventListener('keydown', approveCancelOrEscape)
+          window.addEventListener('keydown', ticketPanelEscape)
         }
         // END APPROVE
 
@@ -6597,6 +6937,7 @@
         function batchKeydown(event) {
           if (!event) return
           if (event.defaultPrevented === true) return
+          if (event.repeat === true) return
           if (!batchOpen || settingsOpen) return
           if (selectedKey !== null) return
           if (event.key === 'Escape') {
@@ -6627,11 +6968,11 @@
         function batchConfirmKeydown(event) {
           if (!event) return
           if (event.repeat === true) return
-          if (event.key === 'Escape') {
-            if (event.preventDefault) event.preventDefault()
-            if (event.stopPropagation) event.stopPropagation()
-            if (batchFlow === 'confirming') batchCancelConfirm(true)
-          }
+          if (event.key !== 'Escape') return
+          if (batchFlow !== 'confirming') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          batchCancelConfirm(true)
         }
 
         function renderBatchEntry(snapshot) {
@@ -7314,6 +7655,7 @@
 
         function batchNoteOwnerPress() {
           batchOwnerActed = true
+          demoConfirmMarkUserAction()
         }
 
         if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
@@ -7407,11 +7749,30 @@
         }
 
         function settingsRowTitle(key) {
-          if (key === 'limits.maxConcurrentImplementations') return 'Ticket limit'
-          if (key === 'limits.maxRemediationAttempts') return 'Fix attempts'
+          if (key === 'limits.maxConcurrentImplementations') return 'Tickets at the same time'
+          if (key === 'limits.maxRemediationAttempts') return 'Repair tries'
           if (key === 'allowBotMerge') return 'Merging'
-          if (key === 'prScreenshots') return 'Screenshots'
+          if (key === 'prScreenshots') return 'Pictures'
           return String(key)
+        }
+
+        function settingsOptionSentence(key) {
+          if (key === 'start-pause' || key === 'pause') {
+            return 'Running work continues. No new tickets or ideas start.'
+          }
+          if (key === 'limits.maxConcurrentImplementations') {
+            return 'How many tickets the factory works on at once.'
+          }
+          if (key === 'limits.maxRemediationAttempts') {
+            return 'How often the factory tries to fix a change before it asks you.'
+          }
+          if (key === 'allowBotMerge') {
+            return 'Whether the factory may merge after you approve.'
+          }
+          if (key === 'prScreenshots') {
+            return 'When pull requests include pictures of the screen.'
+          }
+          return ''
         }
 
         function settingsSentence(change) {
@@ -7786,13 +8147,14 @@
           if (!event) return
           if (event.repeat === true) {
             if (event.preventDefault) event.preventDefault()
+            if (event.stopPropagation) event.stopPropagation()
             return
           }
-          if (event.key === 'Escape') {
-            if (event.preventDefault) event.preventDefault()
-            if (event.stopPropagation) event.stopPropagation()
-            if (settingsFlow === 'confirming') closeSettingsConfirm(true)
-          }
+          if (event.key !== 'Escape') return
+          if (settingsFlow !== 'confirming') return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          closeSettingsConfirm(true)
         }
 
         function settingsControlKeydown(event, action) {
@@ -7956,6 +8318,10 @@
           )
           node.setAttribute('data-setting-id', rowId)
           node.appendChild(el('p', 'settings-row-title', settingsRowTitle(row.key)))
+          var optionSentence = settingsOptionSentence(row.key)
+          if (settingsIsText(optionSentence)) {
+            node.appendChild(el('p', 'settings-sentence', optionSentence))
+          }
           node.appendChild(
             el('p', 'settings-value', settingsValueLabel(row.effective, row.key)),
           )
@@ -8179,14 +8545,27 @@
               ),
             )
           }
+          if (settingsActionsEnabled === true) {
+            page.appendChild(
+              el(
+                'p',
+                'settings-note settings-confirm-rule',
+                'Every change asks "Are you sure?" first.',
+              ),
+            )
+          }
 
           var pauseSection = el('section', 'settings-section settings-pause')
           pauseSection.setAttribute('data-settings-section', 'pause')
           pauseSection.addEventListener('keydown', settingsConfirmKeydown)
-          var pauseTitle = el('h3', 'settings-section-title', 'Pause new work')
+          var pauseTitle = el('h3', 'settings-section-title', 'Pause')
           pauseTitle.setAttribute('tabindex', '-1')
           pauseTitle.setAttribute('data-focus-id', 'settings-pause-title')
           pauseSection.appendChild(pauseTitle)
+          pauseSection.appendChild(el('p', 'settings-row-title settings-pause-option', 'Pause new work'))
+          pauseSection.appendChild(
+            el('p', 'settings-sentence', settingsOptionSentence('pause')),
+          )
           if (pauseState.kind === 'unsupported') {
             pauseSection.appendChild(
               el('p', 'settings-note settings-pause-message', 'Update the factory to use this'),
@@ -8425,6 +8804,7 @@
             renderingSnapshot = false
           }
           syncPauseExpiryTimer(null, currentFreshness)
+          syncTicketHeight()
           var wanted = pendingFocus || (savedFocus && savedFocus.id) || null
           pendingFocus = null
           pendingFocusInfo = null
@@ -8848,6 +9228,7 @@
         var BOARD_MIN_WIDTH_PX = 700
         var BOARD_DROP_WIDTH_PX = 680
         var panelBoardShown = false
+        var panelOverlayWide = false
         var selectedKey = null
         var selectedFocusId = null
         var selectedFocusInfo = null
@@ -8855,6 +9236,11 @@
         var savedBoardScrollLeft = null
         var savedBoardScrollTop = null
         var savedListScrollTop = null
+        var savedPanelScrollTop = null
+        var ticketPanelSlidePending = false
+        var demoTicketConfirmScrollPending = false
+        var demoTicketConfirmFollow = false
+        var demoTicketConfirmExpectedScrollTop = null
         var pendingFocus = null
         var pendingFocusInfo = null
         var tabBusy = false
@@ -9219,6 +9605,174 @@
           if (offset !== null) root.style.setProperty('--sf-header-height', offset + 'px')
         }
 
+        function ticketStageTopPx() {
+          if (!content) return null
+          var stage = findByClass(content, 'board-stage')
+          if (!stage || typeof stage.getBoundingClientRect !== 'function') return null
+          var rect = stage.getBoundingClientRect()
+          if (!rect || typeof rect.top !== 'number' || !isFinite(rect.top)) return null
+          var scrollTop = 0
+          var root = document.documentElement
+          if (root && typeof root.scrollTop === 'number' && isFinite(root.scrollTop)) {
+            scrollTop = root.scrollTop
+          }
+          var top = rect.top + scrollTop
+          if (!isFinite(top)) return null
+          if (top < 0) top = 0
+          return Math.ceil(top)
+        }
+
+        function demoConfirmInPanel(panelNode) {
+          if (!panelNode) return null
+          return findByClass(panelNode, 'approve-confirm')
+        }
+
+        function demoConfirmMarkUserAction() {
+          demoTicketConfirmFollow = false
+          demoTicketConfirmExpectedScrollTop = null
+        }
+
+        function demoConfirmHandleScroll(panelNode) {
+          if (!demoTicketConfirmFollow) return
+          if (!panelNode || findByClass(content, 'ticket-panel') !== panelNode) return
+          var currentTop =
+            panelNode && typeof panelNode.scrollTop === 'number' && isFinite(panelNode.scrollTop)
+              ? panelNode.scrollTop
+              : null
+          if (
+            currentTop !== null &&
+            demoTicketConfirmExpectedScrollTop !== null &&
+            Math.abs(currentTop - demoTicketConfirmExpectedScrollTop) < 1
+          ) {
+            return
+          }
+          demoConfirmMarkUserAction()
+        }
+
+        function demoConfirmOffsetInPanel(confirmNode, panelNode) {
+          var top = 0
+          var current = confirmNode
+          while (current && current !== panelNode) {
+            if (typeof current.offsetTop === 'number' && isFinite(current.offsetTop)) {
+              top += current.offsetTop
+            }
+            var next = current.offsetParent || current.parentNode
+            if (!next) return null
+            current = next
+          }
+          if (current !== panelNode) return null
+          return top
+        }
+
+        function aimDemoConfirmScroll(panelNode) {
+          if (!panelNode) return false
+          var confirmNode = demoConfirmInPanel(panelNode)
+          if (!confirmNode) return false
+          var margin = 8
+          var panelScrollTop =
+            typeof panelNode.scrollTop === 'number' && isFinite(panelNode.scrollTop)
+              ? panelNode.scrollTop
+              : 0
+          var panelRect =
+            typeof panelNode.getBoundingClientRect === 'function'
+              ? panelNode.getBoundingClientRect()
+              : null
+          var confirmRect =
+            typeof confirmNode.getBoundingClientRect === 'function'
+              ? confirmNode.getBoundingClientRect()
+              : null
+          var panelHeight = 0
+          var confirmBottom = null
+          if (
+            panelRect &&
+            confirmRect &&
+            typeof panelRect.top === 'number' &&
+            isFinite(panelRect.top) &&
+            typeof panelRect.height === 'number' &&
+            isFinite(panelRect.height) &&
+            panelRect.height > 0 &&
+            typeof confirmRect.top === 'number' &&
+            isFinite(confirmRect.top) &&
+            typeof confirmRect.bottom === 'number' &&
+            isFinite(confirmRect.bottom) &&
+            confirmRect.bottom > confirmRect.top
+          ) {
+            panelHeight =
+              typeof panelNode.clientHeight === 'number' &&
+              isFinite(panelNode.clientHeight) &&
+              panelNode.clientHeight > 0
+                ? panelNode.clientHeight
+                : panelRect.height
+            var clientTop =
+              typeof panelNode.clientTop === 'number' && isFinite(panelNode.clientTop)
+                ? panelNode.clientTop
+                : 0
+            confirmBottom = panelScrollTop + (confirmRect.bottom - panelRect.top - clientTop)
+          } else {
+            var confirmTop = demoConfirmOffsetInPanel(confirmNode, panelNode)
+            if (confirmTop === null || !isFinite(confirmTop)) return false
+            if (
+              typeof confirmNode.offsetHeight === 'number' &&
+              isFinite(confirmNode.offsetHeight)
+            ) {
+              confirmBottom = confirmTop + confirmNode.offsetHeight
+            } else {
+              confirmBottom = confirmTop
+            }
+            if (
+              typeof panelNode.clientHeight === 'number' &&
+              isFinite(panelNode.clientHeight) &&
+              panelNode.clientHeight > 0
+            ) {
+              panelHeight = panelNode.clientHeight
+            } else if (
+              typeof panelNode.offsetHeight === 'number' &&
+              isFinite(panelNode.offsetHeight) &&
+              panelNode.offsetHeight > 0
+            ) {
+              panelHeight = panelNode.offsetHeight
+            }
+          }
+          if (confirmBottom === null || !isFinite(confirmBottom)) return false
+          var desired =
+            panelHeight > 0 ? confirmBottom - panelHeight + margin : confirmBottom - margin
+          if (!isFinite(desired)) return false
+          if (desired < 0) desired = 0
+          panelNode.scrollTop = desired
+          demoTicketConfirmExpectedScrollTop =
+            typeof panelNode.scrollTop === 'number' && isFinite(panelNode.scrollTop)
+              ? panelNode.scrollTop
+              : desired
+          return true
+        }
+
+        function syncTicketHeight() {
+          var root = document.documentElement
+          if (!root || !root.style || typeof root.style.setProperty !== 'function') return
+          var top = ticketStageTopPx()
+          if (top === null) {
+            if (typeof root.style.removeProperty === 'function') {
+              root.style.removeProperty('--sf-ticket-top')
+            }
+          } else {
+            root.style.setProperty('--sf-ticket-top', top + 'px')
+          }
+          if (
+            demoTicketConfirmFollow &&
+            currentOptions &&
+            currentOptions.demo === true &&
+            currentOptions.demoState === 'approve-confirm'
+          ) {
+            var panelNode = findByClass(content, 'ticket-panel')
+            if (panelNode) aimDemoConfirmScroll(panelNode)
+          }
+        }
+
+        function syncLayoutOffsets() {
+          syncHeaderOffset()
+          syncTicketHeight()
+        }
+
         function setStatus(message, state, showDot) {
           if (!statusLine || !statusLiveNode) return
           if (statusDotNode) statusDotNode.hidden = showDot !== true
@@ -9449,7 +10003,7 @@
           if (refreshWord) refreshWord.hidden = freshness.stale !== true
           renderNotices(freshness, model)
           document.body.classList.toggle('stale-data', freshness.stale === true)
-          syncHeaderOffset()
+          syncLayoutOffsets()
         }
 
         function renderFooter(freshness) {
@@ -9945,21 +10499,35 @@
         }
 
         function applyPanelWidth(width) {
-          if (currentSurface !== 'panel') return
           if (typeof width !== 'number' || !isFinite(width) || width <= 0) return
           if (renderingSnapshot) return
           var changed = false
-          if (panelBoardShown && width < BOARD_DROP_WIDTH_PX) {
-            panelBoardShown = false
-            changed = true
-            var focused = focusedLinkInfo()
-            var key = selectedKey !== null ? selectedKey : focused ? focused.key : null
-            openGroupForKey(key)
-          } else if (!panelBoardShown && width >= BOARD_MIN_WIDTH_PX) {
-            panelBoardShown = true
-            changed = true
+          if (currentSurface === 'panel') {
+            if (panelBoardShown && width < BOARD_DROP_WIDTH_PX) {
+              panelBoardShown = false
+              changed = true
+              var focused = focusedLinkInfo()
+              var key = selectedKey !== null ? selectedKey : focused ? focused.key : null
+              openGroupForKey(key)
+            } else if (!panelBoardShown && width >= BOARD_MIN_WIDTH_PX) {
+              panelBoardShown = true
+              changed = true
+            }
           }
-          if (changed && currentSnapshot !== null) renderCurrentSnapshot()
+          var overlayChanged = false
+          if (!panelOverlayWide && width >= BOARD_MIN_WIDTH_PX) {
+            panelOverlayWide = true
+            overlayChanged = true
+          } else if (panelOverlayWide && width < BOARD_DROP_WIDTH_PX) {
+            panelOverlayWide = false
+            overlayChanged = true
+          }
+          if (
+            (changed || (overlayChanged && selectedKey !== null && !settingsOpen)) &&
+            currentSnapshot !== null
+          ) {
+            renderCurrentSnapshot()
+          }
         }
 
         function renderQuestionSectionUnavailable(target, model, prAllowedHosts, stale) {
@@ -10202,10 +10770,11 @@
           tabMessageNode = message
         }
 
-        function renderBackButton(key, label) {
-          var row = el('div', 'details-back-row')
-          var back = el('button', 'back-button', isText(label) ? label : 'Back to the list')
+        function renderBackButton(key) {
+          var row = el('div', 'details-back-row ticket-panel-close')
+          var back = el('button', 'back-button', 'Close')
           back.type = 'button'
+          back.setAttribute('aria-label', 'Close the ticket')
           back.setAttribute('data-focus-id', 'back|' + key)
           back.addEventListener('click', function () {
             returnToList()
@@ -10524,21 +11093,98 @@
           return section
         }
 
+        function renderTicketSteps(container, ticket, snapshot, answers) {
+          var stepsTicket = Object.assign({}, ticket, {
+            remotePullRequestState: reviewRemoteMerged(answers) ? 'merged' : null,
+          })
+          var steps = ticketSteps(snapshot, stepsTicket)
+          if (steps === null) {
+            var roleText = isText(ticket.roleLine) ? ticket.roleLine : 'No one is working on it'
+            container.appendChild(el('p', 'role-line ticket-idea-role', roleText))
+            container.appendChild(
+              el('p', 'muted small role-note', 'Earlier steps are not recorded.'),
+            )
+            return { steps: null, roleText: roleText }
+          }
+          var list = el('ol', 'ticket-steps')
+          steps.forEach(function (step) {
+            var word = step.state || step.word
+            var item = el('li', 'ticket-step')
+            item.setAttribute('data-step', step.label)
+            item.setAttribute('data-step-state', word)
+            item.appendChild(el('span', 'step-label', step.label))
+            item.appendChild(
+              el('span', 'step-word step-word-' + word.toLowerCase().replace(/ /g, '-'), word),
+            )
+            list.appendChild(item)
+          })
+          container.appendChild(list)
+          return { steps: steps, roleText: null }
+        }
+
+        function renderDetailLinks(ticket, prAllowedHosts) {
+          var links = el('div', 'detail-links ticket-links-row')
+          if (isText(ticket.issueUrl)) {
+            links.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
+          }
+          if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
+            links.appendChild(
+              linkButton('Open pull request #' + ticket.prNumber, ticket.prUrl, prAllowedHosts),
+            )
+          } else if (isText(ticket.prUrl)) {
+            links.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
+          }
+          return links
+        }
+
         function renderDetails(ticket, prAllowedHosts, snapshot) {
           var container = el('div', 'details')
           container.setAttribute('data-ticket', ticket.key)
+
+          var header = el('div', 'ticket-panel-top')
+          var headerMain = el('div', 'ticket-panel-top-main')
           var meta = isText(ticket.repository) ? ticket.key + ', ' + ticket.repository : ticket.key
-          container.appendChild(el('p', 'details-meta', meta))
+          var metaNode = el('p', 'details-meta', meta)
+          headerMain.appendChild(metaNode)
           if (isText(ticket.title)) {
             var titleClass = 'details-title' + (ticket.titleMuted ? ' muted' : '')
-            container.appendChild(el('h2', titleClass, ticket.title))
+            var titleNode = el('h2', titleClass, ticket.title)
+            titleNode.id = 'ticket-panel-title'
+            titleNode.setAttribute('tabindex', '-1')
+            titleNode.setAttribute('data-focus-heading', '')
+            headerMain.appendChild(titleNode)
+          } else {
+            metaNode.id = 'ticket-panel-title'
           }
+          header.appendChild(headerMain)
+          header.appendChild(renderBackButton(ticket.key))
+          container.appendChild(header)
 
+          updateReviewForTicket(ticket.key)
+          updateSessionsForTicket(ticket.key)
+          var answers = currentReviewAnswers(ticket)
+          var stale = currentFreshness !== null && currentFreshness.stale === true
+          var remoteAnswer = answers && answers.remote ? answers.remote : null
+
+          var nowSection = el('section', 'ticket-section ticket-now')
+          nowSection.setAttribute('data-section', 'now')
+          nowSection.appendChild(
+            el('h3', 'ticket-section-title', 'Needs you and where it is now'),
+          )
           var box = el('div', 'owner-box' + (ticket.needsOwner ? ' needs-owner' : ' nothing-needed'))
+          var exactReasonWords = [
+            'Needs a decision',
+            'Approve the merge',
+            'Stopped, needs you',
+          ]
           var ownerText = ticket.needsOwner
             ? isText(ticket.ownerAction)
               ? ticket.ownerAction
-              : 'Needs you'
+              : isText(ticket.ownerReasonWord)
+                ? ticket.ownerReasonWord
+                : exactReasonWords.indexOf(ticket.word) !== -1
+                  ? ticket.word
+                  : 'Needs you'
             : 'Nothing needs you'
           if (ownerText === 'Approve the merge') {
             var ownerApprove = el('button', 'owner-action approve-merge-button', ownerText)
@@ -10556,46 +11202,20 @@
           } else {
             box.appendChild(el('p', 'owner-action', ownerText))
           }
-          var links = el('div', 'detail-links')
-          if (isText(ticket.issueUrl)) {
-            links.appendChild(linkButton('Open ticket', ticket.issueUrl, ALLOWED_HOSTS.issue))
-          }
-          if (ticket.prNumber !== null && ticket.prNumber !== undefined) {
-            links.appendChild(
-              linkButton('Open pull request #' + ticket.prNumber, ticket.prUrl, prAllowedHosts),
-            )
-          } else if (isText(ticket.prUrl)) {
-            links.appendChild(linkButton('Pull request', ticket.prUrl, prAllowedHosts))
-          }
-          if (links.childNodes.length > 0) box.appendChild(links)
-          container.appendChild(box)
+          nowSection.appendChild(box)
 
-          if (Array.isArray(ticket.questions) && ticket.questions.length > 0) {
-            var questionSection = el('section', 'details-questions')
-            questionSection.appendChild(el('h3', 'details-questions-title', 'Questions'))
-            var generatedAt =
-              snapshot && isText(snapshot.generatedAt) ? snapshot.generatedAt : null
-            var questionList = el('div', 'question-list')
-            ticket.questions.forEach(function (question) {
-              appendQuestionRow(
-                questionList,
-                question,
-                ticket,
-                generatedAt,
-                {
-                  stale: currentFreshness !== null && currentFreshness.stale === true,
-                },
-                isText(ticket.title) ? ticket.title : null,
-              )
-            })
-            questionSection.appendChild(questionList)
-            container.appendChild(questionSection)
-          }
+          var stepsInfo = renderTicketSteps(nowSection, ticket, snapshot, answers)
 
           var roles = buildTicketRoles(snapshot, ticket)
-          if (roles.entries.length > 0) {
+          var roleEntries = roles.entries.slice()
+          if (stepsInfo.steps === null && stepsInfo.roleText !== null) {
+            roleEntries = roleEntries.filter(function (entry) {
+              return !(entry.current === true && entry.label === stepsInfo.roleText)
+            })
+          }
+          if (roleEntries.length > 0) {
             var roleList = el('ol', 'roles')
-            roles.entries.forEach(function (entry) {
+            roleEntries.forEach(function (entry) {
               var item = el('li', 'role-entry' + (entry.current ? ' role-entry-current' : ''))
               item.appendChild(el('span', 'role-label', entry.label))
               if (isText(entry.time)) {
@@ -10607,27 +11227,74 @@
               }
               roleList.appendChild(item)
             })
-            container.appendChild(roleList)
+            nowSection.appendChild(roleList)
           }
           if (isText(roles.earlierTotal)) {
-            container.appendChild(el('p', 'earlier-total', roles.earlierTotal))
+            nowSection.appendChild(el('p', 'earlier-total', roles.earlierTotal))
           }
-          if (isText(roles.earlierStepsNote)) {
-            container.appendChild(el('p', 'muted small role-note', roles.earlierStepsNote))
+          if (isText(roles.earlierStepsNote) && stepsInfo.steps !== null) {
+            nowSection.appendChild(el('p', 'muted small role-note', roles.earlierStepsNote))
           }
-          container.appendChild(el('p', 'muted small role-note', roles.note))
+          nowSection.appendChild(el('p', 'muted small role-note', roles.note))
 
-          if (isText(ticket.workspaceName) || isText(ticket.branch)) {
-            var info = el('div', 'workspace-info')
-            info.appendChild(el('p', null, 'Workspace ' + textOr(ticket.workspaceName, 'Not recorded')))
-            info.appendChild(el('p', null, 'Branch ' + textOr(ticket.branch, 'Not recorded')))
-            container.appendChild(info)
+          if (Array.isArray(ticket.questions) && ticket.questions.length > 0) {
+            var questionSection = el('section', 'details-questions')
+            questionSection.appendChild(el('h4', 'details-questions-title', 'Questions'))
+            var generatedAt =
+              snapshot && isText(snapshot.generatedAt) ? snapshot.generatedAt : null
+            var questionList = el('div', 'question-list')
+            ticket.questions.forEach(function (question) {
+              appendQuestionRow(
+                questionList,
+                question,
+                ticket,
+                generatedAt,
+                {
+                  stale: stale,
+                },
+                isText(ticket.title) ? ticket.title : null,
+              )
+            })
+            questionSection.appendChild(questionList)
+            nowSection.appendChild(questionSection)
           }
-          updateReviewForTicket(ticket.key)
-          container.appendChild(renderReview(ticket, snapshot))
-          container.appendChild(renderApprove(ticket, snapshot))
-          updateSessionsForTicket(ticket.key)
+          container.appendChild(nowSection)
+
+          var changesSection = el('section', 'ticket-section ticket-changes')
+          changesSection.setAttribute('data-section', 'changes')
+          changesSection.appendChild(el('h3', 'ticket-section-title', 'What it changes'))
+          changesSection.appendChild(el('p', 'summary-empty', 'No summary is available yet.'))
+          renderReviewSize(changesSection, remoteAnswer)
+
+          var info = el('div', 'workspace-info')
+          info.appendChild(el('p', null, 'Workspace ' + textOr(ticket.workspaceName, 'Not recorded')))
+          info.appendChild(el('p', null, 'Branch ' + textOr(ticket.branch, 'Not recorded')))
+          changesSection.appendChild(info)
+
+          var remoteState = remoteAnswer && isText(remoteAnswer.state) ? remoteAnswer.state : null
+          var remoteStateHidesNoPullRequest =
+            remoteState === 'no-pull-request' ||
+            remoteState === 'reading' ||
+            remoteState === 'idle' ||
+            remoteState === 'unsupported'
+          var noPullRequest =
+            (ticket.prNumber === null || ticket.prNumber === undefined) &&
+            !isText(ticket.prUrl)
+          if (noPullRequest && !remoteStateHidesNoPullRequest) {
+            changesSection.appendChild(el('p', 'muted small', 'No pull request yet'))
+          }
+          container.appendChild(changesSection)
+
+          var checksSection = el('section', 'ticket-section ticket-checks')
+          checksSection.setAttribute('data-section', 'checks')
+          checksSection.appendChild(el('h3', 'ticket-section-title', 'Checks'))
+          renderChecksSection(checksSection, answers, stale)
+          container.appendChild(checksSection)
+
+          container.appendChild(renderReview(ticket, snapshot, answers))
           container.appendChild(renderSessions(ticket, snapshot))
+          container.appendChild(renderApprove(ticket, snapshot))
+          container.appendChild(renderDetailLinks(ticket, prAllowedHosts))
           return container
         }
 
@@ -10640,6 +11307,11 @@
             focusInfo && focusInfo.id === selectedFocusId
               ? focusInfo
               : focusInfoFromFocusId(selectedFocusId)
+          savedPanelScrollTop = null
+          ticketPanelSlidePending = true
+          demoTicketConfirmScrollPending = false
+          demoTicketConfirmFollow = false
+          demoTicketConfirmExpectedScrollTop = null
           pendingFocus = isText(reviewFocus) ? reviewFocus : 'back|' + key
           pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
@@ -10654,6 +11326,11 @@
           selectedKey = null
           selectedFocusId = null
           selectedFocusInfo = null
+          savedPanelScrollTop = null
+          ticketPanelSlidePending = false
+          demoTicketConfirmScrollPending = false
+          demoTicketConfirmFollow = false
+          demoTicketConfirmExpectedScrollTop = null
           pendingFocus = isText(focusId) ? focusId : isText(key) ? 'title|' + key : null
           pendingFocusInfo =
             focusInfo && focusInfo.id === pendingFocus
@@ -10859,11 +11536,26 @@
           return null
         }
 
+        function isInsideInert(node) {
+          var current = node
+          while (current) {
+            if (
+              typeof current.hasAttribute === 'function' &&
+              current.hasAttribute('inert')
+            ) {
+              return true
+            }
+            current = current.parentNode
+          }
+          return false
+        }
+
         function findFocusTarget(root, focusId) {
-          if (root && typeof root.getAttribute === 'function') {
+          if (!root || isInsideInert(root)) return null
+          if (typeof root.getAttribute === 'function') {
             if (root.getAttribute('data-focus-id') === focusId) return root
           }
-          var children = root && root.childNodes ? root.childNodes : []
+          var children = root.childNodes ? root.childNodes : []
           for (var index = 0; index < children.length; index += 1) {
             var found = findFocusTarget(children[index], focusId)
             if (found) return found
@@ -10872,11 +11564,12 @@
         }
 
         function collectFocusControls(root, controls) {
-          if (root && typeof root.getAttribute === 'function') {
+          if (!root || isInsideInert(root)) return
+          if (typeof root.getAttribute === 'function') {
             var focusId = root.getAttribute('data-focus-id')
             if (isText(focusId)) controls.push(root)
           }
-          var children = root && root.childNodes ? root.childNodes : []
+          var children = root.childNodes ? root.childNodes : []
           for (var index = 0; index < children.length; index += 1) {
             collectFocusControls(children[index], controls)
           }
@@ -10956,7 +11649,7 @@
         }
 
         function firstHeadingFocusTarget(root) {
-          if (!root) return null
+          if (!root || isInsideInert(root)) return null
           if (
             root.nodeType === 1 &&
             typeof root.getAttribute === 'function' &&
@@ -10973,7 +11666,7 @@
         }
 
         function doneSummaryFocusTarget(root) {
-          if (!root) return null
+          if (!root || isInsideInert(root)) return null
           if (
             root.nodeType === 1 &&
             root.tagName === 'SUMMARY' &&
@@ -10991,7 +11684,7 @@
         }
 
         function firstControlFocusTarget(root) {
-          if (!root) return null
+          if (!root || isInsideInert(root)) return null
           if (
             root.nodeType === 1 &&
             (root.tagName === 'BUTTON' ||
@@ -11129,6 +11822,12 @@
           var savedFocus = focusedLinkInfo()
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var detailsViewShown = containsClass(content, 'details-view')
+          var previousPanel = findByClass(content, 'ticket-panel')
+          var panelScrollTop = null
+          if (previousPanel && typeof previousPanel.scrollTop === 'number') {
+            panelScrollTop = previousPanel.scrollTop
+            savedPanelScrollTop = panelScrollTop
+          }
           var detailsScrollTop = null
           if (detailsViewShown) {
             var detailsRoot = document.documentElement
@@ -11137,15 +11836,20 @@
             }
           }
           var previousPanelView = null
-          if (surface === 'panel' && !detailsViewShown) {
-            previousPanelView = findByClass(content, 'panel-board') ? 'board' : 'list'
+          if (surface === 'panel') {
+            if (findByClass(content, 'panel-board')) previousPanelView = 'board'
+            else if (findByClass(content, 'panel-list')) previousPanelView = 'list'
+            else if (!detailsViewShown && findByClass(content, 'board')) previousPanelView = 'board'
+            else if (!detailsViewShown) previousPanelView = 'list'
           }
           var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
             savedOpenGroups = Object.assign({}, savedOpenGroups, openGroups)
             openGroups = savedOpenGroups
-            var currentBoard = findByClass(content, 'board')
-            var docRoot = document.documentElement
+          }
+          var currentBoard = findByClass(content, 'board')
+          var docRoot = document.documentElement
+          if (!detailsViewShown) {
             if (surface === 'editor' || previousPanelView === 'board') {
               if (currentBoard && typeof currentBoard.scrollLeft === 'number') {
                 savedBoardScrollLeft = currentBoard.scrollLeft
@@ -11162,7 +11866,6 @@
           var panelViewSwitched =
             surface === 'panel' &&
             previousPanelView !== null &&
-            !detailsViewShown &&
             panelViewMode() !== previousPanelView
           currentSnapshot = snapshot
           currentFreshness = freshness
@@ -11180,12 +11883,120 @@
 
           var selectedTicket = findModelTicket(model, selectedKey)
           if (!selectedTicket) {
-            if (selectedKey !== null) discardTicketReads()
+            if (selectedKey !== null) {
+              discardTicketReads()
+              if (isText(selectedFocusId)) {
+                pendingFocus = selectedFocusId
+                pendingFocusInfo = selectedFocusInfo
+              }
+            }
             selectedKey = null
             selectedFocusId = null
             selectedFocusInfo = null
+            savedPanelScrollTop = null
+            ticketPanelSlidePending = false
+            demoTicketConfirmScrollPending = false
+            demoTicketConfirmFollow = false
+            demoTicketConfirmExpectedScrollTop = null
           }
           var stale = freshness.stale === true
+
+          function appendBoardStage(buildBoard) {
+            var stage = el(
+              'div',
+              selectedTicket ? 'board-stage board-stage-ticket-open' : 'board-stage',
+            )
+            var boardWrap = el('div', 'board-area')
+            var boardNode = buildBoard(boardWrap)
+            if (selectedTicket) {
+              boardWrap.setAttribute('inert', '')
+              boardWrap.setAttribute('aria-hidden', 'true')
+              boardWrap.classList.add('board-inert')
+            }
+            stage.appendChild(boardWrap)
+            var panelNode = null
+            if (selectedTicket) {
+              panelNode = el(
+                'div',
+                'ticket-panel ' + (panelOverlayWide ? 'ticket-panel-wide' : 'ticket-panel-full'),
+              )
+              if (ticketPanelSlidePending) {
+                panelNode.classList.add('ticket-panel-slide')
+                ticketPanelSlidePending = false
+              }
+              panelNode.setAttribute('role', 'dialog')
+              panelNode.setAttribute('aria-labelledby', 'ticket-panel-title')
+              var detailsView = el('div', 'details-view')
+              var panelOffer = renderBatchOfferNotice()
+              if (panelOffer) detailsView.appendChild(panelOffer)
+              var panelDiscovery = renderBatchDiscoveryNotice()
+              if (panelDiscovery) detailsView.appendChild(panelDiscovery)
+              detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
+              panelNode.appendChild(detailsView)
+              stage.appendChild(panelNode)
+            }
+            content.appendChild(stage)
+            var demoConfirmFollow =
+              panelNode &&
+              currentOptions &&
+              currentOptions.demo === true &&
+              currentOptions.demoState === 'approve-confirm' &&
+              demoTicketConfirmFollow
+            if (demoConfirmFollow) {
+              panelNode.addEventListener('scroll', function () {
+                demoConfirmHandleScroll(panelNode)
+              })
+              aimDemoConfirmScroll(panelNode)
+              demoTicketConfirmScrollPending = false
+            } else if (panelNode && savedPanelScrollTop !== null) {
+              panelNode.scrollTop = savedPanelScrollTop
+            } else if (
+              panelNode &&
+              demoTicketConfirmScrollPending &&
+              currentOptions &&
+              currentOptions.demo === true
+            ) {
+              aimDemoConfirmScroll(panelNode)
+              demoTicketConfirmScrollPending = false
+            }
+            if (boardNode && savedBoardScrollLeft !== null) {
+              boardNode.scrollLeft = savedBoardScrollLeft
+            }
+            var stageRoot = document.documentElement
+            if (stageRoot && typeof stageRoot.scrollTop === 'number') {
+              if (surface === 'panel') {
+                if (panelViewMode() === 'board') {
+                  if (savedBoardScrollTop !== null) {
+                    stageRoot.scrollTop = savedBoardScrollTop
+                  } else if (previousPanelView === 'list') {
+                    stageRoot.scrollTop = 0
+                  }
+                } else if (savedListScrollTop !== null) {
+                  stageRoot.scrollTop = savedListScrollTop
+                } else if (previousPanelView === 'board') {
+                  stageRoot.scrollTop = 0
+                }
+              } else if (savedBoardScrollTop !== null) {
+                stageRoot.scrollTop = savedBoardScrollTop
+              }
+            }
+            return { stage: stage, boardWrap: boardWrap, boardNode: boardNode, panel: panelNode }
+          }
+
+          function renderPanelListInto(boardWrap) {
+            boardWrap.classList.add('panel-list')
+            renderListInto(boardWrap, model, prAllowedHosts, openGroups, stale)
+          }
+
+          function renderPanelBoardInto(boardWrap) {
+            boardWrap.classList.add('panel-board')
+            return renderBoardInto(boardWrap, model, prAllowedHosts, stale)
+          }
+
+          function renderWideBoardInto(boardWrap) {
+            boardWrap.classList.add('wide-layout')
+            return renderBoardInto(boardWrap, model, prAllowedHosts, stale)
+          }
 
           if (!settingsOpen) renderPausedNotice(content, snapshot, freshness)
           if (settingsOpen) {
@@ -11194,36 +12005,14 @@
             if (surface === 'panel') {
               renderWideTabRow()
               renderCapacity(content, model, stale)
-              var detailsView = el('div', 'details-view')
-              var backLabel = batchOpen
-                ? 'Back to Approve several'
-                : panelViewMode() === 'board'
-                  ? 'Back to the board'
-                  : 'Back to the list'
-              detailsView.appendChild(renderBackButton(selectedTicket.key, backLabel))
-              var detailsOffer = renderBatchOfferNotice()
-              if (detailsOffer) detailsView.appendChild(detailsOffer)
-              var detailsDiscovery = renderBatchDiscoveryNotice()
-              if (detailsDiscovery) detailsView.appendChild(detailsDiscovery)
-              detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
-              content.appendChild(detailsView)
+              appendBoardStage(function (boardWrap) {
+                if (panelViewMode() === 'board') return renderPanelBoardInto(boardWrap)
+                renderPanelListInto(boardWrap)
+                return null
+              })
             } else {
               renderCapacity(content, model, stale)
-              var layout = el('div', 'wide-layout')
-              var wideDetailsView = el('div', 'details-view')
-              wideDetailsView.appendChild(
-                renderBackButton(
-                  selectedTicket.key,
-                  batchOpen ? 'Back to Approve several' : 'Back to the board',
-                ),
-              )
-              var wideOffer = renderBatchOfferNotice()
-              if (wideOffer) wideDetailsView.appendChild(wideOffer)
-              var wideDiscovery = renderBatchDiscoveryNotice()
-              if (wideDiscovery) wideDetailsView.appendChild(wideDiscovery)
-              wideDetailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
-              layout.appendChild(wideDetailsView)
-              content.appendChild(layout)
+              appendBoardStage(renderWideBoardInto)
             }
             renderFooter(freshness)
           } else if (batchOpen) {
@@ -11244,32 +12033,11 @@
             if (batchOfferPanel) content.appendChild(batchOfferPanel)
             var batchEntryPanel = renderBatchEntry(snapshot)
             if (batchEntryPanel) content.appendChild(batchEntryPanel)
-            if (panelViewMode() === 'board') {
-              var panelBoard = el('div', 'panel-board')
-              var panelBoardNode = renderBoardInto(panelBoard, model, prAllowedHosts, stale)
-              content.appendChild(panelBoard)
-              if (panelBoardNode && savedBoardScrollLeft !== null) {
-                panelBoardNode.scrollLeft = savedBoardScrollLeft
-              }
-              var panelBoardRoot = document.documentElement
-              if (panelBoardRoot && typeof panelBoardRoot.scrollTop === 'number') {
-                if (savedBoardScrollTop !== null) {
-                  panelBoardRoot.scrollTop = savedBoardScrollTop
-                } else if (previousPanelView === 'list') {
-                  panelBoardRoot.scrollTop = 0
-                }
-              }
-            } else {
-              renderListInto(content, model, prAllowedHosts, openGroups, stale)
-              var panelListRoot = document.documentElement
-              if (panelListRoot && typeof panelListRoot.scrollTop === 'number') {
-                if (savedListScrollTop !== null) {
-                  panelListRoot.scrollTop = savedListScrollTop
-                } else if (previousPanelView === 'board') {
-                  panelListRoot.scrollTop = 0
-                }
-              }
-            }
+            appendBoardStage(function (boardWrap) {
+              if (panelViewMode() === 'board') return renderPanelBoardInto(boardWrap)
+              renderPanelListInto(boardWrap)
+              return null
+            })
             renderFooter(freshness)
           } else {
             renderCapacity(content, model, stale)
@@ -11279,22 +12047,20 @@
             if (batchOfferWide) content.appendChild(batchOfferWide)
             var batchEntryWide = renderBatchEntry(snapshot)
             if (batchEntryWide) content.appendChild(batchEntryWide)
-            var layout = el('div', 'wide-layout')
-            var boardNode = renderBoardInto(layout, model, prAllowedHosts, stale)
-            content.appendChild(layout)
-            if (boardNode && savedBoardScrollLeft !== null) {
-              boardNode.scrollLeft = savedBoardScrollLeft
-            }
-            if (savedBoardScrollTop !== null) {
-              var boardRoot = document.documentElement
-              if (boardRoot) boardRoot.scrollTop = savedBoardScrollTop
-            }
+            appendBoardStage(renderWideBoardInto)
             renderFooter(freshness)
           }
 
           applyFreshnessView(freshness, model)
           syncPauseExpiryTimer(snapshot, freshness)
 
+          var focusRoot = content
+          var openPanel = null
+          if (selectedTicket) {
+            openPanel = findByClass(content, 'ticket-panel')
+            if (openPanel) focusRoot = openPanel
+          }
+          var allowHeadingFallback = surface === 'panel' || !!selectedTicket
           var focused = false
           if (pendingFocus) {
             var requested = pendingFocus
@@ -11302,10 +12068,10 @@
             pendingFocus = null
             pendingFocusInfo = null
             var pendingTarget = findFocusTargetWithFallback(
-              content,
+              focusRoot,
               requested,
               requestedInfo,
-              surface === 'panel',
+              allowHeadingFallback,
             )
             if (pendingTarget && typeof pendingTarget.focus === 'function') {
               var demoConfirmHeading =
@@ -11320,8 +12086,8 @@
                     requested === 'batch-confirm-heading'))
               if (
                 demoConfirmHeading ||
-                (surface === 'editor' &&
-                  (requested.indexOf('title|') === 0 || requested.indexOf('merge-title|') === 0))
+                requested.indexOf('title|') === 0 ||
+                requested.indexOf('merge-title|') === 0
               ) {
                 pendingTarget.focus({ preventScroll: true })
               } else {
@@ -11331,18 +12097,37 @@
             }
           }
           if (!focused && savedFocus) {
-            var focusTarget = findFocusTargetWithFallback(
-              content,
-              savedFocus.id,
-              savedFocus,
-              surface === 'panel',
-            )
+            var focusTarget = null
+            if (selectedTicket && openPanel) {
+              focusTarget = findFocusTargetWithFallback(
+                openPanel,
+                savedFocus.id,
+                savedFocus,
+                false,
+              )
+            }
             if (!focusTarget) {
               focusTarget = findFocusTargetWithFallback(
                 notices,
                 savedFocus.id,
                 savedFocus,
                 false,
+              )
+            }
+            if (!focusTarget) {
+              focusTarget = findFocusTargetWithFallback(
+                content,
+                savedFocus.id,
+                savedFocus,
+                false,
+              )
+            }
+            if (!focusTarget && allowHeadingFallback) {
+              focusTarget = findFocusTargetWithFallback(
+                focusRoot,
+                savedFocus.id,
+                savedFocus,
+                true,
               )
             }
             if (focusTarget && typeof focusTarget.focus === 'function') {
@@ -13158,7 +13943,14 @@
           if (!params) return
           if (params.get('page') === 'settings') settingsOpen = true
           var openKey = params.get('open')
-          if (isText(openKey)) selectedKey = openKey
+          if (isText(openKey)) {
+            selectedKey = openKey
+            if (params.get('state') === 'approve-confirm') {
+              demoTicketConfirmScrollPending = true
+              demoTicketConfirmFollow = true
+              demoTicketConfirmExpectedScrollTop = null
+            }
+          }
           var width = params.get('width')
           if (isText(width) && /^[0-9]+$/.test(width)) {
             var px = Number(width)
@@ -13272,12 +14064,13 @@
         }
 
         if (typeof window.addEventListener === 'function') {
-          window.addEventListener('resize', syncHeaderOffset)
+          window.addEventListener('resize', syncLayoutOffsets)
+          window.addEventListener('wheel', demoConfirmMarkUserAction, true)
         }
         if (typeof window.ResizeObserver === 'function' && appHeader) {
           try {
             new window.ResizeObserver(function () {
-              syncHeaderOffset()
+              syncLayoutOffsets()
             }).observe(appHeader)
           } catch (error) {
             // The measured header height still refreshes on render and resize.
@@ -13290,12 +14083,13 @@
               var entry = entries[entries.length - 1]
               if (!entry || !entry.contentRect) return
               applyPanelWidth(entry.contentRect.width)
+              syncTicketHeight()
             }).observe(content)
           } catch (error) {
             // Without a usable observer the side panel keeps the list.
           }
         }
-        syncHeaderOffset()
+        syncLayoutOffsets()
 
         if (!window.orca) {
           if (isDemoRequested()) {

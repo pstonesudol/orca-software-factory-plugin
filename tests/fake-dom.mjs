@@ -445,4 +445,54 @@ export function passEventThroughNodeThenWindow(node, windowListeners, event) {
   return evt
 }
 
+export function bubbleEventThroughAncestorsThenWindow(node, windowListeners, event) {
+  const details = event || {}
+  let propagationStopped = false
+  let immediateStopped = false
+  const evt = {
+    type: details.type || 'keydown',
+    key: details.key || '',
+    repeat: details.repeat === true,
+    target: node,
+    currentTarget: node,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true
+    },
+    stopPropagation() {
+      propagationStopped = true
+    },
+    stopImmediatePropagation() {
+      immediateStopped = true
+      propagationStopped = true
+    },
+  }
+  if (typeof details.preventDefault === 'function') {
+    evt.preventDefault = details.preventDefault.bind(evt)
+  }
+  if (typeof details.stopPropagation === 'function') {
+    evt.stopPropagation = details.stopPropagation.bind(evt)
+  }
+  let current = node
+  while (current && !propagationStopped) {
+    evt.currentTarget = current
+    const listeners = (current._listeners && current._listeners.get(evt.type)) || []
+    for (const listener of listeners.slice()) {
+      listener.call(current, evt)
+      if (immediateStopped) break
+    }
+    if (immediateStopped) break
+    current = current.parentNode
+  }
+  if (!propagationStopped) {
+    const listeners = (windowListeners && windowListeners[evt.type]) || []
+    for (const listener of listeners.slice()) {
+      evt.currentTarget = evt.target
+      listener.call(node, evt)
+      if (immediateStopped) break
+    }
+  }
+  return evt
+}
+
 export { FakeNode }
