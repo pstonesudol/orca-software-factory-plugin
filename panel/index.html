@@ -3900,7 +3900,7 @@
                       ? remoteData.pullRequest.headSha
                       : null
                   if (isText(nextHead) && nextHead !== approveConfirmHead) {
-                    handleConfirmCommitMoved(key)
+                    handleConfirmCommitMoved(key, nextHead)
                     return
                   }
                 }
@@ -4048,6 +4048,10 @@
           'not-ready': true,
           unclear: true,
           unavailable: true,
+          'switch-off': true,
+          unsupported: true,
+          'wrong-stage': true,
+          'bot-merge-off': true,
         }
         var APPROVE_KNOWN_RESULT_WORDS = {
           approved: true,
@@ -4091,6 +4095,15 @@
             return true
           }
           return APPROVE_SHORT_LIVED_WORDS[word] === true
+        }
+
+        function approvePendingRecord(current, seq, head) {
+          if (approveIsObject(current)) return current
+          return { head: approveIsText(head) ? head : null, seq: seq }
+        }
+
+        function approvePendingMatches(pending, seq) {
+          return approveIsObject(pending) && pending.seq === seq
         }
 
         function approveReasonText(reason) {
@@ -4462,6 +4475,12 @@
           approveKey = key
           approveFlow = 'idle'
           approveNotice = null
+          if (approveIsObject(approvePending[key])) {
+            approveFlow = 'sending'
+            approveConfirmHead = approvePending[key].head
+            approveConfirmFactsData = null
+            approveNotice = null
+          }
         }
 
         function approveHeadFromAnswer(remoteAnswer) {
@@ -4582,9 +4601,21 @@
           if (!renderingSnapshot) renderCurrentSnapshot()
         }
 
-        function handleConfirmCommitMoved(key) {
+        function handleConfirmCommitMoved(key, nextHead) {
           if (approveKey !== key) return
           if (approveFlow !== 'confirming' && approveFlow !== 'sending') return
+          if (approveIsObject(approvePending[key])) {
+            approveClearTimer()
+            approveFlow = 'sending'
+            if (approveIsText(nextHead)) approveConfirmHead = nextHead
+            approveConfirmReadyAt = 0
+            approveConfirmTimerFired = false
+            approveConfirmFactsData = null
+            approveConfirmNode = null
+            approveNotice = null
+            refreshApproveView()
+            return
+          }
           approveClearTimer()
           approveFlow = 'idle'
           approveConfirmReadyAt = 0
@@ -4600,7 +4631,11 @@
           reloadTicketDetails(key)
         }
 
-        function handleApproveAnswer(result, issue, head) {
+        function handleApproveAnswer(result, issue, head, requestSeq) {
+          if (approveIsText(issue) && approvePendingMatches(approvePending[issue], requestSeq)) {
+            delete approvePending[issue]
+          }
+          var stillPending = approveIsText(issue) && approveIsObject(approvePending[issue])
           var word = approveIsObject(result) && approveIsText(result.state) ? result.state : 'unclear'
           var sentHead = approveIsText(head) ? head : null
           var open = selectedKey === issue && reviewKey === issue
@@ -4645,10 +4680,17 @@
           approveClearTimer()
           approveConfirmReadyAt = 0
           approveConfirmTimerFired = false
-          approveConfirmHead = null
           approveConfirmFactsData = null
           approveConfirmNode = null
-          approveFlow = 'idle'
+          if (stillPending) {
+            approveFlow = 'sending'
+            approveConfirmHead = approveIsText(approvePending[issue].head)
+              ? approvePending[issue].head
+              : null
+          } else {
+            approveConfirmHead = null
+            approveFlow = 'idle'
+          }
           if (word === 'label-left-behind') {
             pendingFocus = 'approve-message|' + issue
             pendingFocusInfo = null
@@ -4690,6 +4732,7 @@
           pendingFocus = 'approve-message|' + issue
           pendingFocusInfo = null
           if (
+            !stillPending &&
             (reloadWords.indexOf(word) !== -1 || isUnclear) &&
             reviewKey === issue
           ) {
@@ -4712,6 +4755,11 @@
           if (approveIsText(issue) && Object.prototype.hasOwnProperty.call(approveLastAnswers, issue)) {
             delete approveLastAnswers[issue]
           }
+          var requestSeq = approveRequestSeq + 1
+          approveRequestSeq = requestSeq
+          if (approveIsText(issue)) {
+            approvePending[issue] = approvePendingRecord(approvePending[issue], requestSeq, head)
+          }
           var request
           try {
             if (
@@ -4727,20 +4775,20 @@
               { timeoutMs: 180000 },
             )
           } catch (error) {
-            handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+            handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head, requestSeq)
             return
           }
           Promise.resolve(request)
             .then(function (result) {
               if (!approveIsObject(result) || !approveIsText(result.state)) {
-                handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+                handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head, requestSeq)
                 return
               }
               if (approveIsText(result.issue) && result.issue !== issue) return
-              handleApproveAnswer(result, issue, head)
+              handleApproveAnswer(result, issue, head, requestSeq)
             })
             .catch(function () {
-              handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+              handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head, requestSeq)
             })
         }
 
@@ -4915,7 +4963,10 @@
           }
           section.appendChild(actions)
 
-          if (approveFlow === 'confirming' || approveFlow === 'sending') {
+          if (
+            approveFlow === 'confirming' ||
+            (approveFlow === 'sending' && Array.isArray(approveConfirmFactsData))
+          ) {
             var confirmWrap = el('div', 'approve-confirm')
             confirmWrap.addEventListener('keydown', approveConfirmKeydown)
             var heading = el('h4', 'approve-confirm-title', 'Are you sure?')
@@ -6563,6 +6614,8 @@
         var approveFlow = 'idle'
         var approveNotice = null
         var approveLastAnswers = {}
+        var approvePending = {}
+        var approveRequestSeq = 0
         var approveLeftBehindNotices = {}
         var approveFocusAfterRead = null
         var approveConfirmHead = null
