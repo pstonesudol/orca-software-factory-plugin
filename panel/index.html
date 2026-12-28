@@ -6929,10 +6929,12 @@
             })
         }
 
-        function appendQuestionRow(container, question, ticket, generatedAt, board) {
+        function appendQuestionRow(container, question, ticket, generatedAt, board, cardTitle) {
           var item = el('div', 'question-entry')
           var title = isText(question.title) ? question.title : 'Untitled question'
-          item.appendChild(el('p', 'question-title', title))
+          if (!isText(cardTitle) || title !== cardTitle) {
+            item.appendChild(el('p', 'question-title', title))
+          }
           if (isText(question.text)) {
             item.appendChild(el('p', 'question-text' + (board && board.stale ? ' muted' : ''), question.text))
           } else {
@@ -6955,13 +6957,12 @@
             requestCardOpen(question.botId, question.number, focusId)
           })
           item.appendChild(openButton)
-          item.appendChild(
-            el(
-              'p',
-              'question-fallback muted small',
-              title + '. In Orca, open Factory Lead and look under Needs you.',
-            ),
+          var fallback = el('p', 'question-fallback muted small')
+          fallback.appendChild(el('span', 'visually-hidden', title + '. '))
+          fallback.appendChild(
+            document.createTextNode('In Orca, open Factory Lead and look under Needs you.'),
           )
+          item.appendChild(fallback)
           var answer = cardOpenResults[key] || null
           if (answer) {
             var answerNode = el('p', 'question-answer', answer.message)
@@ -6978,7 +6979,14 @@
           var wrap = el('div', 'card-questions')
           var stale = currentFreshness !== null && currentFreshness.stale === true
           if (ticket.selectable === true) {
-            appendQuestionRow(wrap, questions[0], ticket, generatedAt, { stale: stale })
+            appendQuestionRow(
+              wrap,
+              questions[0],
+              ticket,
+              generatedAt,
+              { stale: stale },
+              ticket.titleLabel,
+            )
             var more = questionTotal(questions) - 1
             if (more > 0) {
               wrap.appendChild(el('p', 'question-more muted small', 'and ' + more + ' more'))
@@ -6987,7 +6995,14 @@
           }
           var ordered = sortVmQuestions(questions.slice())
           ordered.forEach(function (question) {
-            appendQuestionRow(wrap, question, ticket, generatedAt, { stale: stale })
+            appendQuestionRow(
+              wrap,
+              question,
+              ticket,
+              generatedAt,
+              { stale: stale },
+              ticket.titleLabel,
+            )
             var remaining = questionTotal([question]) - 1
             if (remaining > 0) {
               wrap.appendChild(el('p', 'question-more muted small', 'and ' + remaining + ' more'))
@@ -7356,6 +7371,14 @@
           return false
         }
 
+        function isExactOwnerReasonWord(word) {
+          return (
+            word === 'Needs a decision' ||
+            word === 'Approve the merge' ||
+            word === 'Stopped, needs you'
+          )
+        }
+
         function renderTicket(ticket, group, prAllowedHosts, options) {
           var opts = options && typeof options === 'object' ? options : {}
           var selected = ticket.selectable === true && ticket.key === selectedKey
@@ -7464,16 +7487,19 @@
             }
           }
           var kindTexts = Array.isArray(ticket.kinds) ? ticket.kinds : []
+          var hasExactOwnerReason = statusWordTexts.some(isExactOwnerReasonWord)
           if (
             ticket.needsOwner === true &&
             ticket.ownerCounted !== true &&
-            kindTexts.indexOf('Needs the owner') === -1
+            kindTexts.indexOf('Needs the owner') === -1 &&
+            !hasExactOwnerReason
           ) {
             statusRow.appendChild(el('span', 'status-word tone-owner owner-note', 'Needs the owner'))
           }
           if (Array.isArray(ticket.kinds)) {
             ticket.kinds.forEach(function (kind) {
               if (statusWordTexts.indexOf(kind) !== -1) return
+              if (kind === 'Needs the owner' && hasExactOwnerReason) return
               var kindClass =
                 kind === 'Approval'
                   ? 'approval-kind'
@@ -8548,9 +8574,16 @@
               snapshot && isText(snapshot.generatedAt) ? snapshot.generatedAt : null
             var questionList = el('div', 'question-list')
             ticket.questions.forEach(function (question) {
-              appendQuestionRow(questionList, question, ticket, generatedAt, {
-                stale: currentFreshness !== null && currentFreshness.stale === true,
-              })
+              appendQuestionRow(
+                questionList,
+                question,
+                ticket,
+                generatedAt,
+                {
+                  stale: currentFreshness !== null && currentFreshness.stale === true,
+                },
+                isText(ticket.title) ? ticket.title : null,
+              )
             })
             questionSection.appendChild(questionList)
             container.appendChild(questionSection)
@@ -10744,6 +10777,7 @@
             var px = Number(width)
             if (isFinite(px) && px > 0 && px <= 10000 && document.body && document.body.style) {
               document.body.style.setProperty('max-width', px + 'px')
+              document.body.style.setProperty('width', px + 'px')
             }
           }
         }

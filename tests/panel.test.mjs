@@ -1392,7 +1392,7 @@ test('a released or stage-less claim that needs the owner counts under You and a
   const releasedCard = cardByKey(releasedPanel.dom.content, 'REL-1')
   assert.ok(releasedCard)
   assert.match(releasedCard.textContent, /Stopped, needs you/)
-  assert.match(releasedCard.textContent, /Needs the owner/)
+  assert.doesNotMatch(releasedCard.textContent, /Needs the owner/)
   const releasedStatus = statusBarItemFor(okPayload(releasedOwner), now).text
   assert.equal(Number(releasedStatus.match(/(\d+) needs? you/)[1]), 1)
 
@@ -2358,7 +2358,7 @@ test('owner queue items with a null issue key are not collapsed into one', async
   assert.match(panel.dom.content.textContent, /Second invented queue item/)
 })
 
-test('an owner queue action shows its exact reason word and owner kind and keeps its step column', async () => {
+test('an owner queue action shows its exact reason word without a generic owner kind and keeps its step column', async () => {
   const raw = baseSnapshot({
     claims: [
       claim({
@@ -2398,8 +2398,9 @@ test('an owner queue action shows its exact reason word and owner kind and keeps
     elements(card)
       .filter((node) => hasClass(node, 'needs-kind'))
       .map((node) => node.textContent),
-    ['Needs the owner'],
+    [],
   )
+  assert.doesNotMatch(card.textContent, /Needs the owner/)
   assert.deepEqual(listSectionKeys(panel.dom.content, 'building'), ['AA-55'])
 })
 
@@ -2442,13 +2443,13 @@ test('the exact owner queue reason words show on the card in the list and on the
     ],
   })
   const expected = [
-    ['DEC-1', 'Needs a decision', 'Needs the owner'],
-    ['QDEC-2', 'Needs a decision', 'Needs the owner'],
-    ['APR-1', 'Approve the merge', 'Approval'],
+    ['DEC-1', 'Needs a decision', []],
+    ['QDEC-2', 'Needs a decision', []],
+    ['APR-1', 'Approve the merge', ['Approval']],
   ]
   for (const surface of ['panel', 'editor']) {
     const page = await startPanel({ payload: okPayload(snapshot), surface })
-    for (const [key, wordText, kindText] of expected) {
+    for (const [key, wordText, kindTexts] of expected) {
       const card = cardByKey(page.dom.content, key)
       assert.ok(card, `${surface} card ${key}`)
       const words = elements(card)
@@ -2459,9 +2460,16 @@ test('the exact owner queue reason words show on the card in the list and on the
         elements(card)
           .filter((node) => hasClass(node, 'needs-kind'))
           .map((node) => node.textContent),
-        [kindText],
-        `${surface} card ${key} shows its kind`,
+        kindTexts,
+        `${surface} card ${key} shows only its exact reason and needed kinds`,
       )
+      if (kindTexts.length === 0) {
+        assert.doesNotMatch(
+          card.textContent,
+          /Needs the owner/,
+          `${surface} card ${key} does not repeat Needs the owner`,
+        )
+      }
     }
   }
 })
@@ -4753,6 +4761,7 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   assert.equal(hasClass(tokyoHtml, 'light'), true)
   assert.equal(hasClass(tokyoHtml, 'dark'), false)
   assert.equal(tokyo.dom.document.body.style.getPropertyValue('max-width'), '320px')
+  assert.equal(tokyo.dom.document.body.style.getPropertyValue('width'), '320px')
   const details = detailsIn(tokyo.dom.content)
   assert.ok(details, 'open opens the named ticket details')
   assert.equal(details.getAttribute('data-ticket'), 'ZZ-101')
@@ -4767,6 +4776,18 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   assert.equal(defaultsHtml.getAttribute('data-demo-theme'), 'orca')
   assert.equal(hasClass(defaultsHtml, 'light'), true)
   assert.equal(defaults.dom.document.body.style.getPropertyValue('max-width'), '')
+  assert.equal(defaults.dom.document.body.style.getPropertyValue('width'), '')
+
+  const wide = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&width=1280' },
+  })
+  assert.equal(
+    elements(wide.dom.content).some((node) => hasClass(node, 'wide-layout')),
+    true,
+  )
+  assert.equal(wide.dom.document.body.style.getPropertyValue('max-width'), '1280px')
+  assert.equal(wide.dom.document.body.style.getPropertyValue('width'), '1280px')
 
   const unknown = await startPanel({
     noOrca: true,
@@ -4774,6 +4795,7 @@ test('demo parameters pick a theme, open a ticket and cap the panel width', asyn
   })
   assert.equal(unknown.dom.document.documentElement.getAttribute('data-demo-theme'), 'orca')
   assert.equal(unknown.dom.document.body.style.getPropertyValue('max-width'), '')
+  assert.equal(unknown.dom.document.body.style.getPropertyValue('width'), '')
   assert.equal(detailsIn(unknown.dom.content), undefined, 'an unknown demo open key opens no ticket')
   assert.match(unknown.dom.content.textContent, /ZZ-101/)
 })
@@ -6161,7 +6183,7 @@ test('Needs you column follows the status bar when the panel infers owner need f
   assert.equal(placement['Q-ONLY'], 'other')
 })
 
-test('a queue entry without a claim that the status bar does not count stays in Other and says it needs the owner', async () => {
+test('a queue entry without a claim that the status bar does not count stays in Other and shows its exact reason', async () => {
   const now = Date.parse('2026-02-01T12:00:00Z')
   const snapshot = baseSnapshot({
     claims: [claim({ issue: 'B-1', stage: 'dev', status: 'working', needsOwner: false })],
@@ -6201,13 +6223,47 @@ test('a queue entry without a claim that the status bar does not count stays in 
   assert.ok(other)
   assert.match(other.textContent, /Choose an invented option/)
   assert.match(other.textContent, /Approve an invented merge/)
-  for (const key of ['Q-1', 'Q-2']) {
+  for (const [key, reason] of [
+    ['Q-1', 'Needs a decision'],
+    ['Q-2', 'Approve the merge'],
+  ]) {
     const card = cardByKey(other, key)
     assert.ok(card, `queue card ${key} is in Other`)
     assert.equal(
+      elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+      reason,
+      `queue card ${key} shows its exact reason in words`,
+    )
+    assert.equal(
       elements(card).some((node) => node.textContent === 'Needs the owner'),
+      false,
+      `queue card ${key} does not repeat Needs the owner`,
+    )
+  }
+  const genericQueue = baseSnapshot({
+    claims: [],
+    ownerQueue: [
+      { type: 'needs-human', issue: 'Q-HUMAN', title: 'Generic queue ticket', since: null, url: null },
+      { type: null, issue: 'Q-NONE', title: 'Unnamed queue ticket', since: null, url: null },
+    ],
+  })
+  const genericWide = await startPanel({ payload: okPayload(genericQueue), surface: 'editor' })
+  const genericOther = boardColumns(genericWide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'other',
+  )
+  for (const key of ['Q-HUMAN', 'Q-NONE']) {
+    const card = cardByKey(genericOther, key)
+    assert.ok(card, `generic queue card ${key} is in Other`)
+    assert.equal(
+      elements(card).find((node) => hasClass(node, 'status-word')).textContent,
+      'Needs you',
+    )
+    assert.equal(
+      elements(card).some(
+        (node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner',
+      ),
       true,
-      `queue card ${key} says in words that it needs the owner`,
+      `generic queue card ${key} still says Needs the owner`,
     )
   }
 })
@@ -6301,7 +6357,14 @@ test('every claim status and owner queue combination keeps its board column, sta
               : { type: queueType, issue: key, title: null, since: null, url: null },
           expectedColumn,
           expectedWord,
-          expectedNote: !counted && (row.inferredOwner === true || queueType !== null),
+          expectedNote:
+            !(
+              expectedWord === 'Needs a decision' ||
+              expectedWord === 'Approve the merge' ||
+              expectedWord === 'Stopped, needs you'
+            ) &&
+            !counted &&
+            (row.inferredOwner === true || queueType !== null),
         })
       }
     }
@@ -6319,7 +6382,8 @@ test('every claim status and owner queue combination keeps its board column, sta
       queue: { type: item.type, issue: item.key, title: 'Invented queue ' + item.key, since: null, url: null },
       expectedColumn: 'other',
       expectedWord: item.word,
-      expectedNote: true,
+      expectedNote:
+        item.word !== 'Needs a decision' && item.word !== 'Approve the merge',
     })
   }
 
@@ -6375,6 +6439,12 @@ test('every claim status and owner queue combination keeps its board column, sta
     )
     if (item.expectedNote) {
       assert.equal(ownerTexts.length, 1, `${item.key} says Needs the owner once`)
+    } else if (
+      item.expectedWord === 'Needs a decision' ||
+      item.expectedWord === 'Approve the merge' ||
+      item.expectedWord === 'Stopped, needs you'
+    ) {
+      assert.equal(ownerTexts.length, 0, `${item.key} shows only its exact owner reason`)
     }
   }
   assert.equal(rendered.size, cases.filter((item) => item.expectedColumn !== null).length)
@@ -6429,7 +6499,8 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
         (hasClass(node, 'owner-note') || hasClass(node, 'needs-kind')) &&
         node.textContent === 'Needs the owner',
     ).length,
-    1,
+    0,
+    'Stopped, needs you is the exact owner reason so Needs the owner is not repeated',
   )
   const renderedNeedsYou = columns.find(
     (column) => column.getAttribute('data-column') === 'needs-you',
@@ -6460,7 +6531,7 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   const listWords = elements(listCard).filter((node) => hasClass(node, 'status-word'))
   assert.equal(listWords.length, 1)
   assert.equal(listWords[0].textContent, 'Stopped, needs you')
-  assert.equal(elements(listCard).some((node) => node.textContent === 'Needs the owner'), true)
+  assert.equal(elements(listCard).some((node) => node.textContent === 'Needs the owner'), false)
 
   resizePanelWidth(panel, 700)
   const panelBuilding = boardColumns(panel.dom.content).find(
@@ -6469,12 +6540,12 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   assert.ok(panelBuilding)
   const panelCard = cardByKey(panelBuilding, 'NO-OWNER')
   assert.ok(panelCard)
-  assert.equal(elements(panelCard).some((node) => node.textContent === 'Needs the owner'), true)
+  assert.equal(elements(panelCard).some((node) => node.textContent === 'Needs the owner'), false)
 
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(
     readme,
-    /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
+    /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and, when that word is not already an exact owner reason, the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
   )
 })
 
@@ -6567,6 +6638,11 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
   assert.equal(boardIn(panel.dom.content), undefined)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'owner-note')), false)
   const words = {}
+  const expectedKinds = {
+    'SP-STUCK': ['Needs the owner'],
+    'SP-INFERRED': [],
+    'Q-ONLY': [],
+  }
   for (const key of ['SP-STUCK', 'SP-INFERRED', 'Q-ONLY']) {
     const card = cardByKey(panel.dom.content, key)
     assert.ok(card, `panel card for ${key}`)
@@ -6577,8 +6653,8 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
       elements(card)
         .filter((node) => hasClass(node, 'needs-kind'))
         .map((node) => node.textContent),
-      ['Needs the owner'],
-      `panel card ${key} uses the neutral owner kind`,
+      expectedKinds[key],
+      `panel card ${key} keeps Needs the owner only without an exact reason`,
     )
   }
   assert.deepEqual(words, {
@@ -8956,7 +9032,6 @@ test('merge card words do not repeat the line word and keep words with their own
   assert.deepEqual(wordsFor('APPROVE-1'), [
     ['Merging now', false, false],
     ['Approve the merge', true, false],
-    ['Needs the owner', true, false],
   ])
 })
 
@@ -8989,7 +9064,7 @@ test('board merge line cards keep the neutral line word and show the ticket own 
       }),
       ownWord: 'Approve the merge',
       ownTone: 'tone-owner',
-      ownerNote: true,
+      ownerNote: false,
     },
     {
       key: 'STUCK-1',
@@ -9158,7 +9233,6 @@ test('an owner queue entry without a claim that is in the merge line appears onc
   assert.deepEqual(words, [
     ['Merging now', false, false, false],
     ['Approve the merge', true, false, false],
-    ['Needs the owner', true, false, true],
   ])
 
   const ambiguous = mergeLineSnapshot({
@@ -9254,7 +9328,6 @@ test('a claimless owner queue entry matching a unique line entry keeps its owner
   assert.deepEqual(words, [
     ['Merging now', false, false],
     ['Approve the merge', true, false],
-    ['Needs the owner', true, true],
   ])
   assert.doesNotMatch(wide.dom.content.textContent, /owner queue item is hidden by the project filter/)
 
@@ -9347,7 +9420,8 @@ test('a claimless owner queue question keeps its owner wording under a filter wh
     elements(wideCard).some(
       (node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner',
     ),
-    true,
+    false,
+    'Needs a decision is the exact owner reason so Needs the owner is not repeated',
   )
   assert.doesNotMatch(
     wide.dom.content.textContent,
@@ -9623,7 +9697,6 @@ test('readable owner queue entries keep wording on board merge cards and explain
       assert.deepEqual(words, [
         ['Merging now', false, false],
         ['Approve the merge', true, false],
-        ['Needs the owner', true, true],
       ])
       assert.match(
         page.dom.content.textContent,
@@ -12135,6 +12208,22 @@ test('README describes the shared list and board columns, the header wording and
   assert.match(readme, /status\.cached/)
   assert.match(readme, /folded Done group at the end of the narrow side panel list/)
   assert.match(readme, /a ticket in the Done group opens that group when returning to the list/)
+  assert.match(
+    readme,
+    /A card whose own word is an exact owner reason \(`Needs a decision`, `Approve the merge` or `Stopped, needs you`\) shows that word and drops the generic `Needs the owner` note or kind/,
+  )
+  assert.match(
+    readme,
+    /the question heading is dropped when it equals the card title, the visible fallback line reads `In Orca, open Factory Lead and look under Needs you\.` while the title stays in visually hidden text for screen readers/,
+  )
+  assert.match(
+    readme,
+    /`&width=1280` with `&surface=editor` makes the wide board lay out at 1280 pixels wide/,
+  )
+  assert.match(
+    readme,
+    /\| `board-new-look` \| `http:\/\/127\.0\.0\.1:8765\/panel\/index\.html\?demo=1&surface=editor&width=1280` \| light, dark \|/,
+  )
 })
 
 function questionRow(overrides = {}) {
@@ -12489,10 +12578,17 @@ test('Needs you cards say Approval only when there is something to approve and u
       .map((node) => node.textContent)
   }
   assert.deepEqual(kindsFor('AP-1'), ['Approval'])
-  assert.deepEqual(kindsFor('GAVE-1'), ['Needs the owner'])
-  assert.deepEqual(kindsFor('DEC-1'), ['Needs the owner'])
-  assert.deepEqual(kindsFor('Q-DEC'), ['Needs the owner'])
+  assert.deepEqual(kindsFor('GAVE-1'), [])
+  assert.deepEqual(kindsFor('DEC-1'), [])
+  assert.deepEqual(kindsFor('Q-DEC'), [])
   assert.deepEqual(kindsFor('Q-APR'), ['Approval'])
+  for (const key of ['GAVE-1', 'DEC-1', 'Q-DEC']) {
+    assert.doesNotMatch(
+      cardByKey(panel.dom.content, key).textContent,
+      /Needs the owner/,
+      `${key} shows only its exact owner reason`,
+    )
+  }
   for (const [key, text] of [
     ['AP-1', 'Ready to approve'],
     ['GAVE-1', 'Gave up'],
@@ -12510,9 +12606,198 @@ test('Needs you cards say Approval only when there is something to approve and u
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(
     readme,
-    /`Approval` only when there is really something to approve \(a claim with status `needs-you-approve-merge` or an owner queue entry of type `approve-merge`\), `Needs the owner` for any other owner item/,
+    /`Approval` only when there is really something to approve \(a claim with status `needs-you-approve-merge` or an owner queue entry of type `approve-merge`\), `Needs the owner` only when there is no exact owner reason such as a generic owner item/,
   )
   assert.match(readme, /`N questions are hidden by the project filter\.`/)
+})
+
+test('question rows show each title once and keep the full wording for screen readers', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Ticket title',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+        claim({
+          issue: 'AA-2',
+          title: 'Same title here',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+    }),
+    [
+      questionRow({
+        number: 1,
+        issue: 'AA-1',
+        title: 'Question title',
+        text: 'Question text?',
+      }),
+      questionRow({
+        number: 2,
+        issue: 'AA-2',
+        title: 'Same title here',
+        text: 'Same title question?',
+      }),
+      questionRow({
+        number: 3,
+        issue: null,
+        title: 'Pick a launch name',
+        text: 'Pick one?',
+      }),
+    ],
+  )
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface })
+    const content = page.dom.content
+    const card = cardByKey(content, 'AA-1')
+    assert.ok(card, `${surface} AA-1 card`)
+    const heading = elements(card).find((node) => hasClass(node, 'question-title'))
+    assert.ok(heading)
+    assert.equal(heading.textContent, 'Question title')
+    const fallback = elements(card).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(fallback)
+    assert.equal(
+      visibleText(fallback),
+      'In Orca, open Factory Lead and look under Needs you.',
+      `${surface} AA-1 visible hint line leaves the title out`,
+    )
+    assert.equal(
+      elements(fallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      'Question title. ',
+      `${surface} AA-1 screen reader hint keeps the title`,
+    )
+    assert.equal(countText(visibleText(card), 'Question title'), 1, `${surface} AA-1 title once`)
+
+    const sameCard = cardByKey(content, 'AA-2')
+    assert.ok(sameCard, `${surface} AA-2 card`)
+    assert.equal(
+      elements(sameCard).some((node) => hasClass(node, 'question-title')),
+      false,
+      `${surface} AA-2 drops the question heading when it equals the card title`,
+    )
+    const sameFallback = elements(sameCard).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(sameFallback)
+    assert.equal(
+      visibleText(sameFallback),
+      'In Orca, open Factory Lead and look under Needs you.',
+    )
+    assert.equal(
+      elements(sameFallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      'Same title here. ',
+    )
+    assert.equal(
+      countText(visibleText(sameCard), 'Same title here'),
+      1,
+      `${surface} AA-2 shows its title once`,
+    )
+
+    const unlinkedCards = cardsIn(content).filter(
+      (item) => item.getAttribute('data-ticket-key') === 'Unknown',
+    )
+    assert.equal(unlinkedCards.length, 1, `${surface} one unlinked card`)
+    const unlinked = unlinkedCards[0]
+    assert.equal(
+      elements(unlinked).find((node) => hasClass(node, 'title')).textContent,
+      'Pick a launch name',
+    )
+    assert.equal(
+      elements(unlinked).some((node) => hasClass(node, 'question-title')),
+      false,
+      `${surface} unlinked card drops the repeated question heading`,
+    )
+    const unlinkedFallback = elements(unlinked).find((node) => hasClass(node, 'question-fallback'))
+    assert.ok(unlinkedFallback)
+    assert.equal(
+      visibleText(unlinkedFallback),
+      'In Orca, open Factory Lead and look under Needs you.',
+    )
+    assert.equal(
+      elements(unlinkedFallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      'Pick a launch name. ',
+    )
+    assert.equal(
+      countText(visibleText(unlinked), 'Pick a launch name'),
+      1,
+      `${surface} unlinked card shows its title once`,
+    )
+  }
+
+  const panel = await startPanel({ payload: okPayload(snapshot) })
+  titleButtonIn(panel.dom.content, 'AA-2').click()
+  await flush()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const detailRows = questionRowsInCard(details)
+  assert.equal(detailRows.length, 1)
+  assert.equal(
+    elements(detailRows[0]).some((node) => hasClass(node, 'question-title')),
+    false,
+    'details drop the question heading when it equals the ticket title',
+  )
+  const detailFallback = elements(detailRows[0]).find((node) => hasClass(node, 'question-fallback'))
+  assert.equal(visibleText(detailFallback), 'In Orca, open Factory Lead and look under Needs you.')
+  assert.equal(
+    elements(detailFallback).find((node) => hasClass(node, 'visually-hidden')).textContent,
+    'Same title here. ',
+  )
+
+  const multiSnapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-3',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [
+      questionRow({
+        number: 10,
+        issue: 'AA-3',
+        title: 'First question title',
+        text: 'First question text?',
+      }),
+      questionRow({
+        number: 11,
+        issue: 'AA-3',
+        title: 'Second question title',
+        text: 'Second question text?',
+      }),
+    ],
+  )
+  const multi = await startPanel({ payload: okPayload(multiSnapshot), surface: 'editor' })
+  const multiCard = cardByKey(multi.dom.content, 'AA-3')
+  assert.ok(multiCard)
+  const rows = questionRowsInCard(multiCard)
+  assert.equal(rows.length, 2)
+  assert.deepEqual(
+    rows.map((row) => elements(row).find((node) => hasClass(node, 'question-title')).textContent),
+    ['First question title', 'Second question title'],
+    'several questions keep their own headings so each one is clear',
+  )
+  rows.forEach((row, index) => {
+    const title = index === 0 ? 'First question title' : 'Second question title'
+    const hint = elements(row).find((node) => hasClass(node, 'question-fallback'))
+    assert.equal(visibleText(hint), 'In Orca, open Factory Lead and look under Needs you.')
+    assert.equal(
+      elements(hint).find((node) => hasClass(node, 'visually-hidden')).textContent,
+      title + '. ',
+      `row ${title} keeps its title for screen readers`,
+    )
+    assert.equal(countText(visibleText(row), title), 1, `row ${title} visible title once`)
+  })
 })
 
 test('Needs you cards show kind words, the oldest question, its waiting time and and N more', async () => {
@@ -13891,6 +14176,17 @@ test('a question on a finished ticket in the merge line appears once and is not 
 
 function questionRowsInCard(card) {
   return elements(card).filter((node) => hasClass(node, 'question-entry'))
+}
+
+function visibleText(node) {
+  if (!node) return ''
+  if (node.nodeType === 3) return node.textContent
+  if (node.nodeType === 1 && hasClass(node, 'visually-hidden')) return ''
+  return (node.childNodes || []).map(visibleText).join('')
+}
+
+function countText(text, needle) {
+  return text.split(needle).length - 1
 }
 
 function assertFullQuestionRows(card, expected) {
