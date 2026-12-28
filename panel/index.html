@@ -2174,13 +2174,6 @@
             if (!known) filter = ''
           }
 
-          var steps = STEP_NAMES.map(function (name) {
-            return { name: name, count: 0, keys: [] }
-          })
-          var stepByName = {}
-          steps.forEach(function (step) {
-            stepByName[step.name] = step
-          })
           var buckets = {}
           GROUP_DEFS.forEach(function (def) {
             buckets[def.key] = []
@@ -2381,11 +2374,6 @@
             buckets[groupKey].push(ticket)
             claimTicketList.push(ticket)
             if (vmIsText(claim.issue)) claimTickets[claim.issue] = ticket
-            if (step) {
-              var stepEntry = stepByName[step]
-              stepEntry.keys.push(key)
-              stepEntry.count += 1
-            }
           })
 
           var mergeLineFeatures = Array.isArray(snap.features) ? snap.features : []
@@ -2937,7 +2925,6 @@
           }
 
           return {
-            steps: steps,
             capacity: capacityFor(snap),
             groups: groups,
             columns: columns,
@@ -7650,143 +7637,6 @@
           words.appendChild(el('span', 'capacity-free', freeText))
           container.appendChild(words)
           target.appendChild(container)
-        }
-
-        function renderMergeLineEntry(entry, prAllowedHosts, generatedAt) {
-          var card = el('li', 'card card-merge-line')
-          card.setAttribute('data-focus-card', 'merge')
-          card.setAttribute('data-ticket-key', entry.key)
-          card.setAttribute(
-            'data-ticket-repository',
-            entry.repository === null ? '' : entry.repository,
-          )
-          card.setAttribute(
-            'data-ticket-pr',
-            entry.prNumber !== null && entry.prNumber !== undefined
-              ? String(entry.prNumber)
-              : '',
-          )
-          var titleClass = 'title' + (entry.titleMuted ? ' muted' : '')
-          var mergeRepositoryKey =
-            entry.repository === null ? 'unknown' : entry.repository
-          var mergePrKey =
-            entry.prNumber !== null && entry.prNumber !== undefined
-              ? String(entry.prNumber)
-              : 'none'
-          var mergeIdentity =
-            entry.key + '|' + mergeRepositoryKey + '|' + mergePrKey
-          if (entry.selectable === true) {
-            var mergeTitleFocusId = 'merge-title|' + mergeIdentity
-            var titleButton = el('button', titleClass, entry.titleLabel)
-            titleButton.type = 'button'
-            titleButton.setAttribute('data-focus-id', mergeTitleFocusId)
-            markFocusControl(titleButton, 'title')
-            titleButton.addEventListener('click', function () {
-              chooseTicket(
-                entry.key,
-                mergeTitleFocusId,
-                focusInfoFromNode(titleButton, mergeTitleFocusId),
-              )
-            })
-            card.appendChild(titleButton)
-          } else {
-            card.appendChild(el('p', titleClass, entry.titleLabel))
-          }
-          var top = el('div', 'card-top')
-          top.appendChild(
-            el('span', 'place', 'Place ' + entry.place + ' of ' + entry.repositoryTotal),
-          )
-          top.appendChild(
-            el('span', 'status-word', entry.merging ? 'Merging now' : 'Waiting'),
-          )
-          if (entry.prNumber !== null && entry.prNumber !== undefined) {
-            top.appendChild(
-              markFocusControl(
-                linkButton(
-                  'PR #' + entry.prNumber,
-                  entry.prUrl,
-                  prAllowedHosts,
-                  'merge-pr|' + mergeIdentity,
-                ),
-                'pr',
-              ),
-            )
-          }
-          var waiting = el('p', 'waiting', mergeWaitingText(entry.waitingSince, generatedAt))
-          waiting.setAttribute('data-kind', 'so-far')
-          top.appendChild(waiting)
-          if (Array.isArray(entry.kinds)) {
-            entry.kinds.forEach(function (kind) {
-              var kindClass =
-                kind === 'Approval'
-                  ? 'approval-kind'
-                  : kind === 'Question'
-                    ? 'question-kind'
-                    : 'owner-kind'
-              top.appendChild(el('span', 'needs-kind ' + kindClass, kind))
-            })
-          }
-          card.appendChild(top)
-          var questionSummary = renderQuestionSummary(entry, generatedAt)
-          if (questionSummary) card.appendChild(questionSummary)
-          return card
-        }
-
-        function renderMergeLineInto(target, model, prAllowedHosts, stale) {
-          var line = model && model.mergeLine ? model.mergeLine : null
-          var section = el('section', 'merge-line')
-          section.setAttribute('data-merge-line', '')
-          var headingRow = el('div', 'group-heading-row')
-          headingRow.appendChild(el('h2', 'group-heading', 'Merge line'))
-          if (line && line.readable === true) {
-            headingRow.appendChild(el('span', 'count-badge', String(line.entries.length)))
-          }
-          section.appendChild(headingRow)
-          section.appendChild(
-            el(
-              'p',
-              'muted small merge-line-note',
-              'Waiting time is counted from when the change was ready for approval.',
-            ),
-          )
-          var message = mergeLineMessage(line)
-          if (message && isText(message.text)) {
-            var messageClass =
-              message.tone === 'unknown'
-                ? 'merge-line-message merge-line-unknown'
-                : 'merge-line-message muted'
-            section.appendChild(el('p', messageClass, message.text))
-          }
-          var groups = line && Array.isArray(line.repositoryGroups) ? line.repositoryGroups : []
-          var generatedAt =
-            currentSnapshot && isText(currentSnapshot.generatedAt)
-              ? currentSnapshot.generatedAt
-              : null
-          groups.forEach(function (group) {
-            var label = group.repository === null ? 'Repository unknown' : group.repository
-            var repoHeading = el('h3', 'merge-line-repo', label)
-            repoHeading.setAttribute('data-merge-line-repo', label)
-            section.appendChild(repoHeading)
-            var list = el('ul', 'tickets merge-line-list' + (stale ? ' muted' : ''))
-            group.entries.forEach(function (entry) {
-              list.appendChild(renderMergeLineEntry(entry, prAllowedHosts, generatedAt))
-            })
-            section.appendChild(list)
-          })
-          if (line && line.hiddenByFilter > 0) {
-            var hiddenCount = line.hiddenByFilter
-            section.appendChild(
-              el(
-                'p',
-                'muted small filter-note',
-                hiddenCount +
-                  ' merge line ' +
-                  (hiddenCount === 1 ? 'entry is' : 'entries are') +
-                  ' hidden by the project filter.',
-              ),
-            )
-          }
-          target.appendChild(section)
         }
 
         function joinColumnNames(names) {
