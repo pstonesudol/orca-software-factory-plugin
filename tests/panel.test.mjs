@@ -16322,3 +16322,120 @@ test('two projects with the same repository slug get separate sections and separ
     .find((node) => node.getAttribute('data-value') === 'always')
   assert.equal(betaAlways.getAttribute('aria-pressed'), 'true')
 })
+
+test('a rejected or missing pause answer shows the pause state unknown without start buttons until a fresh status', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  for (const answer of [new Error('lost answer'), null]) {
+    nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const panel = await openSettingsPanel({
+      now: () => nowValue,
+      pauseRun: answer,
+    })
+    const pauseSection = () =>
+      elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+    elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')).click()
+    await flush()
+    nowValue += 1000
+    t.mock.timers.tick(1000)
+    await flush()
+    elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+    await flush(4)
+    assert.equal(panel.pauseRequests.length, 1)
+    assert.match(pauseSection().textContent, /The pause state is unknown\./)
+    assert.equal(
+      elements(pauseSection()).some((node) => hasClass(node, 'settings-pause-start')),
+      false,
+    )
+    assert.ok(
+      elements(pauseSection()).some((node) => hasClass(node, 'settings-pause-refresh')),
+    )
+    const notice = elements(panel.dom.content).find((node) => hasClass(node, 'settings-message'))
+    assert.ok(notice)
+    assert.equal(
+      notice.textContent,
+      'No clear answer. Check whether new work is paused before you try again.',
+    )
+    panel.handlers['status.changed'](okPayload(settingsSnapshot()))
+    await flush(2)
+    assert.match(pauseSection().textContent, /New work is not paused/)
+    assert.equal(
+      elements(pauseSection()).filter((node) => hasClass(node, 'settings-pause-start')).length,
+      3,
+    )
+  }
+})
+
+test('a missing pause answer that arrives after Back is still unknown after Settings reopens', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openSettingsPanel({
+    now: () => nowValue,
+    pauseRun: () => pending.promise,
+  })
+  const pauseSection = () =>
+    elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')).click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush()
+  buttonByTextIn(panel.dom.content, 'Back').click()
+  await flush(2)
+  pending.reject(new Error('lost answer'))
+  await flush(4)
+  panel.dom.openSettings.click()
+  await flush(3)
+  assert.match(pauseSection().textContent, /The pause state is unknown\./)
+  assert.equal(
+    elements(pauseSection()).some((node) => hasClass(node, 'settings-pause-start')),
+    false,
+  )
+  panel.handlers['status.changed'](okPayload(settingsSnapshot()))
+  await flush(2)
+  assert.match(pauseSection().textContent, /New work is not paused/)
+})
+
+test('an open stop confirmation is discarded when the pause expires and other controls work', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openSettingsPanel({
+    snapshot: pauseSnapshot('owner', '2099-01-15T13:00:00Z'),
+    now: () => nowValue,
+  })
+  const pauseSection = () =>
+    elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-end')).click()
+  await flush()
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')))
+  panel.handlers['status.changed'](okPayload(settingsSnapshot()))
+  await flush(2)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+  assert.match(pauseSection().textContent, /New work is not paused/)
+  const starts = elements(pauseSection()).filter((node) => hasClass(node, 'settings-pause-start'))
+  assert.equal(starts.length, 3)
+  starts[1].click()
+  await flush()
+  let confirms = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-confirm'))
+  assert.equal(confirms.length, 1)
+  assert.match(confirms[0].textContent, /No new tickets or ideas start for 4 hours\./)
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-cancel')).click()
+  await flush()
+  const row = settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')
+  elements(row).find((node) => hasClass(node, 'settings-step-plus')).click()
+  await flush()
+  const after = settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')
+  assert.match(after.textContent, /6 tickets/)
+  elements(after).find((node) => hasClass(node, 'settings-save')).click()
+  await flush()
+  confirms = elements(panel.dom.content).filter((node) => hasClass(node, 'settings-confirm'))
+  assert.equal(confirms.length, 1)
+  assert.equal(panel.pauseRequests.length, 0)
+  assert.equal(panel.settingsSetRequests.length, 0)
+})

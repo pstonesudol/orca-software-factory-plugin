@@ -6312,17 +6312,14 @@
             return
           }
           settingsPauseMissingCommand = false
+          settingsPauseReadFailed = !(answer && answer.pauseStateRead === true)
           if (state === 'done') {
-            if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
-            else if (answer && answer.pauseStateRead === true) settingsPauseReadFailed = false
             var doneText = kind === 'pause-stop' ? 'The pause has ended.' : 'New work is paused.'
             settingsNotice = null
             announceSession(doneText)
             pendingFocus = 'settings-pause-title'
             pendingFocusInfo = null
           } else if (state === 'other-pause') {
-            if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
-            else if (answer && answer.pauseStateRead === true) settingsPauseReadFailed = false
             var otherText = settingsPauseRefusalText('other-pause')
             settingsNotice = { text: otherText, state: 'warn' }
             announceSession(otherText)
@@ -6335,8 +6332,6 @@
             pendingFocus = 'settings-message'
             pendingFocusInfo = null
           } else {
-            if (answer && answer.pauseStateRead === false) settingsPauseReadFailed = true
-            else if (answer && answer.pauseStateRead === true) settingsPauseReadFailed = false
             var unclearText = settingsPauseRefusalText(
               state === 'failed' || state === 'timed-out' ? state : 'unclear',
             )
