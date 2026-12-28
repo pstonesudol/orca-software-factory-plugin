@@ -2449,6 +2449,7 @@
           })
 
           var mergeLineNeedsCount = 0
+          var mergeLineListNeedsCount = 0
           mergeEntries.forEach(function (entry, entryIndex) {
             if (shownEntryClaims[entryIndex]) return
             if (!vmIsText(entry.key) || attachedQuestionIssues[entry.key]) return
@@ -2459,6 +2460,7 @@
             entry.questionCount = entry.questions.length
             entry.kinds = ['Question']
             mergeLineNeedsCount += 1
+            mergeLineListNeedsCount += 1
             attachedQuestionIssues[entry.key] = true
           })
 
@@ -2649,6 +2651,15 @@
               if (queueLineIndex !== -1) queueEntryMatches[queueLineIndex] = ticket
             })
           })
+          mergeEntries.forEach(function (entry, entryIndex) {
+            var matchedClaim = shownEntryClaims[entryIndex]
+            if (matchedClaim) {
+              if (matchedClaim.questionCount > 0) mergeLineNeedsCount += 1
+              return
+            }
+            var matchedQueue = queueEntryMatches[entryIndex] || null
+            if (matchedQueue && matchedQueue.questionCount > 0) mergeLineNeedsCount += 1
+          })
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
             buckets[def.key].forEach(function (ticket) {
@@ -2772,6 +2783,7 @@
             ownerNeedsKnown: ownerNeedsKnown,
             ownerNeedsPresent: ownerNeedsPresent,
             mergeLineNeedsCount: mergeLineNeedsCount,
+            mergeLineListNeedsCount: mergeLineListNeedsCount,
             questionsState: questionsState,
             questionsHidden: questionsHidden,
             filter: filter,
@@ -6731,7 +6743,7 @@
           return wrap
         }
 
-        function renderQuestionNotes(target, model) {
+        function renderQuestionNotes(target, model, mergeLineNeedsCount) {
           if (!model || model.ownerNeedsPresent !== true) return
           var box = el('div', 'question-notes')
           if (model.ownerNeedsKnown !== false) {
@@ -6743,10 +6755,14 @@
                 : ' tickets and questions need you')
             box.appendChild(el('p', 'muted small owner-needs-count', countText))
           }
-          if (model.mergeLineNeedsCount > 0) {
+          var mergeLineCount =
+            typeof mergeLineNeedsCount === 'number'
+              ? mergeLineNeedsCount
+              : model.mergeLineNeedsCount
+          if (mergeLineCount > 0) {
             var mergeLineQuestionText =
-              String(model.mergeLineNeedsCount) +
-              (model.mergeLineNeedsCount === 1
+              String(mergeLineCount) +
+              (mergeLineCount === 1
                 ? ' of these is shown in the merge line.'
                 : ' of these are shown in the merge line.')
             box.appendChild(
@@ -7445,7 +7461,7 @@
             notesHeadingRow.appendChild(notesHeading)
             notesHeadingRow.appendChild(el('span', 'count-badge', '0'))
             notesSection.appendChild(notesHeadingRow)
-            renderQuestionNotes(notesSection, model)
+            renderQuestionNotes(notesSection, model, model.mergeLineListNeedsCount)
             target.appendChild(notesSection)
           }
 
@@ -7478,7 +7494,9 @@
             headingRow.appendChild(groupHeading)
             headingRow.appendChild(el('span', 'count-badge', String(group.tickets.length)))
             section.appendChild(headingRow)
-            if (group.key === 'needs-you') renderQuestionNotes(section, model)
+            if (group.key === 'needs-you') {
+              renderQuestionNotes(section, model, model.mergeLineListNeedsCount)
+            }
             section.appendChild(renderTicketList(group, prAllowedHosts, stale))
             target.appendChild(section)
           })
@@ -7578,7 +7596,7 @@
           heading.setAttribute('data-focus-heading', '')
           headingRow.appendChild(heading)
           section.appendChild(headingRow)
-          renderQuestionNotes(section, model)
+          renderQuestionNotes(section, model, model.mergeLineNeedsCount)
           if (questionTickets.length > 0) {
             section.appendChild(
               renderTicketList(
@@ -7635,7 +7653,9 @@
             headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
-            if (column.key === 'needs-you') renderQuestionNotes(section, model)
+            if (column.key === 'needs-you') {
+              renderQuestionNotes(section, model, model.mergeLineNeedsCount)
+            }
             if (column.key === 'merging') {
               var mergeColumnMessage = mergeLineMessage(model.mergeLine)
               if (mergeColumnMessage && isText(mergeColumnMessage.text)) {

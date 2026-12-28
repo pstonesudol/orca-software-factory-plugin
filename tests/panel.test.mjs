@@ -13115,6 +13115,198 @@ test('a merge line only entry with two questions counts as one item and keeps th
   }
 })
 
+test('a claimed ticket in the merge line with a question gets the merge line note on the board and wide tab but not the list', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Claimed merging ticket',
+          stage: 'checking',
+          status: 'needs-you-fix',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [questionRow({ number: 2, issue: 'AA-1', text: 'Claimed merging question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  assert.equal(model.mergeLineNeedsCount, 1)
+  assert.equal(model.mergeLineListNeedsCount, 0)
+  const merging = model.columns.find((column) => column.key === 'merging')
+  assert.deepEqual(merging.tickets.map((item) => item.key), ['AA-1'])
+  const needsYou = model.columns.find((column) => column.key === 'needs-you')
+  assert.equal(needsYou.count, 0)
+
+  const boardPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(boardPanel, 700)
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  for (const [label, content] of [
+    ['board', boardPanel.dom.content],
+    ['wide', wide.dom.content],
+  ]) {
+    const columns = boardColumns(content)
+    const needsColumn = columns.find((column) => column.getAttribute('data-column') === 'needs-you')
+    assert.ok(needsColumn, `${label} Needs you column`)
+    assert.equal(cardsIn(needsColumn).length, 0, `${label} claim card is not in Needs you`)
+    const badge = elements(needsColumn).find((node) => hasClass(node, 'count-badge'))
+    assert.ok(badge, `${label} Needs you badge`)
+    assert.equal(badge.textContent, '0', `${label} badge counts cards`)
+    const mergingColumn = columns.find((column) => column.getAttribute('data-column') === 'merging')
+    const card = cardByKey(mergingColumn, 'AA-1')
+    assert.ok(card, `${label} card in Merging`)
+    assert.match(card.textContent, /Claimed merging question\?/, `${label} whole card text`)
+    const countNote = elements(content).find((node) => hasClass(node, 'owner-needs-count'))
+    assert.ok(countNote, `${label} count note`)
+    assert.equal(countNote.textContent, '1 ticket or question needs you', label)
+    const mergeNote = elements(content).find((node) =>
+      hasClass(node, 'merge-line-question-note'),
+    )
+    assert.ok(mergeNote, `${label} merge line question note`)
+    assert.equal(mergeNote.textContent, '1 of these is shown in the merge line.', label)
+  }
+
+  const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const needsSection = elements(list.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(needsSection, 'list Needs you section')
+  const listCards = cardsIn(needsSection).filter(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.equal(listCards.length, 1, 'list Needs you holds the claimed ticket once')
+  assert.match(listCards[0].textContent, /Claimed merging question\?/)
+  const listBadge = elements(needsSection).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(listBadge, 'list Needs you badge')
+  assert.equal(listBadge.textContent, '1', 'list badge counts the claimed ticket')
+  const listCountNote = elements(needsSection).find((node) => hasClass(node, 'owner-needs-count'))
+  assert.ok(listCountNote, 'list count note')
+  assert.equal(listCountNote.textContent, '1 ticket or question needs you')
+  assert.equal(
+    elements(list.dom.content).some((node) => hasClass(node, 'merge-line-question-note')),
+    false,
+    'list does not show the merge line note when Needs you already includes the ticket',
+  )
+})
+
+test('a mix of a claimed and an unclaimed merge line question is counted once per entry on the board and only uncarded entries in the list', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Claimed merge ticket',
+          stage: 'checking',
+          status: 'needs-you-fix',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+        mergeLineEntry({
+          issue: 'BB-1',
+          repository: 'alpha',
+          pr: 11,
+          place: 2,
+          status: 'waiting',
+        }),
+      ],
+    }),
+    [
+      questionRow({ number: 2, issue: 'AA-1', text: 'Claimed question?' }),
+      questionRow({ number: 3, issue: 'BB-1', text: 'Unclaimed merge question?' }),
+    ],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 2)
+  assert.equal(model.mergeLineNeedsCount, 2)
+  assert.equal(model.mergeLineListNeedsCount, 1)
+  const merging = model.columns.find((column) => column.key === 'merging')
+  assert.deepEqual(merging.tickets.map((item) => item.key), ['AA-1', 'BB-1'])
+  const needsYou = model.columns.find((column) => column.key === 'needs-you')
+  assert.equal(needsYou.count, 0)
+
+  const boardPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  resizePanelWidth(boardPanel, 700)
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  for (const [label, content] of [
+    ['board', boardPanel.dom.content],
+    ['wide', wide.dom.content],
+  ]) {
+    const columns = boardColumns(content)
+    const needsColumn = columns.find((column) => column.getAttribute('data-column') === 'needs-you')
+    assert.ok(needsColumn, `${label} Needs you column`)
+    assert.equal(cardsIn(needsColumn).length, 0, `${label} Needs you column is empty`)
+    const badge = elements(needsColumn).find((node) => hasClass(node, 'count-badge'))
+    assert.ok(badge, `${label} Needs you badge`)
+    assert.equal(badge.textContent, '0', `${label} badge counts cards`)
+    const mergingColumn = columns.find((column) => column.getAttribute('data-column') === 'merging')
+    assert.equal(
+      cardsIn(mergingColumn).filter((card) =>
+        ['AA-1', 'BB-1'].includes(card.getAttribute('data-ticket-key')),
+      ).length,
+      2,
+      `${label} both merge line cards sit in Merging`,
+    )
+    const countNote = elements(content).find((node) => hasClass(node, 'owner-needs-count'))
+    assert.ok(countNote, `${label} count note`)
+    assert.equal(countNote.textContent, '2 tickets and questions need you', label)
+    const mergeNote = elements(content).find((node) =>
+      hasClass(node, 'merge-line-question-note'),
+    )
+    assert.ok(mergeNote, `${label} merge line question note`)
+    assert.equal(mergeNote.textContent, '2 of these are shown in the merge line.', label)
+  }
+
+  const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const needsSection = elements(list.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.ok(needsSection, 'list Needs you section')
+  const listCards = cardsIn(needsSection)
+  assert.deepEqual(
+    listCards.map((card) => card.getAttribute('data-ticket-key')),
+    ['AA-1'],
+    'list Needs you holds only the claimed ticket',
+  )
+  assert.match(listCards[0].textContent, /Claimed question\?/)
+  const listBadge = elements(needsSection).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(listBadge, 'list Needs you badge')
+  assert.equal(listBadge.textContent, '1', 'list badge counts the one Needs you card')
+  const listCountNote = elements(needsSection).find((node) => hasClass(node, 'owner-needs-count'))
+  assert.ok(listCountNote, 'list count note')
+  assert.equal(listCountNote.textContent, '2 tickets and questions need you')
+  const listMergeNote = elements(list.dom.content).find((node) =>
+    hasClass(node, 'merge-line-question-note'),
+  )
+  assert.ok(listMergeNote, 'list merge line question note')
+  assert.equal(listMergeNote.textContent, '1 of these is shown in the merge line.')
+  const lineCards = mergeLineCards(mergeLineSection(list.dom.content))
+  const unclaimedLineCard = lineCards.find(
+    (card) => card.getAttribute('data-ticket-key') === 'BB-1',
+  )
+  assert.ok(unclaimedLineCard, 'unclaimed merge line entry card')
+  assert.match(unclaimedLineCard.textContent, /Unclaimed merge question\?/)
+})
+
 function finishedQuestionSnapshot(overrides = {}, questions = []) {
   return withOwnerQuestions(
     baseSnapshot({
