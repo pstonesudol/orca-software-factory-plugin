@@ -1007,6 +1007,19 @@
       body.stale-data .approve .approve-sending {
         color: var(--sf-muted);
       }
+      .batch-offer,
+      .batch-discovery {
+        margin: 0 0 6px;
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+      }
+      .batch-offer-text {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
       .batch-entry-bar {
         margin: 0 0 6px;
         display: flex;
@@ -5389,6 +5402,22 @@
           return approveResultMessage(known, null)
         }
 
+        function batchRaiseLeftBehindNoticesFromRecord(record) {
+          if (!approveIsObject(record) || !Array.isArray(record.entries)) return false
+          var raised = false
+          record.entries.forEach(function (row) {
+            if (!approveIsObject(row) || !approveIsText(row.issue)) return
+            if (row.word !== 'label-left-behind') return
+            if (approveLeftBehindDismissed[row.issue] === true) return
+            approveLeftBehindNotices[row.issue] = {
+              key: row.issue,
+              text: batchResultText('label-left-behind'),
+            }
+            raised = true
+          })
+          return raised
+        }
+
         function batchResultCounts(entries) {
           var list = Array.isArray(entries) ? entries : []
           var counts = { approved: 0, changed: 0, failed: 0 }
@@ -5890,6 +5919,7 @@
           var running = record.running === true || record.state === 'running'
           batchPollError = null
           batchPollFailures = 0
+          batchRaiseLeftBehindNoticesFromRecord(record)
           if (running) {
             batchFlow = 'sending'
             if (batchOpen && currentSnapshot !== null) renderCurrentSnapshot()
@@ -5902,17 +5932,6 @@
           batchNotes = []
           batchResultEntries = batchSetResultEntries(record)
           batchSelection = []
-          batchResultEntries.forEach(function (entry) {
-            if (
-              entry.word === 'label-left-behind' &&
-              approveLeftBehindDismissed[entry.issue] !== true
-            ) {
-              approveLeftBehindNotices[entry.issue] = {
-                key: entry.issue,
-                text: batchResultText('label-left-behind'),
-              }
-            }
-          })
           var summary = batchSummaryText(batchResultCounts(batchResultEntries))
           announceSession(summary)
           if (batchOpen) {
@@ -6129,6 +6148,7 @@
             return
           }
           batchSentEntries = sent
+          batchOfferedGroup = null
           batchStartedHere = true
           batchNotes = []
           batchRefusal = null
@@ -6228,6 +6248,8 @@
           var hasSavedGroup =
             batchFlow === 'sending' ||
             batchFlow === 'result' ||
+            (approveIsObject(batchOfferedGroup) &&
+              approveIsObject(batchOfferedGroup.record)) ||
             (approveIsObject(batchLastRecord) &&
               approveIsText(batchLastRecord.confirmationId) &&
               (batchLastRecord.running === true ||
@@ -6259,8 +6281,9 @@
           button.type = 'button'
           button.setAttribute('data-focus-id', 'batch-entry')
           markFocusControl(button, 'button')
+          var showOffered = candidates.length < 2
           var openAction = function () {
-            openBatchView()
+            openBatchView(showOffered)
           }
           button.addEventListener('click', function (event) {
             if (event && event.repeat === true) return
@@ -6631,12 +6654,59 @@
           return bar
         }
 
+        function batchOfferedGroupOnScreen() {
+          if (!batchOpen || settingsOpen || selectedKey !== null) return false
+          if (batchFlow !== 'sending' && batchFlow !== 'result') return false
+          if (!approveIsObject(batchOfferedGroup)) return false
+          return batchLastConfirmationId === batchOfferedGroup.confirmationId
+        }
+
+        function renderBatchOfferNotice() {
+          if (!approveIsObject(batchOfferedGroup)) return null
+          if (!approveIsObject(batchOfferedGroup.record)) return null
+          if (batchOfferedGroupOnScreen()) return null
+          var running = batchOfferedGroup.running === true
+          var bar = el('div', 'batch-offer')
+          bar.setAttribute('role', 'status')
+          bar.appendChild(
+            el(
+              'p',
+              'batch-offer-text',
+              running
+                ? 'An approval group is running in the factory.'
+                : 'The last approval result is still available.',
+            ),
+          )
+          var open = el(
+            'button',
+            'batch-offer-open',
+            'View last approval result',
+          )
+          open.type = 'button'
+          open.setAttribute('data-focus-id', 'batch-offer-open')
+          markFocusControl(open, 'button')
+          var openAction = function () {
+            batchOpenOfferedGroup()
+          }
+          open.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            openAction()
+          })
+          open.addEventListener('keydown', function (event) {
+            batchControlKeydown(event, openAction)
+          })
+          bar.appendChild(open)
+          return bar
+        }
+
         function renderBatchPage(target, snapshot, freshness) {
           batchReconcileSelection(snapshot)
           var page = el('div', 'batch-page')
           page.setAttribute('data-batch-view', '')
           var discoveryNotice = renderBatchDiscoveryNotice()
           if (discoveryNotice) page.appendChild(discoveryNotice)
+          var offerNotice = renderBatchOfferNotice()
+          if (offerNotice) page.appendChild(offerNotice)
           var header = el('div', 'batch-header')
           var back = el('button', 'back-button batch-back', 'Back')
           back.type = 'button'
@@ -6726,10 +6796,106 @@
           pendingFocusInfo = null
         }
 
-        function openBatchView() {
+        function batchGroupIsRunning(result) {
+          return (
+            approveIsObject(result) &&
+            (result.state === 'running' || result.running === true)
+          )
+        }
+
+        function batchRerenderAfterDiscovery() {
+          if (currentSnapshot !== null) {
+            renderCurrentSnapshot()
+            return
+          }
+          renderNotices(currentFreshness, currentModel || null)
+          if (settingsOpen) renderSettingsView()
+        }
+
+        function batchRememberOfferedGroup(result) {
+          batchOfferedGroup = {
+            confirmationId: result.confirmationId,
+            running: batchGroupIsRunning(result),
+            record: result,
+          }
+        }
+
+        function batchAdoptGroup(result) {
+          if (!approveIsObject(result) || !approveIsText(result.confirmationId)) return
+          var running = batchGroupIsRunning(result)
+          batchOfferedGroup = null
+          batchDiscoveryFailed = false
+          batchDiscoveryError = null
+          batchStartedHere = false
+          batchLastConfirmationId = result.confirmationId
+          batchLastRecord = result
+          batchRefusal = null
+          batchNotes = []
+          batchConfirmReadyAt = 0
+          batchConfirmTimerFired = false
+          batchConfirmNode = null
+          batchClearConfirmTimer()
+          batchPollError = null
+          batchPollFailures = 0
+          if (running) {
+            batchFlow = 'sending'
+            batchStopPoll()
+            batchSentEntries = []
+            batchResultEntries = []
+            var recordEntries = Array.isArray(result.entries) ? result.entries : []
+            recordEntries.forEach(function (row) {
+              if (!approveIsObject(row) || !approveIsText(row.issue)) return
+              batchSentEntries.push({
+                issue: row.issue,
+                head: null,
+                title: null,
+                repository: '',
+              })
+            })
+            pendingFocus = 'batch-heading'
+            pendingFocusInfo = null
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+            batchPollRead()
+            return
+          }
+          batchStopPoll()
+          batchFlow = 'result'
+          batchSentEntries = []
+          batchResultEntries = batchSetResultEntries(result)
+          pendingFocus = 'batch-result-heading'
+          pendingFocusInfo = null
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
+        function batchOpenOfferedGroup() {
+          var offered = batchOfferedGroup
+          if (!approveIsObject(offered) || !approveIsObject(offered.record)) return
+          if (settingsOpen) closeSettingsPage()
+          if (selectedKey !== null) {
+            discardTicketReads()
+            selectedKey = null
+            selectedFocusId = null
+            selectedFocusInfo = null
+          }
+          batchOpen = true
+          batchLastSeenSnapshot = currentSnapshot
+          batchAdoptGroup(offered.record)
+          if (currentSnapshot === null) batchRerenderAfterDiscovery()
+        }
+
+        function openBatchView(showOffered) {
           if (batchOpen) return
           batchOpen = true
           batchLastSeenSnapshot = currentSnapshot
+          if (
+            showOffered === true &&
+            approveIsObject(batchOfferedGroup) &&
+            approveIsObject(batchOfferedGroup.record)
+          ) {
+            var offered = batchOfferedGroup
+            batchAdoptGroup(offered.record)
+            return
+          }
           if (batchFlow === 'sending' || batchFlow === 'result') {
             if (batchFlow === 'sending') {
               if (batchPollTimer === null) batchPollRead()
@@ -6773,6 +6939,7 @@
           pendingFocus = 'batch-entry'
           pendingFocusInfo = null
           if (currentSnapshot !== null) renderCurrentSnapshot()
+          if (batchDiscoveryFailed === true) batchDiscoverLastGroup(true)
         }
 
         function batchDiscoverLastGroup(force) {
@@ -6813,7 +6980,7 @@
                 var hadError = batchDiscoveryFailed === true || batchDiscoveryError !== null
                 batchDiscoveryFailed = false
                 batchDiscoveryError = null
-                if (hadError && currentSnapshot !== null) renderCurrentSnapshot()
+                if (hadError) batchRerenderAfterDiscovery()
                 return
               }
               if (result.state !== 'running' && result.state !== 'done') {
@@ -6824,57 +6991,32 @@
                 fail()
                 return
               }
-              if (batchOpen || batchFlow === 'sending' || batchFlow === 'result') {
-                batchDiscoveryFailed = false
-                batchDiscoveryError = null
-                if (currentSnapshot !== null) renderCurrentSnapshot()
-                return
-              }
               batchDiscoveryFailed = false
               batchDiscoveryError = null
-              batchStartedHere = false
-              batchLastConfirmationId = result.confirmationId
-              batchLastRecord = result
-              batchOpen = true
-              batchLastSeenSnapshot = currentSnapshot
-              if (result.state === 'running' || result.running === true) {
-                batchFlow = 'sending'
-                batchPollError = null
-                batchPollFailures = 0
-                batchSentEntries = []
-                var recordEntries = Array.isArray(result.entries) ? result.entries : []
-                recordEntries.forEach(function (row) {
-                  if (!approveIsObject(row) || !approveIsText(row.issue)) return
-                  batchSentEntries.push({
-                    issue: row.issue,
-                    head: null,
-                    title: null,
-                    repository: '',
-                  })
-                })
-                pendingFocus = 'batch-heading'
-                pendingFocusInfo = null
-                if (currentSnapshot !== null) renderCurrentSnapshot()
-                batchPollRead()
+              var raisedNotice = batchRaiseLeftBehindNoticesFromRecord(result)
+              var onScreen =
+                batchOpen &&
+                !settingsOpen &&
+                selectedKey === null &&
+                (batchFlow === 'sending' || batchFlow === 'result') &&
+                batchLastConfirmationId === result.confirmationId
+              if (onScreen) {
+                if (!batchGroupIsRunning(result) && batchFlow === 'sending') {
+                  batchApplyProgress(result)
+                  return
+                }
+                if (raisedNotice) batchRerenderAfterDiscovery()
                 return
               }
-              batchFlow = 'result'
-              batchResultEntries = batchSetResultEntries(result)
-              batchSelection = []
-              batchResultEntries.forEach(function (entry) {
-                if (
-                  entry.word === 'label-left-behind' &&
-                  approveLeftBehindDismissed[entry.issue] !== true
-                ) {
-                  approveLeftBehindNotices[entry.issue] = {
-                    key: entry.issue,
-                    text: batchResultText('label-left-behind'),
-                  }
-                }
-              })
-              pendingFocus = 'batch-result-heading'
-              pendingFocusInfo = null
-              if (currentSnapshot !== null) renderCurrentSnapshot()
+              var closedMain = !batchOpen && !settingsOpen && selectedKey === null
+              if (closedMain) {
+                batchOpen = true
+                batchLastSeenSnapshot = currentSnapshot
+                batchAdoptGroup(result)
+                return
+              }
+              batchRememberOfferedGroup(result)
+              batchRerenderAfterDiscovery()
             })
             .catch(function () {
               fail()
@@ -7709,6 +7851,10 @@
           heading.setAttribute('data-focus-id', 'settings-heading')
           headerRow.appendChild(heading)
           page.appendChild(headerRow)
+          var settingsBatchOffer = renderBatchOfferNotice()
+          if (settingsBatchOffer) page.appendChild(settingsBatchOffer)
+          var settingsBatchDiscovery = renderBatchDiscoveryNotice()
+          if (settingsBatchDiscovery) page.appendChild(settingsBatchDiscovery)
 
           if (settingsNotice && settingsIsText(settingsNotice.text)) {
             var notice = el('p', 'settings-message', settingsNotice.text)
@@ -8035,6 +8181,7 @@
           if (openSettingsButton && typeof openSettingsButton.focus === 'function') {
             openSettingsButton.focus()
           }
+          if (batchDiscoveryFailed === true) batchDiscoverLastGroup(true)
         }
 
         function applySettingsReadAnswer(result) {
@@ -8447,6 +8594,7 @@
         var approveConfirmNode = null
         var approveDemoOpened = false
         var batchOpen = false
+        var batchOfferedGroup = null
         var batchFlow = 'selecting'
         var batchSelection = []
         var batchReads = {}
@@ -10103,6 +10251,7 @@
               : focusInfoFromFocusId(pendingFocus)
           openGroupForKey(key)
           if (currentSnapshot !== null) renderCurrentSnapshot()
+          if (batchDiscoveryFailed === true) batchDiscoverLastGroup(true)
         }
 
         function focusCardOf(node) {
@@ -10642,6 +10791,10 @@
                   ? 'Back to the board'
                   : 'Back to the list'
               detailsView.appendChild(renderBackButton(selectedTicket.key, backLabel))
+              var detailsOffer = renderBatchOfferNotice()
+              if (detailsOffer) detailsView.appendChild(detailsOffer)
+              var detailsDiscovery = renderBatchDiscoveryNotice()
+              if (detailsDiscovery) detailsView.appendChild(detailsDiscovery)
               detailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
               content.appendChild(detailsView)
             } else {
@@ -10654,6 +10807,10 @@
                   batchOpen ? 'Back to Approve several' : 'Back to the board',
                 ),
               )
+              var wideOffer = renderBatchOfferNotice()
+              if (wideOffer) wideDetailsView.appendChild(wideOffer)
+              var wideDiscovery = renderBatchDiscoveryNotice()
+              if (wideDiscovery) wideDetailsView.appendChild(wideDiscovery)
               wideDetailsView.appendChild(renderDetails(selectedTicket, prAllowedHosts, snapshot))
               layout.appendChild(wideDetailsView)
               content.appendChild(layout)
@@ -10673,6 +10830,8 @@
             renderNav(content, model, stale)
             var batchDiscoveryPanel = renderBatchDiscoveryNotice()
             if (batchDiscoveryPanel) content.appendChild(batchDiscoveryPanel)
+            var batchOfferPanel = renderBatchOfferNotice()
+            if (batchOfferPanel) content.appendChild(batchOfferPanel)
             var batchEntryPanel = renderBatchEntry(snapshot)
             if (batchEntryPanel) content.appendChild(batchEntryPanel)
             if (panelViewMode() === 'board') {
@@ -10706,6 +10865,8 @@
             renderNav(content, model, stale)
             var batchDiscoveryWide = renderBatchDiscoveryNotice()
             if (batchDiscoveryWide) content.appendChild(batchDiscoveryWide)
+            var batchOfferWide = renderBatchOfferNotice()
+            if (batchOfferWide) content.appendChild(batchOfferWide)
             var batchEntryWide = renderBatchEntry(snapshot)
             if (batchEntryWide) content.appendChild(batchEntryWide)
             var layout = el('div', 'wide-layout')
@@ -12422,6 +12583,7 @@
 
         function demoPrepareBatchState(stateName) {
           batchOpen = true
+          batchOfferedGroup = null
           batchFlow = 'selecting'
           batchSelection = []
           batchNotes = []
