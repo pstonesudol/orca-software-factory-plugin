@@ -335,7 +335,8 @@
       }
       button:focus-visible,
       select:focus-visible,
-      summary:focus-visible {
+      summary:focus-visible,
+      .board:focus-visible {
         outline: 2px solid var(--sf-text);
         outline-offset: 2px;
       }
@@ -738,7 +739,7 @@
         grid-auto-columns: minmax(220px, 1fr);
         gap: 8px;
         overflow-x: auto;
-        align-items: start;
+        align-items: stretch;
         min-width: 0;
       }
       .board-column {
@@ -748,22 +749,6 @@
         border-radius: var(--sf-radius);
         background: var(--sf-bg);
         color: var(--sf-text);
-      }
-      .board-column-empty {
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        padding: 6px 2px;
-      }
-      .board-column-empty .column-heading-row {
-        flex-direction: column;
-        align-items: center;
-        gap: 4px;
-        margin: 0;
-        writing-mode: vertical-rl;
-      }
-      .board-column-empty .count-badge {
-        writing-mode: vertical-rl;
       }
       .column-heading-row {
         display: flex;
@@ -9500,10 +9485,18 @@
           return wrap
         }
 
-        function renderQuestionNotes(target, model, mergeLineNeedsCount) {
-          if (!model || model.ownerNeedsPresent !== true) return
+        function renderQuestionNotes(target, model, mergeLineNeedsCount, options) {
+          if (!model || model.ownerNeedsPresent !== true) return null
+          var hideZeroCount = !!(options && options.hideZeroCount)
           var box = el('div', 'question-notes')
-          if (model.ownerNeedsKnown !== false) {
+          if (
+            model.ownerNeedsKnown !== false &&
+            !(
+              hideZeroCount &&
+              model.ownerNeedsCount === 0 &&
+              model.questionsState === 'ok'
+            )
+          ) {
             var countText =
               (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
               String(model.ownerNeedsCount) +
@@ -9558,7 +9551,11 @@
               ),
             )
           }
-          if (box.childNodes.length > 0) target.appendChild(box)
+          if (box.childNodes.length > 0) {
+            target.appendChild(box)
+            return box
+          }
+          return null
         }
 
         function nowMs() {
@@ -10595,36 +10592,34 @@
             target.appendChild(ownerQueueUnavailable)
           }
 
+          var claimsUnreadable = model.claimsReadable === false
+          var ownerQueueUnreadable = model.ownerQueueReadable === false
+          function columnHasUnreadSource(key) {
+            if (key === 'needs-you') return claimsUnreadable || ownerQueueUnreadable
+            return claimsUnreadable
+          }
+
           var onlyMergingColumn = model.ticketsUnavailable === true
           var board = el('div', 'board')
           board.setAttribute('role', 'region')
           board.setAttribute('aria-label', 'Factory board')
+          board.setAttribute('tabindex', '0')
+          board.setAttribute('data-focus-id', 'board|factory')
           var mergeColumnMessage = mergeLineMessage(model.mergeLine)
-          var hasMergeMessage = !!(mergeColumnMessage && isText(mergeColumnMessage.text))
           var visibleColumns = model.columns.filter(function (column) {
             if (onlyMergingColumn && column.key !== 'merging') return false
             if (column.key === 'other' && column.count === 0) return false
             return true
           })
-          var columnTemplate = visibleColumns
-            .map(function (column) {
-              var empty =
-                column.count === 0 &&
-                !(column.key === 'merging' && hasMergeMessage)
-              return empty ? '40px' : 'minmax(220px, 1fr)'
-            })
-            .join(' ')
-          board.style.setProperty('grid-template-columns', columnTemplate)
-          var deferredNotes = null
           visibleColumns.forEach(function (column) {
-            var isEmptyColumn =
-              column.count === 0 && !(column.key === 'merging' && hasMergeMessage)
+            var isNeedsYou = column.key === 'needs-you'
+            var isMerging = column.key === 'merging'
+            var hasMergeMessage =
+              isMerging && !!(mergeColumnMessage && isText(mergeColumnMessage.text))
+            var sourceUnreadable = columnHasUnreadSource(column.key)
             var section = el(
               'section',
-              'board-column board-column-' +
-                column.key +
-                (isEmptyColumn ? ' board-column-empty' : '') +
-                (stale ? ' muted' : ''),
+              'board-column board-column-' + column.key + (stale ? ' muted' : ''),
             )
             section.setAttribute('data-column', column.key)
             var headingRow = el('div', 'column-heading-row')
@@ -10635,7 +10630,7 @@
             headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
-            if (column.key === 'merging') {
+            if (isMerging && column.count > 0) {
               section.appendChild(
                 el(
                   'p',
@@ -10644,17 +10639,13 @@
                 ),
               )
             }
-            if (column.key === 'needs-you') {
-              if (isEmptyColumn) {
-                if (model.ownerNeedsPresent === true) {
-                  deferredNotes = el('div', 'board-notes')
-                  renderQuestionNotes(deferredNotes, model, model.mergeLineNeedsCount)
-                }
-              } else {
-                renderQuestionNotes(section, model, model.mergeLineNeedsCount)
-              }
+            var questionNotes = null
+            if (isNeedsYou) {
+              questionNotes = renderQuestionNotes(section, model, model.mergeLineNeedsCount, {
+                hideZeroCount: true,
+              })
             }
-            if (column.key === 'merging' && hasMergeMessage) {
+            if (isMerging && hasMergeMessage) {
               var columnNoteClass =
                 mergeColumnMessage.tone === 'unknown'
                   ? 'column-note merge-line-unknown'
@@ -10671,10 +10662,13 @@
                 ),
               )
             }
+            var hasNotes = !!(questionNotes && questionNotes.childNodes.length > 0)
+            if (column.count === 0 && !hasMergeMessage && !hasNotes && !sourceUnreadable) {
+              section.appendChild(el('p', 'column-empty muted small', 'Nothing here right now'))
+            }
             board.appendChild(section)
           })
           target.appendChild(board)
-          if (deferredNotes && deferredNotes.childNodes.length > 0) target.appendChild(deferredNotes)
           renderOwnerQueueUnshownNote(target, model)
           renderOwnerQueueHiddenNote(target, model)
           if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
@@ -11357,6 +11351,15 @@
 
         function focusInfoFromFocusId(focusId) {
           if (!isText(focusId)) return null
+          if (focusId === 'board|factory') {
+            return {
+              id: focusId,
+              kind: 'region',
+              key: 'factory',
+              repository: '',
+              pr: '',
+            }
+          }
           var mergePrefixes = [
             ['merge-title|', 'title'],
             ['merge-ticket|', 'ticket'],
@@ -11737,7 +11740,8 @@
               info.kind === 'summary' ||
               info.kind === 'title' ||
               info.kind === 'ticket' ||
-              info.kind === 'pr')
+              info.kind === 'pr' ||
+              info.kind === 'region')
           ) {
             var headingTarget = firstHeadingFocusTarget(root)
             if (headingTarget) return headingTarget
@@ -13052,6 +13056,26 @@
             idle.questions = []
             idle.ownerNeeds = demoOwnerNeedsFor(idle)
             return idle
+          }
+          if (state === 'board-some-empty') {
+            var someEmpty = demoSnapshotClone()
+            someEmpty.claims = someEmpty.claims.filter(function (claim) {
+              return claim.issue === 'ZZ-101' || claim.issue === 'ZZ-104'
+            })
+            someEmpty.ownerQueue = []
+            someEmpty.questions = []
+            someEmpty.mergeLine = [
+              {
+                place: 1,
+                status: 'merging',
+                issue: 'ZZ-109',
+                repository: 'example-app',
+                pr: 48,
+                waitingSince: '2026-01-15T09:40:00Z',
+              },
+            ]
+            someEmpty.ownerNeeds = demoOwnerNeedsFor(someEmpty)
+            return someEmpty
           }
           if (state === 'unknown-stage') {
             var unknownStage = demoSnapshotClone()
