@@ -5,6 +5,7 @@ import { openTicketWorkspace } from './open-workspace.mjs'
 import { runOpenCard } from './open-card.mjs'
 import { runOpenTab } from './open-tab.mjs'
 import { ownerNeedsFor } from './owner-needs.mjs'
+import { batchProgressAnswer, validateBatchInput } from './batch-approve.mjs'
 import { botId as checkedBotId } from './shape.mjs'
 import { runOwnerApprove } from './run-approve.mjs'
 import { runTicketDetail } from './run-detail.mjs'
@@ -106,7 +107,10 @@ export default function activate(orca, deps = {}) {
     reason: null,
     lastGood: null,
   }
-  let rememberedApprovalRead = null
+  const rememberedApprovalRead = new Map()
+  const acceptedBatchIds = []
+  const acceptedBatchIdSet = new Set()
+  let lastBatchRecord = null
   let rememberedSettings = null
   let settingsReadInFlight = null
   let inFlight = null
@@ -118,6 +122,8 @@ export default function activate(orca, deps = {}) {
   let remoteInFlight = null
   let shutDown = false
   const remoteAbort = typeof AbortController === 'function' ? new AbortController() : null
+  approvalRunning = false
+  approvalAbortController = null
   changeRunning = false
   changeAbortController = null
   shutdownActive = () => {
@@ -212,6 +218,7 @@ export default function activate(orca, deps = {}) {
       } else {
         state.shaped = null
       }
+      pruneRememberedApprovalReads()
 
       const payload = buildPayload()
 
@@ -270,6 +277,19 @@ export default function activate(orca, deps = {}) {
       return state.lastGood.shaped
     }
     return state.shaped ?? (state.lastGood ? state.lastGood.shaped : null)
+  }
+
+  function pruneRememberedApprovalReads() {
+    if (rememberedApprovalRead.size === 0) return
+    const snapshot = state.state === 'ok' && state.shaped ? state.shaped : snapshotForClaims()
+    if (!snapshot || !Array.isArray(snapshot.claims)) return
+    const live = new Set()
+    for (const claim of snapshot.claims) {
+      if (claim && typeof claim.issue === 'string') live.add(claim.issue)
+    }
+    for (const issue of Array.from(rememberedApprovalRead.keys())) {
+      if (!live.has(issue)) rememberedApprovalRead.delete(issue)
+    }
   }
 
   function snapshotForQuestions() {
@@ -632,7 +652,7 @@ export default function activate(orca, deps = {}) {
       const forgeOk = !sourceFailed(detail, 'forge')
       const repository =
         typeof claim.repository === 'string' ? slug(claim.repository) : null
-      rememberedApprovalRead = {
+      rememberedApprovalRead.set(issue, {
         issue,
         repository,
         pullRequest:
@@ -647,7 +667,7 @@ export default function activate(orca, deps = {}) {
         headMatches:
           approval && typeof approval.headMatches === 'boolean' ? approval.headMatches : null,
         readAt: now(),
-      }
+      })
       const answer = remoteReviewAnswer('ok', issue, remote, forgeOk, approval, pullRequest)
       logSessions('review.remote.read', answer.state, startedAt)
       return answer
@@ -683,20 +703,7 @@ export default function activate(orca, deps = {}) {
     return 'unclear'
   }
 
-  function approvalGate(input) {
-    if (
-      !isPlainObject(input) ||
-      Object.keys(input).length !== 2 ||
-      !Object.prototype.hasOwnProperty.call(input, 'issue') ||
-      !Object.prototype.hasOwnProperty.call(input, 'head') ||
-      !validIssue(input.issue) ||
-      typeof input.head !== 'string' ||
-      !FULL_HEAD_PATTERN.test(input.head)
-    ) {
-      return { word: 'unavailable', issue: null }
-    }
-    const issue = input.issue
-    const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
+  function approvalGateFor(issue, head, remembered, snapshot) {
     if (!snapshot) {
       return { word: snapshotForClaims() ? 'stale' : 'unavailable', issue }
     }
@@ -718,7 +725,6 @@ export default function activate(orca, deps = {}) {
     const claims = findClaims(snapshot, issue)
     if (claims.length === 0) return { word: 'no-claim', issue }
     if (claims.length > 1) return { word: 'ambiguous', issue }
-    const remembered = rememberedApprovalRead
     if (!remembered || remembered.issue !== issue) {
       return { word: 'stale', issue }
     }
@@ -728,7 +734,7 @@ export default function activate(orca, deps = {}) {
     if (remembered.ready !== true || remembered.headMatches !== true) {
       return { word: 'not-ready', issue }
     }
-    if (remembered.headSha !== input.head) {
+    if (remembered.headSha !== head) {
       return { word: 'head-mismatch', issue }
     }
     if (
@@ -743,6 +749,23 @@ export default function activate(orca, deps = {}) {
     return { word: null, issue }
   }
 
+  function approvalGate(input) {
+    if (
+      !isPlainObject(input) ||
+      Object.keys(input).length !== 2 ||
+      !Object.prototype.hasOwnProperty.call(input, 'issue') ||
+      !Object.prototype.hasOwnProperty.call(input, 'head') ||
+      !validIssue(input.issue) ||
+      typeof input.head !== 'string' ||
+      !FULL_HEAD_PATTERN.test(input.head)
+    ) {
+      return { word: 'unavailable', issue: null }
+    }
+    const issue = input.issue
+    const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
+    return approvalGateFor(issue, input.head, rememberedApprovalRead.get(issue), snapshot)
+  }
+
   async function approveRun(input) {
     const startedAt = Date.now()
     let answer = approvalGate(input)
@@ -752,7 +775,7 @@ export default function activate(orca, deps = {}) {
       return { state: answer.word, issue: answer.issue }
     }
     const issue = input.issue
-    const remembered = rememberedApprovalRead
+    const remembered = rememberedApprovalRead.get(issue)
     approvalRunning = true
     const controller = typeof AbortController === 'function' ? new AbortController() : null
     if (controller) approvalAbortController = controller
@@ -777,6 +800,155 @@ export default function activate(orca, deps = {}) {
     const word = approveWordFor(result)
     logSessions('approve.run', word, startedAt)
     return { state: word, issue }
+  }
+
+  function batchMergeModeFor(snapshot, repository) {
+    if (typeof repository !== 'string' || repository.length === 0) return null
+    const repositories =
+      snapshot && Array.isArray(snapshot.repositories) ? snapshot.repositories : []
+    for (const repo of repositories) {
+      if (!repo || typeof repo !== 'object') continue
+      if (repo.slug !== repository) continue
+      return repo.mergeMode === 'auto' ||
+        repo.mergeMode === 'onApproval' ||
+        repo.mergeMode === 'never'
+        ? repo.mergeMode
+        : null
+    }
+    return null
+  }
+
+  function batchGate(input, snapshot) {
+    const items = []
+    for (let index = 0; index < input.entries.length; index += 1) {
+      const entry = input.entries[index]
+      const remembered = rememberedApprovalRead.get(entry.issue)
+      const gate = approvalGateFor(entry.issue, entry.head, remembered, snapshot)
+      let word = gate.word
+      let detail = null
+      if (word === null) {
+        const claim = findClaims(snapshot, entry.issue)[0]
+        const repository = typeof claim.repository === 'string' ? slug(claim.repository) : null
+        const mode = batchMergeModeFor(snapshot, repository)
+        if (mode === 'never') {
+          word = 'bot-merge-off'
+        } else if (mode !== 'auto' && mode !== 'onApproval') {
+          word = 'unavailable'
+        } else {
+          detail = {
+            issue: entry.issue,
+            head: entry.head,
+            pullRequest: remembered.pullRequest,
+            repository: remembered.repository,
+          }
+        }
+      }
+      items.push({ index, issue: entry.issue, word, detail })
+    }
+    return { items, details: items.filter((item) => item.detail !== null) }
+  }
+
+  function rememberBatchId(confirmationId) {
+    acceptedBatchIdSet.add(confirmationId)
+    acceptedBatchIds.push(confirmationId)
+    while (acceptedBatchIds.length > 200) {
+      const oldest = acceptedBatchIds.shift()
+      acceptedBatchIdSet.delete(oldest)
+    }
+  }
+
+  function startBatchGroup(record, sendable, run, controller) {
+    Promise.resolve().then(async () => {
+      try {
+        for (let position = 0; position < sendable.length; position += 1) {
+          if (shutDown) break
+          if (controller && controller.signal.aborted) break
+          const item = sendable[position].detail
+          let result
+          try {
+            const callDeps = {
+              ...deps,
+              issue: item.issue,
+              pullRequest: item.pullRequest,
+              head: item.head,
+              repository: item.repository,
+            }
+            if (controller) callDeps.signal = controller.signal
+            result = await run(callDeps)
+          } catch {
+            result = {
+              state: 'bad-output',
+              reason: 'spawn-failed',
+              shaped: null,
+              schemaVersion: null,
+            }
+          }
+          const word = approveWordFor(result)
+          record.entries[sendable[position].index].word = word
+          record.done += 1
+        }
+      } finally {
+        record.running = false
+        if (approvalAbortController === controller) {
+          approvalRunning = false
+          approvalAbortController = null
+        }
+      }
+    })
+  }
+
+  function approveBatchRun(input) {
+    const startedAt = Date.now()
+    function finish(answer, logWord) {
+      logSessions('approve.batch.run', logWord ?? answer.state, startedAt)
+      return answer
+    }
+    const checked = validateBatchInput(input)
+    if (!checked.ok) return finish({ state: 'bad-input', reason: checked.reason })
+    const confirmationId = checked.confirmationId
+    if (acceptedBatchIdSet.has(confirmationId)) return finish({ state: 'already-used' })
+    if (approvalRunning || (lastBatchRecord && lastBatchRecord.running)) {
+      return finish({ state: 'busy' })
+    }
+    const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
+    const gate = batchGate(checked, snapshot)
+    approvalRunning = true
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    if (controller) approvalAbortController = controller
+    rememberBatchId(confirmationId)
+    const record = {
+      confirmationId,
+      running: true,
+      total: gate.items.length,
+      done: gate.items.filter((item) => item.word !== null).length,
+      entries: gate.items.map((item) => ({ issue: item.issue, word: item.word })),
+    }
+    lastBatchRecord = record
+    const run = deps.runOwnerApprove ?? runOwnerApprove
+    startBatchGroup(record, gate.details, run, controller)
+    return finish({ state: 'started', confirmationId, total: record.total })
+  }
+
+  function approveBatchRead(input) {
+    const startedAt = Date.now()
+    let answer = { state: 'unknown' }
+    if (isPlainObject(input)) {
+      const keys = Object.keys(input)
+      if (keys.length === 0) {
+        if (lastBatchRecord) answer = batchProgressAnswer(lastBatchRecord)
+      } else if (
+        keys.length === 1 &&
+        keys[0] === 'confirmationId' &&
+        typeof input.confirmationId === 'string' &&
+        /^[A-Za-z0-9_-]{16,64}$/.test(input.confirmationId) &&
+        lastBatchRecord &&
+        lastBatchRecord.confirmationId === input.confirmationId
+      ) {
+        answer = batchProgressAnswer(lastBatchRecord)
+      }
+    }
+    logSessions('approve.batch.read', answer.state, startedAt)
+    return answer
   }
 
   async function openSession(input) {
@@ -1326,6 +1498,8 @@ export default function activate(orca, deps = {}) {
   orca.panels.handle('review.read', (input) => readReview(input))
   orca.panels.handle('review.remote.read', (input) => readReviewRemote(input))
   orca.panels.handle('approve.run', (input) => approveRun(input))
+  orca.panels.handle('approve.batch.run', (input) => approveBatchRun(input))
+  orca.panels.handle('approve.batch.read', (input) => approveBatchRead(input))
   orca.panels.handle('settings.read', (input) => readSettings(input))
   orca.panels.handle('settings.set', (input) => settingsSet(input))
   orca.panels.handle('pause.run', (input) => pauseRun(input))

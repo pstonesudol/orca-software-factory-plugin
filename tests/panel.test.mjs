@@ -336,6 +336,12 @@ async function startPanel(options = {}) {
                 requestOptions,
               )
             }
+            if (method === 'approve.batch.read') {
+              return withRequestTimeout(
+                sessionReply(options.approveBatchRead, args, { state: 'unknown' }),
+                requestOptions,
+              )
+            }
             if (method === 'settings.read') {
               settingsRequests.push({ method, args, options: requestOptions })
               return withRequestTimeout(
@@ -1932,7 +1938,9 @@ test('every status has a word, and mint and alert tones stay on owner and proble
         block.selector.includes(".status[data-state='error']") ||
         block.selector.includes(".review-word[data-state='danger']") ||
         block.selector.includes(".approve-message[data-state='danger']") ||
-        block.selector.includes(".settings-message[data-state='danger']"),
+        block.selector.includes(".settings-message[data-state='danger']") ||
+        block.selector.includes(".batch-result-word[data-group='failed']") ||
+        block.selector.includes('.batch-error'),
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
@@ -18379,4 +18387,29 @@ test('the waiting time sentence appears once under the Merging heading in the si
       `${view.name} shows the sentence once`,
     )
   }
+})
+
+test('README documents the four batch demo states, the twelve screenshot targets and the DEV-706 picture decision', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  for (const state of ['batch-select', 'batch-confirm', 'batch-confirm-long', 'batch-result']) {
+    assert.match(readme, new RegExp('`&state=' + state + '`'), state + ' demo state')
+    assert.match(readme, new RegExp('`' + state + '`'), state + ' demo description')
+  }
+  const targets = [
+    ['panel-batch-select', 'demo=1&width=320&state=batch-select'],
+    ['panel-batch-confirm', 'demo=1&width=320&state=batch-confirm'],
+    ['panel-batch-confirm-long', 'demo=1&width=320&state=batch-confirm-long'],
+    ['panel-batch-result', 'demo=1&width=320&state=batch-result'],
+    ['board-batch-select', 'demo=1&surface=editor&state=batch-select'],
+    ['board-batch-confirm', 'demo=1&surface=editor&state=batch-confirm'],
+  ]
+  for (const [name, query] of targets) {
+    const line = readme.split('\n').find((item) => item.startsWith('| `' + name + '` |'))
+    assert.ok(line, name + ' target row')
+    assert.match(line, new RegExp(query.replace(/&/g, '&')), name + ' target query')
+  }
+  assert.match(readme, /For DEV-706, the owner's decision replaces the general no-pictures rule for this change/)
+  assert.match(readme, /twelve demo pictures/)
+  assert.match(readme, /`approve\.batch\.run`/)
+  assert.match(readme, /`approve\.batch\.read`/)
 })
