@@ -1292,6 +1292,10 @@
         display: grid;
         gap: 5px;
       }
+      .details-questions .muted,
+      .details-questions .waiting {
+        color: var(--sf-card-muted);
+      }
       .details-questions-title {
         margin: 0;
         font-size: 12px;
@@ -2444,6 +2448,7 @@
             })
           })
 
+          var mergeLineQuestionCount = 0
           mergeEntries.forEach(function (entry, entryIndex) {
             if (shownEntryClaims[entryIndex]) return
             if (!vmIsText(entry.key) || attachedQuestionIssues[entry.key]) return
@@ -2453,6 +2458,7 @@
             entry.questions = rows.slice()
             entry.questionCount = entry.questions.length
             entry.kinds = ['Question']
+            mergeLineQuestionCount += 1
             attachedQuestionIssues[entry.key] = true
           })
 
@@ -2522,6 +2528,7 @@
             }
             buckets['needs-you'].push({
               key: 'Unknown',
+              keyUnknown: true,
               title: vmIsText(question.title) ? question.title : null,
               titleLabel: vmIsText(question.title) ? question.title : 'Question',
               titleMuted: !vmIsText(question.title),
@@ -2764,6 +2771,7 @@
             ownerNeedsAtLeast: ownerNeedsAtLeast,
             ownerNeedsKnown: ownerNeedsKnown,
             ownerNeedsPresent: ownerNeedsPresent,
+            mergeLineQuestionCount: mergeLineQuestionCount,
             questionsState: questionsState,
             questionsHidden: questionsHidden,
             filter: filter,
@@ -6581,7 +6589,7 @@
           'missing-command': 'Orca was not found',
           'timed-out': 'No answer in time',
           'not-listed': 'The card is no longer in this snapshot',
-          unsupported: 'Update the factory to use this',
+          unsupported: 'Opening cards needs a Mac',
           unavailable: 'Orca could not be asked to open the card',
         }
 
@@ -6616,6 +6624,7 @@
             if (currentSnapshot !== null) renderCurrentSnapshot()
             return
           }
+          delete cardOpenResults[key]
           cardOpenBusy[key] = true
           if (currentSnapshot !== null) renderCurrentSnapshot()
           function finish(word) {
@@ -6730,9 +6739,19 @@
               (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
               String(model.ownerNeedsCount) +
               (model.ownerNeedsCount === 1
-                ? ' ticket and question needs you'
+                ? ' ticket or question needs you'
                 : ' tickets and questions need you')
             box.appendChild(el('p', 'muted small owner-needs-count', countText))
+          }
+          if (model.mergeLineQuestionCount > 0) {
+            var mergeLineQuestionText =
+              String(model.mergeLineQuestionCount) +
+              (model.mergeLineQuestionCount === 1
+                ? ' question is shown in the merge line.'
+                : ' questions are shown in the merge line.')
+            box.appendChild(
+              el('p', 'muted small merge-line-question-note', mergeLineQuestionText),
+            )
           }
           if (model.questionsState === 'unsupported') {
             box.appendChild(
@@ -7105,7 +7124,7 @@
           }
 
           var top = el('div', 'card-top')
-          if (!ticket.titleMuted) {
+          if (!ticket.titleMuted && ticket.keyUnknown !== true) {
             top.appendChild(
               markFocusControl(
                 linkButton(
@@ -7133,11 +7152,13 @@
           var wordClass = 'status-word'
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
+          var statusWordTexts = []
           if (boardMergeLine) {
             mergeCardWords(
               ticket.mergeStatus,
               ticket.mergeLineUnmatched === true ? null : boardWordForTicket(ticket),
             ).forEach(function (item) {
+              statusWordTexts.push(item.text)
               top.appendChild(
                 approveMergeWordNode(
                   item.text,
@@ -7148,6 +7169,7 @@
             })
           } else {
             var cardWord = opts.board === true ? boardWordForTicket(ticket) : ticket.word
+            statusWordTexts.push(cardWord)
             top.appendChild(approveMergeWordNode(cardWord, wordClass, ticket))
           }
           if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
@@ -7155,6 +7177,7 @@
           }
           if (Array.isArray(ticket.kinds)) {
             ticket.kinds.forEach(function (kind) {
+              if (statusWordTexts.indexOf(kind) !== -1) return
               var kindClass =
                 kind === 'Approval'
                   ? 'approval-kind'
@@ -7320,6 +7343,17 @@
           var waiting = el('p', 'waiting', mergeWaitingText(entry.waitingSince, generatedAt))
           waiting.setAttribute('data-kind', 'so-far')
           top.appendChild(waiting)
+          if (Array.isArray(entry.kinds)) {
+            entry.kinds.forEach(function (kind) {
+              var kindClass =
+                kind === 'Approval'
+                  ? 'approval-kind'
+                  : kind === 'Question'
+                    ? 'question-kind'
+                    : 'owner-kind'
+              top.appendChild(el('span', 'needs-kind ' + kindClass, kind))
+            })
+          }
           card.appendChild(top)
           var questionSummary = renderQuestionSummary(entry, generatedAt)
           if (questionSummary) card.appendChild(questionSummary)

@@ -6217,7 +6217,9 @@ test('boards with unreadable claims still render question notes and readable que
     assert.match(page.dom.content.textContent, /Still waiting\?/)
     assert.match(page.dom.content.textContent, /Waiting question/)
     if (surface === 'panel') resizePanelWidth(page, 700)
-    const card = cardByKey(page.dom.content, 'Unknown')
+    const card = cardsIn(page.dom.content).find(
+      (node) => node.getAttribute('data-ticket-key') === 'Unknown',
+    )
     assert.ok(card)
     assert.ok(elements(card).some((node) => hasClass(node, 'question-open')))
     const section = elements(page.dom.content).find((node) =>
@@ -12017,6 +12019,109 @@ test('a question without a listed ticket makes one card per key and one card per
   )
 })
 
+test('question-only cards and unlinked question cards say Question once in every view', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'A real working ticket',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+    }),
+    [
+      questionRow({ number: 1, issue: 'ZZ-9', title: 'Unlisted card title', text: 'First unlisted text?' }),
+      questionRow({ number: 2, issue: null, title: 'No ticket card title', text: 'Unlinked card text?' }),
+    ],
+  )
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const surface of surfaces) {
+    const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+    if (surface.board) resizePanelWidth(panel, 700)
+    for (const key of ['ZZ-9', 'Unknown']) {
+      const cards = cardsIn(panel.dom.content).filter(
+        (card) => card.getAttribute('data-ticket-key') === key,
+      )
+      assert.equal(cards.length, 1, `${surface.name} ${key} has one card`)
+      const card = cards[0]
+      const label = `${surface.name} ${key}`
+      assert.equal(
+        (card.textContent.match(/Question/g) || []).length,
+        1,
+        `${label} whole card text says Question once`,
+      )
+      assert.deepEqual(
+        elements(card)
+          .filter((node) => hasClass(node, 'status-word'))
+          .map((node) => node.textContent),
+        ['Question'],
+        `${label} status word`,
+      )
+      assert.deepEqual(
+        elements(card)
+          .filter((node) => hasClass(node, 'needs-kind'))
+          .map((node) => node.textContent),
+        [],
+        `${label} kind chip is not repeated`,
+      )
+    }
+  }
+})
+
+test('a question with no ticket hides Unknown in its card text while keeping its card key', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'A real ticket',
+          stage: 'dev',
+          status: 'working',
+          needsOwner: false,
+          repository: 'alpha',
+        }),
+      ],
+    }),
+    [questionRow({ number: 3, issue: null, title: 'No ticket title', text: 'No ticket text?' })],
+  )
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const surface of surfaces) {
+    const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+    if (surface.board) resizePanelWidth(panel, 700)
+    const unlinkedCards = cardsIn(panel.dom.content).filter(
+      (card) => card.getAttribute('data-ticket-key') === 'Unknown',
+    )
+    assert.equal(unlinkedCards.length, 1, `${surface.name} one unlinked question card`)
+    const unlinkedCard = unlinkedCards[0]
+    assert.equal(
+      unlinkedCard.textContent.includes('Unknown'),
+      false,
+      `${surface.name} unlinked card text has no Unknown`,
+    )
+    assert.equal(unlinkedCard.getAttribute('data-ticket-key'), 'Unknown')
+    const realCard = cardsIn(panel.dom.content).find(
+      (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+    )
+    assert.ok(realCard, `${surface.name} real ticket card`)
+    const keyChip = elements(realCard).find(
+      (node) => hasClass(node, 'link') && node.textContent === 'AA-1',
+    )
+    assert.ok(keyChip, `${surface.name} real ticket card shows its key chip`)
+  }
+})
+
 test('a repository filter keeps the unfiltered count and says how many questions are hidden', async () => {
   const snapshot = withOwnerQuestions(
     baseSnapshot({
@@ -12139,6 +12244,17 @@ test('Needs you cards say Approval only when there is something to approve and u
   assert.deepEqual(kindsFor('DEC-1'), ['Needs the owner'])
   assert.deepEqual(kindsFor('Q-DEC'), ['Needs the owner'])
   assert.deepEqual(kindsFor('Q-APR'), ['Approval'])
+  for (const [key, text] of [
+    ['AP-1', 'Ready to approve'],
+    ['GAVE-1', 'Gave up'],
+    ['DEC-1', 'Decision claim'],
+    ['Q-DEC', 'Decision queue item'],
+    ['Q-APR', 'Approval queue item'],
+  ]) {
+    const cardText = cardByKey(panel.dom.content, key).textContent
+    assert.match(cardText, new RegExp(text), `${key} card text names its title`)
+    assert.match(cardText, new RegExp(key), `${key} card text names its key`)
+  }
   assert.doesNotMatch(cardByKey(panel.dom.content, 'GAVE-1').textContent, /Approval/)
   assert.doesNotMatch(cardByKey(panel.dom.content, 'Q-DEC').textContent, /Approval/)
 
@@ -12190,6 +12306,12 @@ test('Needs you cards show kind words, the oldest question, its waiting time and
     .filter((node) => hasClass(node, 'needs-kind'))
     .map((node) => node.textContent)
   assert.deepEqual(approvalKinds, ['Approval', 'Question'])
+  const approvalText = approvalCard.textContent
+  assert.match(approvalText, /Ticket waiting for approval and a question/)
+  assert.match(approvalText, /AA-1/)
+  assert.match(approvalText, /Approval/)
+  assert.match(approvalText, /Question/)
+  assert.match(approvalText, /Approval question\?/)
 
   const askedCard = cardByKey(panel.dom.content, 'AA-2')
   assert.ok(askedCard)
@@ -12198,6 +12320,9 @@ test('Needs you cards show kind words, the oldest question, its waiting time and
     .map((node) => node.textContent)
   assert.deepEqual(askedKinds, ['Question'])
   const cardText = askedCard.textContent
+  assert.match(cardText, /Ticket with three questions/)
+  assert.match(cardText, /AA-2/)
+  assert.match(cardText, /Question/)
   assert.match(cardText, /Oldest question\?/)
   assert.doesNotMatch(cardText, /Middle question\?/)
   assert.doesNotMatch(cardText, /Newest question\?/)
@@ -12344,7 +12469,7 @@ test('Open the card in Orca sends only the card reference and shows fixed answer
   press()
   assert.equal(await answer(), 'The card is no longer in this snapshot')
   press()
-  assert.equal(await answer(), 'Update the factory to use this')
+  assert.equal(await answer(), 'Opening cards needs a Mac')
   press()
   assert.equal(await answer(), 'Orca could not be asked to open the card')
   press()
@@ -12383,11 +12508,20 @@ test('a pending card open disables only that card, another card still opens, and
       questionRow({ number: 6, issue: 'AA-2', text: 'Second pending question?' }),
     ],
   )
-  const pending = { 5: deferred(), 6: deferred() }
+  const pending = { 5: [deferred(), deferred()], 6: deferred() }
+  const cardOpenCalls = { 5: 0, 6: 0 }
   const panel = await startPanel({
     payload: okPayload(snapshot),
     surface: 'editor',
-    cardOpen: (args) => pending[args.number].promise,
+    cardOpen: (args) => {
+      const entry = pending[args.number]
+      if (Array.isArray(entry)) {
+        const next = entry[cardOpenCalls[args.number]]
+        cardOpenCalls[args.number] += 1
+        return next.promise
+      }
+      return entry.promise
+    },
   })
   function openButtonFor(key) {
     const card = cardByKey(panel.dom.content, key)
@@ -12414,7 +12548,7 @@ test('a pending card open disables only that card, another card still opens, and
   assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), 'true')
   assert.equal(openButtonFor('AA-2').getAttribute('aria-disabled'), 'true')
 
-  pending[5].resolve({ state: 'sent' })
+  pending[5][0].resolve({ state: 'sent' })
   await flush()
   await flush()
   const firstAnswer = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
@@ -12427,6 +12561,25 @@ test('a pending card open disables only that card, another card still opens, and
   assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), null)
   assert.equal(openButtonFor('AA-2').disabled, false)
   assert.equal(openButtonFor('AA-2').getAttribute('aria-disabled'), 'true')
+
+  openButtonFor('AA-1').click()
+  await flush()
+  assert.equal(panel.cardOpenRequests.length, 3)
+  assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), 'true')
+  const clearedAnswer = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'question-answer'),
+  )
+  assert.equal(clearedAnswer, undefined, 'a second press clears the previous answer while pending')
+  pending[5][1].resolve({ state: 'refused' })
+  await flush()
+  await flush()
+  const repeatedAnswer = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'question-answer'),
+  )
+  assert.ok(repeatedAnswer)
+  assert.equal(repeatedAnswer.textContent, 'Orca refused to open the card')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Orca refused to open the card')
+  assert.equal(openButtonFor('AA-1').getAttribute('aria-disabled'), null)
 
   pending[6].resolve({ state: 'refused' })
   await flush()
@@ -12688,7 +12841,7 @@ test('a failed questions read never makes the status bar claim a smaller number'
   const panel = await startPanel({ payload: okPayload(snapshot), now })
   const note = elements(panel.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
   assert.ok(note)
-  assert.equal(note.textContent, 'at least 1 ticket and question needs you')
+  assert.equal(note.textContent, 'at least 1 ticket or question needs you')
 })
 
 test('demo question states and default questions render from the demo preview', async () => {
@@ -12699,7 +12852,7 @@ test('demo question states and default questions render from the demo preview', 
   assert.match(unreadable.dom.content.textContent, /Questions could not be read/)
   assert.match(
     unreadable.dom.content.textContent,
-    /at least \d+ (tickets and questions need|ticket and question needs) you/,
+    /at least \d+ (tickets and questions need|ticket or question needs) you/,
   )
   assert.match(unreadable.dom.content.textContent, /Could not read:.*Orca questions/)
 
@@ -12776,7 +12929,7 @@ test('a question on an owner queue entry without a claim attaches to that one ca
   const now = Date.parse('2026-02-01T12:00:00Z')
   assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
   const note = elements(wide.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
-  assert.equal(note.textContent, '1 ticket and question needs you')
+  assert.equal(note.textContent, '1 ticket or question needs you')
 })
 
 test('a question on a merge line entry without a claim attaches to the merging entry once', async () => {
@@ -12825,6 +12978,79 @@ test('a question on a merge line entry without a claim attaches to the merging e
   assert.match(lineCard.textContent, /Merging question\?/)
   const now = Date.parse('2026-02-01T12:00:00Z')
   assert.match(statusBarItemFor(okPayload(snapshot), now).text, /1 needs you/)
+})
+
+test('a merge line only question shows a Question chip in the list and board with the merge line note', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [
+      questionRow({
+        number: 2,
+        issue: 'AA-1',
+        title: 'Merge line card title',
+        text: 'Merge line card text?',
+      }),
+    ],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 1)
+  assert.equal(model.mergeLineQuestionCount, 1)
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const surface of surfaces) {
+    const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+    if (surface.board) resizePanelWidth(panel, 700)
+    const content = panel.dom.content
+    const label = surface.name
+    const cards = cardsIn(content).filter(
+      (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+    )
+    assert.equal(cards.length, 1, `${label} one merge line card`)
+    const cardText = cards[0].textContent
+    assert.match(cardText, /Merge line card title/, `${label} whole card text names the question title`)
+    assert.match(cardText, /Merge line card text\?/, `${label} whole card text shows the question text`)
+    assert.match(cardText, /Merging now/, `${label} whole card text shows the merge line word`)
+    assert.match(cardText, /Question/, `${label} whole card text shows the Question chip`)
+    assert.equal(
+      (cardText.match(/Question/g) || []).length,
+      1,
+      `${label} whole card text says Question once`,
+    )
+    assert.deepEqual(
+      elements(cards[0])
+        .filter((node) => hasClass(node, 'needs-kind'))
+        .map((node) => node.textContent),
+      ['Question'],
+      `${label} kind chip`,
+    )
+    const countNote = elements(content).find((node) => hasClass(node, 'owner-needs-count'))
+    assert.ok(countNote, `${label} count note`)
+    assert.equal(countNote.textContent, '1 ticket or question needs you', label)
+    const mergeNote = elements(content).find((node) =>
+      hasClass(node, 'merge-line-question-note'),
+    )
+    assert.ok(mergeNote, `${label} merge line question note`)
+    assert.equal(mergeNote.textContent, '1 question is shown in the merge line.', label)
+    const badge = elements(countNote.parentNode.parentNode).find((node) =>
+      hasClass(node, 'count-badge'),
+    )
+    assert.ok(badge, `${label} Needs you badge`)
+    assert.equal(badge.textContent, '0', `${label} badge counts cards`)
+  }
 })
 
 function finishedQuestionSnapshot(overrides = {}, questions = []) {
@@ -13384,8 +13610,8 @@ test('the Needs you note, status bar number and visible cards agree for a finish
   const list = await startPanel({ payload: okPayload(snapshot), now, surface: 'panel' })
   const listNote = elements(list.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
   assert.ok(listNote)
-  assert.equal(listNote.textContent, '1 ticket and question needs you')
-  assert.match(listNote.textContent, new RegExp(`^${Number(statusMatch[1])} ticket and question needs you$`))
+  assert.equal(listNote.textContent, '1 ticket or question needs you')
+  assert.match(listNote.textContent, new RegExp(`^${Number(statusMatch[1])} ticket or question needs you$`))
   const listNeeds = elements(list.dom.content).find(
     (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
   )
@@ -13407,7 +13633,7 @@ test('the Needs you note, status bar number and visible cards agree for a finish
     hasClass(node, 'owner-needs-count'),
   )
   assert.ok(boardNote)
-  assert.equal(boardNote.textContent, '1 ticket and question needs you')
+  assert.equal(boardNote.textContent, '1 ticket or question needs you')
   assert.equal(Number(statusMatch[1]), cardsIn(boardNeeds).length)
 
   const wide = await startPanel({ payload: okPayload(snapshot), now, surface: 'editor' })
@@ -13418,7 +13644,7 @@ test('the Needs you note, status bar number and visible cards agree for a finish
   assert.equal(cardsIn(wideNeeds).length, 1)
   assert.match(wideNeeds.textContent, /Still needed\?/)
   const wideNote = elements(wide.dom.content).find((node) => hasClass(node, 'owner-needs-count'))
-  assert.equal(wideNote.textContent, '1 ticket and question needs you')
+  assert.equal(wideNote.textContent, '1 ticket or question needs you')
   assert.equal(Number(statusMatch[1]), cardsIn(wideNeeds).length)
 })
 
@@ -13561,7 +13787,7 @@ test('table: every question is shown once and can be opened for every claim, que
                   hasClass(node, 'owner-needs-count'),
                 )
                 assert.ok(countNote, surfaceLabel)
-                assert.equal(countNote.textContent, '1 ticket and question needs you', surfaceLabel)
+                assert.equal(countNote.textContent, '1 ticket or question needs you', surfaceLabel)
                 continue
               }
               const initialCounts = questions.map(
