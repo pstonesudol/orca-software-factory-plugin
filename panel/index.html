@@ -1528,6 +1528,10 @@
         display: grid;
         gap: 5px;
       }
+      .details-questions .muted,
+      .details-questions .waiting {
+        color: var(--sf-card-muted);
+      }
       .details-questions-title {
         margin: 0;
         font-size: 12px;
@@ -2680,6 +2684,8 @@
             })
           })
 
+          var mergeLineNeedsCount = 0
+          var mergeLineListNeedsCount = 0
           mergeEntries.forEach(function (entry, entryIndex) {
             if (shownEntryClaims[entryIndex]) return
             if (!vmIsText(entry.key) || attachedQuestionIssues[entry.key]) return
@@ -2689,6 +2695,8 @@
             entry.questions = rows.slice()
             entry.questionCount = entry.questions.length
             entry.kinds = ['Question']
+            mergeLineNeedsCount += 1
+            mergeLineListNeedsCount += 1
             attachedQuestionIssues[entry.key] = true
           })
 
@@ -2758,6 +2766,7 @@
             }
             buckets['needs-you'].push({
               key: 'Unknown',
+              keyUnknown: true,
               title: vmIsText(question.title) ? question.title : null,
               titleLabel: vmIsText(question.title) ? question.title : 'Question',
               titleMuted: !vmIsText(question.title),
@@ -2877,6 +2886,15 @@
               var queueLineIndex = matchQueueOnlyEntry(ticket)
               if (queueLineIndex !== -1) queueEntryMatches[queueLineIndex] = ticket
             })
+          })
+          mergeEntries.forEach(function (entry, entryIndex) {
+            var matchedClaim = shownEntryClaims[entryIndex]
+            if (matchedClaim) {
+              if (matchedClaim.questionCount > 0) mergeLineNeedsCount += 1
+              return
+            }
+            var matchedQueue = queueEntryMatches[entryIndex] || null
+            if (matchedQueue && matchedQueue.questionCount > 0) mergeLineNeedsCount += 1
           })
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
@@ -3000,6 +3018,8 @@
             ownerNeedsAtLeast: ownerNeedsAtLeast,
             ownerNeedsKnown: ownerNeedsKnown,
             ownerNeedsPresent: ownerNeedsPresent,
+            mergeLineNeedsCount: mergeLineNeedsCount,
+            mergeLineListNeedsCount: mergeLineListNeedsCount,
             questionsState: questionsState,
             questionsHidden: questionsHidden,
             filter: filter,
@@ -4116,7 +4136,7 @@
                       ? remoteData.pullRequest.headSha
                       : null
                   if (isText(nextHead) && nextHead !== approveConfirmHead) {
-                    handleConfirmCommitMoved(key)
+                    handleConfirmCommitMoved(key, nextHead)
                     return
                   }
                 }
@@ -4264,6 +4284,10 @@
           'not-ready': true,
           unclear: true,
           unavailable: true,
+          'switch-off': true,
+          unsupported: true,
+          'wrong-stage': true,
+          'bot-merge-off': true,
         }
         var APPROVE_KNOWN_RESULT_WORDS = {
           approved: true,
@@ -4307,6 +4331,15 @@
             return true
           }
           return APPROVE_SHORT_LIVED_WORDS[word] === true
+        }
+
+        function approvePendingRecord(current, seq, head) {
+          if (approveIsObject(current)) return current
+          return { head: approveIsText(head) ? head : null, seq: seq }
+        }
+
+        function approvePendingMatches(pending, seq) {
+          return approveIsObject(pending) && pending.seq === seq
         }
 
         function approveReasonText(reason) {
@@ -4697,6 +4730,12 @@
           approveKey = key
           approveFlow = 'idle'
           approveNotice = null
+          if (approveIsObject(approvePending[key])) {
+            approveFlow = 'sending'
+            approveConfirmHead = approvePending[key].head
+            approveConfirmFactsData = null
+            approveNotice = null
+          }
         }
 
         function approveHeadFromAnswer(remoteAnswer) {
@@ -4817,9 +4856,21 @@
           if (!renderingSnapshot) renderCurrentSnapshot()
         }
 
-        function handleConfirmCommitMoved(key) {
+        function handleConfirmCommitMoved(key, nextHead) {
           if (approveKey !== key) return
           if (approveFlow !== 'confirming' && approveFlow !== 'sending') return
+          if (approveIsObject(approvePending[key])) {
+            approveClearTimer()
+            approveFlow = 'sending'
+            if (approveIsText(nextHead)) approveConfirmHead = nextHead
+            approveConfirmReadyAt = 0
+            approveConfirmTimerFired = false
+            approveConfirmFactsData = null
+            approveConfirmNode = null
+            approveNotice = null
+            refreshApproveView()
+            return
+          }
           approveClearTimer()
           approveFlow = 'idle'
           approveConfirmReadyAt = 0
@@ -4835,7 +4886,11 @@
           reloadTicketDetails(key)
         }
 
-        function handleApproveAnswer(result, issue, head) {
+        function handleApproveAnswer(result, issue, head, requestSeq) {
+          if (approveIsText(issue) && approvePendingMatches(approvePending[issue], requestSeq)) {
+            delete approvePending[issue]
+          }
+          var stillPending = approveIsText(issue) && approveIsObject(approvePending[issue])
           var word = approveIsObject(result) && approveIsText(result.state) ? result.state : 'unclear'
           var sentHead = approveIsText(head) ? head : null
           var open = selectedKey === issue && reviewKey === issue
@@ -4883,10 +4938,17 @@
           approveClearTimer()
           approveConfirmReadyAt = 0
           approveConfirmTimerFired = false
-          approveConfirmHead = null
           approveConfirmFactsData = null
           approveConfirmNode = null
-          approveFlow = 'idle'
+          if (stillPending) {
+            approveFlow = 'sending'
+            approveConfirmHead = approveIsText(approvePending[issue].head)
+              ? approvePending[issue].head
+              : null
+          } else {
+            approveConfirmHead = null
+            approveFlow = 'idle'
+          }
           if (word === 'label-left-behind') {
             pendingFocus = 'approve-message|' + issue
             pendingFocusInfo = null
@@ -4928,6 +4990,7 @@
           pendingFocus = 'approve-message|' + issue
           pendingFocusInfo = null
           if (
+            !stillPending &&
             (reloadWords.indexOf(word) !== -1 || isUnclear) &&
             reviewKey === issue
           ) {
@@ -4953,6 +5016,11 @@
               delete approveLastAnswers[issue]
             }
           }
+          var requestSeq = approveRequestSeq + 1
+          approveRequestSeq = requestSeq
+          if (approveIsText(issue)) {
+            approvePending[issue] = approvePendingRecord(approvePending[issue], requestSeq, head)
+          }
           var request
           try {
             if (
@@ -4968,20 +5036,20 @@
               { timeoutMs: 180000 },
             )
           } catch (error) {
-            handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+            handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head, requestSeq)
             return
           }
           Promise.resolve(request)
             .then(function (result) {
               if (!approveIsObject(result) || !approveIsText(result.state)) {
-                handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+                handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head, requestSeq)
                 return
               }
               if (approveIsText(result.issue) && result.issue !== issue) return
-              handleApproveAnswer(result, issue, head)
+              handleApproveAnswer(result, issue, head, requestSeq)
             })
             .catch(function () {
-              handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head)
+              handleApproveAnswer({ state: 'unclear', issue: issue }, issue, head, requestSeq)
             })
         }
 
@@ -5159,7 +5227,10 @@
           }
           section.appendChild(actions)
 
-          if (approveFlow === 'confirming' || approveFlow === 'sending') {
+          if (
+            approveFlow === 'confirming' ||
+            (approveFlow === 'sending' && Array.isArray(approveConfirmFactsData))
+          ) {
             var confirmWrap = el('div', 'approve-confirm')
             confirmWrap.addEventListener('keydown', approveConfirmKeydown)
             var heading = el('h4', 'approve-confirm-title', 'Are you sure?')
@@ -8564,6 +8635,8 @@
         var approveFlow = 'idle'
         var approveNotice = null
         var approveLastAnswers = {}
+        var approvePending = {}
+        var approveRequestSeq = 0
         var approveLeftBehindNotices = {}
         var approveLeftBehindDismissed = {}
         var approveFocusAfterRead = null
@@ -8636,7 +8709,7 @@
           'missing-command': 'Orca was not found',
           'timed-out': 'No answer in time',
           'not-listed': 'The card is no longer in this snapshot',
-          unsupported: 'Update the factory to use this',
+          unsupported: 'Opening cards needs a Mac',
           unavailable: 'Orca could not be asked to open the card',
         }
 
@@ -8671,6 +8744,7 @@
             if (currentSnapshot !== null) renderCurrentSnapshot()
             return
           }
+          delete cardOpenResults[key]
           cardOpenBusy[key] = true
           if (currentSnapshot !== null) renderCurrentSnapshot()
           function finish(word) {
@@ -8777,7 +8851,7 @@
           return wrap
         }
 
-        function renderQuestionNotes(target, model) {
+        function renderQuestionNotes(target, model, mergeLineNeedsCount) {
           if (!model || model.ownerNeedsPresent !== true) return
           var box = el('div', 'question-notes')
           if (model.ownerNeedsKnown !== false) {
@@ -8785,9 +8859,23 @@
               (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
               String(model.ownerNeedsCount) +
               (model.ownerNeedsCount === 1
-                ? ' ticket and question needs you'
+                ? ' ticket or question needs you'
                 : ' tickets and questions need you')
             box.appendChild(el('p', 'muted small owner-needs-count', countText))
+          }
+          var mergeLineCount =
+            typeof mergeLineNeedsCount === 'number'
+              ? mergeLineNeedsCount
+              : model.mergeLineNeedsCount
+          if (mergeLineCount > 0) {
+            var mergeLineQuestionText =
+              String(mergeLineCount) +
+              (mergeLineCount === 1
+                ? ' of these is shown in the merge line.'
+                : ' of these are shown in the merge line.')
+            box.appendChild(
+              el('p', 'muted small merge-line-question-note', mergeLineQuestionText),
+            )
           }
           if (model.questionsState === 'unsupported') {
             box.appendChild(
@@ -9165,7 +9253,7 @@
           }
 
           var top = el('div', 'card-top')
-          if (!ticket.titleMuted) {
+          if (!ticket.titleMuted && ticket.keyUnknown !== true) {
             top.appendChild(
               markFocusControl(
                 linkButton(
@@ -9193,11 +9281,13 @@
           var wordClass = 'status-word'
           if (cardTone === 'owner') wordClass += ' tone-owner'
           if (cardTone === 'alert') wordClass += ' tone-alert'
+          var statusWordTexts = []
           if (boardMergeLine) {
             mergeCardWords(
               ticket.mergeStatus,
               ticket.mergeLineUnmatched === true ? null : boardWordForTicket(ticket),
             ).forEach(function (item) {
+              statusWordTexts.push(item.text)
               top.appendChild(
                 approveMergeWordNode(
                   item.text,
@@ -9208,6 +9298,7 @@
             })
           } else {
             var cardWord = opts.board === true ? boardWordForTicket(ticket) : ticket.word
+            statusWordTexts.push(cardWord)
             top.appendChild(approveMergeWordNode(cardWord, wordClass, ticket))
           }
           if (opts.board === true && ticket.needsOwner === true && ticket.ownerCounted !== true) {
@@ -9215,6 +9306,7 @@
           }
           if (Array.isArray(ticket.kinds)) {
             ticket.kinds.forEach(function (kind) {
+              if (statusWordTexts.indexOf(kind) !== -1) return
               var kindClass =
                 kind === 'Approval'
                   ? 'approval-kind'
@@ -9380,6 +9472,17 @@
           var waiting = el('p', 'waiting', mergeWaitingText(entry.waitingSince, generatedAt))
           waiting.setAttribute('data-kind', 'so-far')
           top.appendChild(waiting)
+          if (Array.isArray(entry.kinds)) {
+            entry.kinds.forEach(function (kind) {
+              var kindClass =
+                kind === 'Approval'
+                  ? 'approval-kind'
+                  : kind === 'Question'
+                    ? 'question-kind'
+                    : 'owner-kind'
+              top.appendChild(el('span', 'needs-kind ' + kindClass, kind))
+            })
+          }
           card.appendChild(top)
           var questionSummary = renderQuestionSummary(entry, generatedAt)
           if (questionSummary) card.appendChild(questionSummary)
@@ -9471,7 +9574,7 @@
             notesHeadingRow.appendChild(notesHeading)
             notesHeadingRow.appendChild(el('span', 'count-badge', '0'))
             notesSection.appendChild(notesHeadingRow)
-            renderQuestionNotes(notesSection, model)
+            renderQuestionNotes(notesSection, model, model.mergeLineListNeedsCount)
             target.appendChild(notesSection)
           }
 
@@ -9504,7 +9607,9 @@
             headingRow.appendChild(groupHeading)
             headingRow.appendChild(el('span', 'count-badge', String(group.tickets.length)))
             section.appendChild(headingRow)
-            if (group.key === 'needs-you') renderQuestionNotes(section, model)
+            if (group.key === 'needs-you') {
+              renderQuestionNotes(section, model, model.mergeLineListNeedsCount)
+            }
             section.appendChild(renderTicketList(group, prAllowedHosts, stale))
             target.appendChild(section)
           })
@@ -9604,7 +9709,7 @@
           heading.setAttribute('data-focus-heading', '')
           headingRow.appendChild(heading)
           section.appendChild(headingRow)
-          renderQuestionNotes(section, model)
+          renderQuestionNotes(section, model, model.mergeLineNeedsCount)
           if (questionTickets.length > 0) {
             section.appendChild(
               renderTicketList(
@@ -9661,7 +9766,9 @@
             headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
-            if (column.key === 'needs-you') renderQuestionNotes(section, model)
+            if (column.key === 'needs-you') {
+              renderQuestionNotes(section, model, model.mergeLineNeedsCount)
+            }
             if (column.key === 'merging') {
               var mergeColumnMessage = mergeLineMessage(model.mergeLine)
               if (mergeColumnMessage && isText(mergeColumnMessage.text)) {
