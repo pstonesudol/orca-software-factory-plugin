@@ -7,7 +7,7 @@ import { ownerNeedsFor } from '../worker/owner-needs.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
 import { shapeRemote, shapeReview } from '../worker/review-shape.mjs'
 import { STALE_AFTER_MS, statusBarItemFor } from '../worker/status-bar.mjs'
-import { FakeNode, createPanelDocument, walk } from './fake-dom.mjs'
+import { FakeNode, createPanelDocument, passEventThroughNodeThenWindow, walk } from './fake-dom.mjs'
 
 const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
 
@@ -30,7 +30,7 @@ function loadViewModel() {
   const region = scriptSource.match(/\/\/ BEGIN VIEW MODEL([\s\S]*?)\/\/ END VIEW MODEL/)
   assert.ok(region, 'view model markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, COLUMN_DEFS, STATUS_WORDS, ROLE_ORDER, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, columnForTicket, statusWord, isHandingOver, wordForClaim, roleLine, mergeLineMessage, mergeCardWords, mergeWaitingText, buildViewModel, buildTicketRoles, vmRolesBefore }`,
+    `${region[1]}\nreturn { STEP_NAMES, STAGE_TO_STEP, GROUP_DEFS, COLUMN_DEFS, STATUS_WORDS, ROLE_ORDER, TICKET_STEP_DEFS, stepForStage, stepForClaim, claimNeedsOwner, groupForClaim, columnForTicket, statusWord, isHandingOver, wordForClaim, roleLine, mergeLineMessage, mergeCardWords, mergeWaitingText, buildViewModel, buildTicketRoles, vmRolesBefore, ticketSteps }`,
   )
   return factory()
 }
@@ -85,7 +85,7 @@ function loadSettings() {
   const region = scriptSource.match(/\/\/ BEGIN SETTINGS([\s\S]*?)\/\/ END SETTINGS/)
   assert.ok(region, 'settings markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { SETTINGS_REFUSAL_TEXT, SETTINGS_PAUSE_REFUSAL_TEXT, settingsSentence, settingsRefusalText, settingsPauseRefusalText, settingsRowNotes, settingsCanSave, settingsPauseState, settingsTimeText, settingsValueLabel, settingsPausedNoticeText, settingsTokenForValue }`,
+    `${region[1]}\nreturn { SETTINGS_REFUSAL_TEXT, SETTINGS_PAUSE_REFUSAL_TEXT, settingsSentence, settingsOptionSentence, settingsRowTitle, settingsRefusalText, settingsPauseRefusalText, settingsRowNotes, settingsCanSave, settingsPauseState, settingsTimeText, settingsValueLabel, settingsPausedNoticeText, settingsTokenForValue }`,
   )
   return factory()
 }
@@ -502,6 +502,25 @@ function cardByKey(content, key) {
   })
 }
 
+function isInertNode(node) {
+  let current = node
+  while (current) {
+    if (typeof current.hasAttribute === 'function' && current.hasAttribute('inert')) return true
+    current = current.parentNode
+  }
+  return false
+}
+
+function liveText(root) {
+  function collect(node) {
+    if (!node) return ''
+    if (node.nodeType === 3) return node.textContent
+    if (typeof node.hasAttribute === 'function' && node.hasAttribute('inert')) return ''
+    return node.childNodes.map(collect).join('')
+  }
+  return collect(root)
+}
+
 function accessibleText(node) {
   if (node.nodeType === 3) return node.textContent
   if (node.hidden) return ''
@@ -728,7 +747,9 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
     ],
   })
   const first = await startPanel({ payload: okPayload(snapshot) })
-  const groupNodes = first.dom.content.children.filter(
+  const firstStage = elements(first.dom.content).find((node) => hasClass(node, 'board-stage'))
+  const firstBoard = elements(firstStage).find((node) => hasClass(node, 'board-area'))
+  const groupNodes = firstBoard.children.filter(
     (node) =>
       node.tagName === 'DETAILS' || (node.tagName === 'SECTION' && hasClass(node, 'group')),
   )
@@ -1939,6 +1960,7 @@ test('every status has a word, and mint and alert tones stay on owner and proble
         block.selector.includes(".review-word[data-state='danger']") ||
         block.selector.includes(".approve-message[data-state='danger']") ||
         block.selector.includes(".settings-message[data-state='danger']") ||
+        block.selector.includes(".check-state[data-state='danger']") ||
         block.selector.includes(".batch-result-word[data-group='failed']") ||
         block.selector.includes('.batch-error'),
       `alert selector is limited to problems: ${block.selector}`,
@@ -2679,7 +2701,12 @@ function detailsIn(content) {
 }
 
 function backButtonIn(content) {
-  return elements(content).find((node) => node.tagName === 'BUTTON' && node.textContent === 'Back to the list')
+  return elements(content).find(
+    (node) =>
+      node.tagName === 'BUTTON' &&
+      ((node.getAttribute('data-focus-id') || '').indexOf('back|') === 0 ||
+        node.getAttribute('aria-label') === 'Close the ticket'),
+  )
 }
 
 function buttonByText(content, text) {
@@ -2736,7 +2763,7 @@ test('surface.read selects the layout and a panel with orca.document still uses 
   assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'details-pane')), false)
   assert.doesNotMatch(wide.dom.content.textContent, /Choose a ticket to see its details\./)
   assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
-  assert.equal(buttonByText(wide.dom.content, 'Back to the board'), undefined)
+  assert.equal(buttonByText(wide.dom.content, 'Close'), undefined)
   assert.equal(elements(side.dom.content).some((node) => hasClass(node, 'board')), false)
 
   const missing = await startPanel({ payload: okPayload(snapshot), surfaceResult: undefined })
@@ -2833,7 +2860,11 @@ test('side panel choosing a ticket replaces the list, Back restores it and focus
   assert.equal(title.type, 'button')
   title.click()
 
-  assert.equal(cardsIn(panel.dom.content).length, 0)
+  assert.equal(cardsIn(panel.dom.content).length, 2)
+  const openStage = elements(panel.dom.content).find((node) => hasClass(node, 'board-stage'))
+  const openBoard = elements(openStage).find((node) => hasClass(node, 'board-area'))
+  assert.equal(openBoard.hasAttribute('inert'), true)
+  assert.equal(openBoard.getAttribute('aria-hidden'), 'true')
   const details = detailsIn(panel.dom.content)
   assert.ok(details)
   const back = backButtonIn(panel.dom.content)
@@ -2871,10 +2902,10 @@ test('side panel keeps an expanded Done group open across ticket details and Bac
     )
   assert.equal(doneDetails().open, false)
   doneDetails().open = true
-
   titleButtonIn(panel.dom.content, 'DONE-1').click()
   assert.ok(detailsIn(panel.dom.content))
-  assert.equal(doneDetails(), undefined)
+  assert.ok(doneDetails())
+  assert.equal(panel.dom.document.activeElement, backButtonIn(panel.dom.content))
 
   backButtonIn(panel.dom.content).click()
   assert.ok(doneDetails())
@@ -2931,17 +2962,21 @@ test('wide tab shows the board and choosing a ticket replaces it with details an
   assert.equal(detailsIn(wide.dom.content), undefined)
   assert.ok(elements(wide.dom.content).find((node) => hasClass(node, 'board')))
 
+  const cardsBeforeOpen = cardsIn(wide.dom.content).length
   titleButtonIn(wide.dom.content, 'AA-1').click()
-  assert.equal(cardsIn(wide.dom.content).length, 0)
-  assert.equal(elements(wide.dom.content).some((node) => hasClass(node, 'board')), false)
+  assert.equal(cardsIn(wide.dom.content).length, cardsBeforeOpen)
+  assert.ok(elements(wide.dom.content).some((node) => hasClass(node, 'board')))
+  const wideStage = elements(wide.dom.content).find((node) => hasClass(node, 'board-stage'))
+  const wideBoardWrap = elements(wideStage).find((node) => hasClass(node, 'board-area'))
+  assert.equal(wideBoardWrap.hasAttribute('inert'), true)
+  assert.equal(wideBoardWrap.getAttribute('aria-hidden'), 'true')
   const details = detailsIn(wide.dom.content)
   assert.ok(details)
   assert.match(details.textContent, /Wide invented ticket/)
   assert.match(details.textContent, /Nothing needs you/)
-  const back = buttonByText(wide.dom.content, 'Back to the board')
+  const back = buttonByText(wide.dom.content, 'Close')
   assert.ok(back)
   assert.equal(wide.dom.document.activeElement, back)
-  assert.equal(buttonByText(wide.dom.content, 'Back to the list'), undefined)
   assert.equal(buttonByText(wide.dom.content, 'Open the wide tab'), undefined)
 
   back.click()
@@ -3171,7 +3206,7 @@ test('details treat a needs-you status without an owner flag as needing you and 
   assert.ok(details)
   const action = elements(details).find((node) => hasClass(node, 'owner-action'))
   assert.ok(action)
-  assert.equal(action.textContent, 'Needs you')
+  assert.equal(action.textContent, 'Needs a decision')
   assert.doesNotMatch(details.textContent, /Nothing needs you/)
 })
 
@@ -6933,12 +6968,11 @@ test('board cards show title, key, project and state word, open details by keybo
   assert.match(details.textContent, /An invented board card/)
   assert.match(details.textContent, /Check the invented board card/)
   assert.match(details.textContent, /Open pull request #7/)
-  const back = buttonByText(wide.dom.content, 'Back to the board')
+  const back = buttonByText(wide.dom.content, 'Close')
   assert.ok(back)
   assert.equal(back.type, 'button')
   assert.equal(back.getAttribute('data-focus-id'), 'back|AA-1')
   assert.equal(wide.dom.document.activeElement, back)
-  assert.equal(buttonByText(wide.dom.content, 'Back to the list'), undefined)
 
   back.click()
   assert.ok(boardIn(wide.dom.content))
@@ -6967,7 +7001,7 @@ test('wide tab shows sessions in details that replace the board and Back to the 
   title.focus()
   title.click()
   await flush(3)
-  assert.equal(boardIn(wide.dom.content), undefined)
+  assert.ok(boardIn(wide.dom.content))
   assert.ok(detailsIn(wide.dom.content))
   assert.match(sessionsSectionText(wide.dom.content), /Sessions/)
   assert.match(sessionsSectionText(wide.dom.content), /Developer/)
@@ -6981,7 +7015,7 @@ test('wide tab shows sessions in details that replace the board and Back to the 
     dispatchId: 'ctx_sample_run',
   })
   assert.match(sessionsSectionText(wide.dom.content), /Opened the workspace/)
-  const back = buttonByText(wide.dom.content, 'Back to the board')
+  const back = buttonByText(wide.dom.content, 'Close')
   assert.ok(back)
   back.click()
   await flush(3)
@@ -7017,9 +7051,9 @@ test('board restores sideways and vertical scroll, repository filter and focus a
   title.focus()
   title.click()
   assert.ok(detailsIn(wide.dom.content))
-  assert.equal(boardIn(wide.dom.content), undefined)
+  assert.ok(boardIn(wide.dom.content))
 
-  buttonByText(wide.dom.content, 'Back to the board').click()
+  buttonByText(wide.dom.content, 'Close').click()
   const restoredBoard = boardIn(wide.dom.content)
   assert.ok(restoredBoard)
   assert.equal(restoredBoard.scrollLeft, 240)
@@ -8422,7 +8456,7 @@ test('merge line and list cards keep separate focus ids without place and refres
   wide.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(wide.dom.content))
-  buttonByText(wide.dom.content, 'Back to the board').click()
+  buttonByText(wide.dom.content, 'Close').click()
   const returnedBoardCard = byFocusId(wide.dom.content, mergeTitleId)
   assert.equal(wide.dom.document.activeElement, returnedBoardCard)
   assert.equal(returnedBoardCard._focusOptions && returnedBoardCard._focusOptions.preventScroll, true)
@@ -8656,7 +8690,7 @@ test('side panel merge line focus falls back to the same control on the list car
   backAfterLeave.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(backAfterLeave.dom.content))
-  buttonByText(backAfterLeave.dom.content, 'Back to the list').click()
+  buttonByText(backAfterLeave.dom.content, 'Close').click()
   assert.equal(activeFocusId(backAfterLeave), listTitleId)
 })
 
@@ -8776,7 +8810,7 @@ test('board merge line focus moves between the list card and merge card for titl
   enterThenBack.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(enterThenBack.dom.content))
-  buttonByText(enterThenBack.dom.content, 'Back to the board').click()
+  buttonByText(enterThenBack.dom.content, 'Close').click()
   assert.equal(activeFocusId(enterThenBack), mergeTitleId)
 
   const leaveThenBack = await startPanel({
@@ -8788,7 +8822,7 @@ test('board merge line focus moves between the list card and merge card for titl
   leaveThenBack.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(leaveThenBack.dom.content))
-  buttonByText(leaveThenBack.dom.content, 'Back to the board').click()
+  buttonByText(leaveThenBack.dom.content, 'Close').click()
   assert.equal(activeFocusId(leaveThenBack), listTitleId)
 
   const placeThenBack = await startPanel({
@@ -8800,7 +8834,7 @@ test('board merge line focus moves between the list card and merge card for titl
   placeThenBack.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(placeThenBack.dom.content))
-  buttonByText(placeThenBack.dom.content, 'Back to the board').click()
+  buttonByText(placeThenBack.dom.content, 'Close').click()
   assert.equal(activeFocusId(placeThenBack), mergeTitleId)
 
   const sameKeyLine = snapshot([
@@ -8836,7 +8870,7 @@ test('board merge line focus moves between the list card and merge card for titl
   focusById(sameKeyBack.dom.content, listTitleId).click()
   sameKeyBack.dom.refresh.click()
   await flush()
-  buttonByText(sameKeyBack.dom.content, 'Back to the board').click()
+  buttonByText(sameKeyBack.dom.content, 'Close').click()
   assert.equal(activeFocusId(sameKeyBack), mergeTitleId)
 
   const sameKeyLeave = await startPanel({
@@ -8904,7 +8938,7 @@ test('a ticket that needs approval and is approved into the merge line returns f
   side.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(side.dom.content))
-  buttonByText(side.dom.content, 'Back to the list').click()
+  buttonByText(side.dom.content, 'Close').click()
   assert.equal(activeFocusId(side), mergeTitleId)
 
   const wide = await startPanel({
@@ -8916,7 +8950,7 @@ test('a ticket that needs approval and is approved into the merge line returns f
   wide.dom.refresh.click()
   await flush()
   assert.ok(detailsIn(wide.dom.content))
-  buttonByText(wide.dom.content, 'Back to the board').click()
+  buttonByText(wide.dom.content, 'Close').click()
   assert.equal(activeFocusId(wide), mergeTitleId)
 })
 
@@ -10257,6 +10291,25 @@ function reviewSectionText(content) {
   return section ? section.textContent : ''
 }
 
+function checksSectionText(content) {
+  const section = elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'ticket-checks'),
+  )
+  return section ? section.textContent : ''
+}
+
+function changesSectionText(content) {
+  const section = elements(content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'ticket-changes'),
+  )
+  return section ? section.textContent : ''
+}
+
+function detailsText(content) {
+  const details = detailsIn(content)
+  return details ? details.textContent : ''
+}
+
 function sampleReviewData(overrides = {}) {
   return {
     pr: 42,
@@ -10460,7 +10513,7 @@ test('reviews are read on details open in two separate requests with the page ti
     `review.remote.read deadline ${panel.reviewRemoteRequests[0].options.timeoutMs} covers ${longestQueuedRemote}`,
   )
   const text = reviewSectionText(panel.dom.content)
-  assert.match(text, /Review/)
+  assert.match(text, /Code review/)
   assert.match(text, /Reading the review\.\.\./)
   assert.match(text, /Reading from GitHub/)
 
@@ -10501,8 +10554,8 @@ test('the local review renders at once without waiting for GitHub and GitHub nev
   await flush(3)
   text = reviewSectionText(localFirst.dom.content)
   assert.match(text, /Open comments: 1/)
-  assert.match(text, /Size of the change: 3 files, 42 additions, 7 deletions/)
-  assert.match(text, /Failing/)
+  assert.match(detailsText(localFirst.dom.content), /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(checksSectionText(localFirst.dom.content), /Failing/)
 
   const pendingLocal = deferred()
   const remoteFirst = await startPanel({
@@ -10517,7 +10570,7 @@ test('the local review renders at once without waiting for GitHub and GitHub nev
   text = reviewSectionText(remoteFirst.dom.content)
   assert.match(text, /Reading the review\.\.\./)
   assert.match(text, /Open comments: 1/)
-  assert.match(text, /Checks: Failing/)
+  assert.match(checksSectionText(remoteFirst.dom.content), /Checks: Failing/)
   pendingLocal.resolve(sampleReviewAnswer('AA-1'))
   await flush(3)
   text = reviewSectionText(remoteFirst.dom.content)
@@ -10677,20 +10730,25 @@ test('the Review section shows every GitHub state word and never claims no comme
   const pending = await renderWith({ reviewRemoteRead: 'PENDING' })
   assert.match(reviewSectionText(pending.dom.content), /Reading from GitHub/)
   assert.match(reviewSectionText(pending.dom.content), /Verdict: Approved/)
+  assert.match(checksSectionText(pending.dom.content), /Reading from GitHub/)
 
   const unsupported = await renderWith({ reviewRemoteRead: { state: 'unsupported' } })
   const unsupportedText = reviewSectionText(unsupported.dom.content)
   assert.match(unsupportedText, /Verdict: Approved/)
   assert.match(unsupportedText, /Update the factory to use this/)
   assert.match(unsupportedText, /Findings/)
-  assert.doesNotMatch(unsupportedText, /Open comments|Checks|Size of the change/)
+  assert.doesNotMatch(unsupportedText, /Open comments|Checks:/)
+  assert.match(checksSectionText(unsupported.dom.content), /Update the factory to use this/)
+  assert.match(changesSectionText(unsupported.dom.content), /Size of the change: could not read/)
 
   const noPr = await renderWith({
     reviewRemoteRead: { state: 'no-pull-request', issue: 'AA-1', remote: null, forgeOk: false },
   })
   const noPrText = reviewSectionText(noPr.dom.content)
   assert.match(noPrText, /No pull request yet/)
-  assert.doesNotMatch(noPrText, /Open comments|Checks|Size of the change|No open comments/)
+  assert.doesNotMatch(noPrText, /Open comments|Checks:/)
+  assert.match(changesSectionText(noPr.dom.content), /No pull request yet/)
+  assert.match(checksSectionText(noPr.dom.content), /No pull request yet/)
 
   for (const state of ['read-failed', 'timed-out', 'busy', 'unavailable']) {
     const failed = await renderWith({
@@ -10699,9 +10757,10 @@ test('the Review section shows every GitHub state word and never claims no comme
     const text = reviewSectionText(failed.dom.content)
     assert.match(text, /Verdict: Approved/)
     assert.match(text, /Open comments: could not read/)
-    assert.match(text, /Checks: could not read/)
-    assert.match(text, /Size of the change: could not read/)
-    assert.doesNotMatch(text, /No open comments|No checks/)
+    assert.match(checksSectionText(failed.dom.content), /Checks: could not read/)
+    assert.match(checksSectionText(failed.dom.content), /Overall checks result: could not read/)
+    assert.match(changesSectionText(failed.dom.content), /Size of the change: could not read/)
+    assert.doesNotMatch(text + checksSectionText(failed.dom.content), /No open comments|No checks/)
     assert.doesNotMatch(text, /no comments/i)
   }
 
@@ -10721,9 +10780,9 @@ test('the Review section shows every GitHub state word and never claims no comme
   })
   const nullText = reviewSectionText(nullParts.dom.content)
   assert.match(nullText, /Open comments: could not read/)
-  assert.match(nullText, /Checks: could not read/)
-  assert.match(nullText, /Size of the change: could not read/)
-  assert.doesNotMatch(nullText, /No open comments|No checks/)
+  assert.match(checksSectionText(nullParts.dom.content), /Checks: could not read/)
+  assert.match(changesSectionText(nullParts.dom.content), /Size of the change: could not read/)
+  assert.doesNotMatch(nullText + checksSectionText(nullParts.dom.content), /No open comments|No checks/)
   assert.doesNotMatch(nullText, /no comments/i)
 
   const empty = await renderWith({
@@ -10740,24 +10799,24 @@ test('the Review section shows every GitHub state word and never claims no comme
   })
   const emptyText = reviewSectionText(empty.dom.content)
   assert.match(emptyText, /No open comments/)
-  assert.match(emptyText, /No checks/)
-  assert.match(emptyText, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(checksSectionText(empty.dom.content), /No checks/)
+  assert.match(changesSectionText(empty.dom.content), /Size of the change: 3 files, 42 additions, 7 deletions/)
 
   const pendingChecks = await renderWith({
     reviewRemoteRead: sampleRemoteAnswer('AA-1', {
       remote: sampleRemoteData({ checksSummary: 'pending' }),
     }),
   })
-  assert.match(reviewSectionText(pendingChecks.dom.content), /Checks: Pending/)
+  assert.match(checksSectionText(pendingChecks.dom.content), /Checks: Pending/)
   const passingChecks = await renderWith({
     reviewRemoteRead: sampleRemoteAnswer('AA-1', {
       remote: sampleRemoteData({ checksSummary: 'passing' }),
     }),
   })
-  const passingText = reviewSectionText(passingChecks.dom.content)
+  const passingText = checksSectionText(passingChecks.dom.content)
   assert.match(passingText, /Checks: Passing/)
-  assert.match(passingText, /build, Pass/)
-  assert.match(passingText, /unit, Fail/)
+  assert.match(passingText, /build, .*Pass/)
+  assert.match(passingText, /unit, .*Fail/)
 
   const listed = await renderWith({
     reviewRemoteRead: sampleRemoteAnswer('AA-1', {
@@ -10786,7 +10845,7 @@ test('the Review section shows every GitHub state word and never claims no comme
   assert.match(listedText, /Please cover this branch/)
   assert.match(listedText, /Shortened/)
   assert.match(listedText, /4 open comments are not shown/)
-  assert.match(listedText, /2 checks are not shown/)
+  assert.match(checksSectionText(listed.dom.content), /2 checks are not shown/)
   assert.match(listedText, /Some replies could not be read/)
 })
 
@@ -10826,9 +10885,7 @@ test('the Review section shows review text that looks like a file path in full a
   })
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
-  const section = elements(panel.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
-  )
+  const section = detailsIn(panel.dom.content)
   assert.ok(section)
   const text = section.textContent
   assert.ok(text.includes('test / unit (pull_request)'))
@@ -11015,24 +11072,38 @@ test('the Review section says malformed local lists could not be read and keeps 
   assert.match(malformedLocal, /Findings: could not read/)
   assert.doesNotMatch(malformedLocal, /No rounds recorded|No findings/)
 
-  const nullSummary = await textFor({
-    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
-      remote: sampleRemoteData({ checksSummary: null }),
-    }),
-  })
-  assert.match(nullSummary, /Overall checks result: could not read/)
-  assert.match(nullSummary, /build, Pass/)
-  assert.match(nullSummary, /unit, Fail/)
-  assert.doesNotMatch(nullSummary, /Checks: could not read/)
-  assert.doesNotMatch(nullSummary, /No checks/)
+  const nullSummaryPanel = await (async () => {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+        remote: sampleRemoteData({ checksSummary: null }),
+      }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return checksSectionText(panel.dom.content)
+  })()
+  assert.match(nullSummaryPanel, /Overall checks result: could not read/)
+  assert.match(nullSummaryPanel, /build, .*Pass|build, Pass/)
+  assert.match(nullSummaryPanel, /unit, .*Fail|unit, Fail/)
+  assert.doesNotMatch(nullSummaryPanel, /Checks: could not read/)
+  assert.doesNotMatch(nullSummaryPanel, /No checks/)
 
-  const badSummary = await textFor({
-    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
-      remote: sampleRemoteData({ checksSummary: 'other' }),
-    }),
-  })
+  const badSummary = await (async () => {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+        remote: sampleRemoteData({ checksSummary: 'other' }),
+      }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return checksSectionText(panel.dom.content)
+  })()
   assert.match(badSummary, /Overall checks result: could not read/)
-  assert.match(badSummary, /build, Pass/)
+  assert.match(badSummary, /build, .*Pass|build, Pass/)
 })
 
 test('the review.remote.read deadline covers a queued remote read and a waiting read is not shown as failed', async (t) => {
@@ -11071,8 +11142,8 @@ test('the review.remote.read deadline covers a queued remote read and a waiting 
   await flush(3)
   const resolvedText = reviewSectionText(panel.dom.content)
   assert.match(resolvedText, /Open comments: 1/)
-  assert.match(resolvedText, /Checks: Failing/)
-  assert.match(resolvedText, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(checksSectionText(panel.dom.content), /Checks: Failing/)
+  assert.match(changesSectionText(panel.dom.content), /Size of the change: 3 files, 42 additions, 7 deletions/)
   assert.doesNotMatch(resolvedText, /Reading from GitHub/)
 })
 
@@ -11120,9 +11191,7 @@ test('hostile review text and GitHub text render as inert text nodes only', asyn
   })
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
-  const section = elements(panel.dom.content).find(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'review'),
-  )
+  const section = detailsIn(panel.dom.content)
   assert.ok(section)
   const text = section.textContent
   assert.ok(text.includes(hostile))
@@ -11232,8 +11301,8 @@ test('the new demo review states render with inert text and the update messages'
   const standardText = reviewSectionText(standard.dom.content)
   assert.match(standardText, /Verdict: Approved/)
   assert.match(standardText, /Open comments: 1/)
-  assert.match(standardText, /Checks: Passing/)
-  assert.match(standardText, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(checksSectionText(standard.dom.content), /Checks: Passing/)
+  assert.match(changesSectionText(standard.dom.content), /Size of the change: 3 files, 42 additions, 7 deletions/)
   assert.match(standardText, /Reviewed commit: 0123456789ab/)
 
   const none = await demoFor('review-none')
@@ -11251,8 +11320,8 @@ test('the new demo review states render with inert text and the update messages'
   const remoteFailedText = reviewSectionText(remoteFailed.dom.content)
   assert.match(remoteFailedText, /Verdict: Approved/)
   assert.match(remoteFailedText, /Open comments: could not read/)
-  assert.match(remoteFailedText, /Checks: could not read/)
-  assert.match(remoteFailedText, /Size of the change: could not read/)
+  assert.match(checksSectionText(remoteFailed.dom.content), /Checks: could not read/)
+  assert.match(changesSectionText(remoteFailed.dom.content), /Size of the change: could not read/)
   assert.doesNotMatch(remoteFailedText, /No open comments|no comments/i)
 
   const moved = await demoFor('review-moved')
@@ -11299,7 +11368,7 @@ test('the review section renders in details opened from the side panel board and
   focusById(panel.dom.content, 'title|AA-1').click()
   await flush(3)
   assert.ok(detailsIn(panel.dom.content))
-  assert.ok(buttonByText(panel.dom.content, 'Back to the board'))
+  assert.ok(buttonByText(panel.dom.content, 'Close'))
   assert.match(reviewSectionText(panel.dom.content), /Reading the review\.\.\./)
   assert.match(reviewSectionText(panel.dom.content), /Reading from GitHub/)
   assert.equal(panel.reviewRequests.length, 1)
@@ -11307,7 +11376,7 @@ test('the review section renders in details opened from the side panel board and
   assert.deepEqual(panel.reviewRequests[0].args, { issue: 'AA-1' })
   assert.deepEqual(panel.reviewRemoteRequests[0].args, { issue: 'AA-1' })
 
-  const back = buttonByText(panel.dom.content, 'Back to the board')
+  const back = buttonByText(panel.dom.content, 'Close')
   back.focus()
   const content = panel.dom.content
   const docRoot = panel.dom.document.documentElement
@@ -11332,7 +11401,7 @@ test('the review section renders in details opened from the side panel board and
     assert.ok(clamped >= 1)
     assert.equal(
       panel.dom.document.activeElement,
-      buttonByText(panel.dom.content, 'Back to the board'),
+      buttonByText(panel.dom.content, 'Close'),
       'a late local review read keeps focus in the details',
     )
 
@@ -11341,19 +11410,19 @@ test('the review section renders in details opened from the side panel board and
     await flush(3)
     text = reviewSectionText(panel.dom.content)
     assert.match(text, /Open comments: 1/)
-    assert.match(text, /Checks: Failing/)
-    assert.match(text, /Size of the change: 3 files, 42 additions, 7 deletions/)
+    assert.match(checksSectionText(panel.dom.content), /Checks: Failing/)
+    assert.match(changesSectionText(panel.dom.content), /Size of the change: 3 files, 42 additions, 7 deletions/)
     assert.equal(docRoot.scrollTop, 180, 'a late GitHub review read keeps the page scroll')
     assert.equal(
       panel.dom.document.activeElement,
-      buttonByText(panel.dom.content, 'Back to the board'),
+      buttonByText(panel.dom.content, 'Close'),
       'a late GitHub review read keeps focus in the details',
     )
-    assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'panel-board')), false)
+    assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'panel-board')))
 
     resizePanelWidth(panel, 679)
     assert.ok(detailsIn(panel.dom.content))
-    assert.ok(buttonByText(panel.dom.content, 'Back to the list'))
+    assert.ok(buttonByText(panel.dom.content, 'Close'))
     assert.match(reviewSectionText(panel.dom.content), /Open comments: 1/)
     assert.equal(panel.reviewRequests.length, 1)
     assert.equal(panel.reviewRemoteRequests.length, 1)
@@ -11388,7 +11457,7 @@ test('a late review answer from the side panel board is discarded after back and
   await flush(3)
   assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'AA-1')
   assert.equal(panel.reviewRequests.length, 1)
-  buttonByText(panel.dom.content, 'Back to the board').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush(3)
   assert.ok(boardIn(panel.dom.content))
   focusById(panel.dom.content, 'title|AA-2').click()
@@ -11437,7 +11506,7 @@ test('a late review answer from the side panel board is discarded after back and
   assert.match(text, /Verdict: Changes requested/)
   assert.match(text, /No findings/)
   assert.match(text, /No open comments/)
-  assert.match(text, /No checks/)
+  assert.match(checksSectionText(panel.dom.content), /No checks/)
   assert.doesNotMatch(text, /Verdict: Approved|Open comments: 1|Rename the helper/)
   assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'AA-2')
 })
@@ -11591,8 +11660,7 @@ test('open details keep their session list and answer across a width switch with
   resizePanelWidth(panel, 700)
   assert.ok(detailsIn(panel.dom.content))
   assert.equal(panel.sessionsRequests.length, 1)
-  assert.equal(buttonByText(panel.dom.content, 'Back to the board') !== undefined, true)
-  assert.equal(buttonByText(panel.dom.content, 'Back to the list'), undefined)
+  assert.equal(buttonByText(panel.dom.content, 'Close') !== undefined, true)
   assert.equal(detailsIn(panel.dom.content).textContent, detailsTextBefore)
   const sessionMessageAfter = elements(panel.dom.content).find((node) => hasClass(node, 'session-message'))
   assert.equal(sessionMessageAfter.textContent, sessionMessageBefore.textContent)
@@ -11602,11 +11670,10 @@ test('open details keep their session list and answer across a width switch with
   )
 
   resizePanelWidth(panel, 690)
-  assert.equal(buttonByText(panel.dom.content, 'Back to the board') !== undefined, true)
+  assert.equal(buttonByText(panel.dom.content, 'Close') !== undefined, true)
   resizePanelWidth(panel, 679)
   assert.ok(detailsIn(panel.dom.content))
-  assert.equal(buttonByText(panel.dom.content, 'Back to the list') !== undefined, true)
-  assert.equal(buttonByText(panel.dom.content, 'Back to the board'), undefined)
+  assert.equal(buttonByText(panel.dom.content, 'Close') !== undefined, true)
   assert.equal(panel.sessionsRequests.length, 1)
   assert.equal(elements(panel.dom.content).find((node) => hasClass(node, 'session-message')).textContent, 'This session has ended. Opened its workspace.')
 })
@@ -11646,7 +11713,7 @@ test('Back returns to the opened card from the other view and opens the Done gro
   titleButtonIn(fromList.dom.content, 'AA-1').click()
   assert.ok(detailsIn(fromList.dom.content))
   resizePanelWidth(fromList, 700)
-  buttonByText(fromList.dom.content, 'Back to the board').click()
+  buttonByText(fromList.dom.content, 'Close').click()
   const boardTitle = focusById(fromList.dom.content, 'title|AA-1')
   assert.equal(fromList.dom.document.activeElement, boardTitle)
   assert.ok(elements(boardIn(fromList.dom.content)).includes(boardTitle))
@@ -11656,7 +11723,7 @@ test('Back returns to the opened card from the other view and opens the Done gro
   focusById(fromBoard.dom.content, 'title|AA-1').click()
   assert.ok(detailsIn(fromBoard.dom.content))
   resizePanelWidth(fromBoard, 679)
-  buttonByText(fromBoard.dom.content, 'Back to the list').click()
+  buttonByText(fromBoard.dom.content, 'Close').click()
   const listTitle = focusById(fromBoard.dom.content, 'title|AA-1')
   assert.equal(fromBoard.dom.document.activeElement, listTitle)
   assert.equal(elements(boardIn(fromBoard.dom.content) || fromBoard.dom.content).includes(listTitle), true)
@@ -11669,7 +11736,7 @@ test('Back returns to the opened card from the other view and opens the Done gro
   doneBoardTitle.click()
   assert.ok(detailsIn(donePanel.dom.content))
   resizePanelWidth(donePanel, 679)
-  buttonByText(donePanel.dom.content, 'Back to the list').click()
+  buttonByText(donePanel.dom.content, 'Close').click()
   const doneDetails = elements(donePanel.dom.content).find(
     (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
   )
@@ -13310,7 +13377,9 @@ test('Open the card in Orca keeps keyboard focus while pending and after the ans
       assert.ok(details, place.name)
       assert.ok(elements(details).some((node) => hasClass(node, 'question-open')), place.name)
     }
-    const firstButton = elements(panel.dom.content).find((node) => hasClass(node, 'question-open'))
+    const questionRoot = () =>
+      place.details ? detailsIn(panel.dom.content) : panel.dom.content
+    const firstButton = elements(questionRoot()).find((node) => hasClass(node, 'question-open'))
     assert.ok(firstButton, place.name)
     const focusId = firstButton.getAttribute('data-focus-id')
     assert.ok(focusId, place.name)
@@ -13322,7 +13391,7 @@ test('Open the card in Orca keeps keyboard focus while pending and after the ans
     firstButton.click()
     await flush()
     assert.equal(panel.cardOpenRequests.length, 1, `${place.name} asks once`)
-    const busyButton = elements(panel.dom.content).find(
+    const busyButton = elements(questionRoot()).find(
       (node) => node.getAttribute('data-focus-id') === focusId,
     )
     assert.ok(busyButton, `${place.name} busy button`)
@@ -13340,7 +13409,7 @@ test('Open the card in Orca keeps keyboard focus while pending and after the ans
     pending.resolve({ state: 'sent' })
     await flush()
     await flush()
-    const finalButton = elements(panel.dom.content).find(
+    const finalButton = elements(questionRoot()).find(
       (node) => node.getAttribute('data-focus-id') === focusId,
     )
     assert.ok(finalButton, `${place.name} final button`)
@@ -14084,7 +14153,7 @@ test('a finished ticket with an open question shows one question card in Needs y
   assert.equal(labels.includes('Open ticket'), true)
   assert.equal(labels.includes('Open pull request #42'), true)
   assert.doesNotMatch(details.textContent, /Still needed\?/)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   const reopenedDone = elements(panel.dom.content).find(
     (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
@@ -14207,7 +14276,7 @@ test('a question on a finished ticket in the owner queue attaches to the moved c
         assert.match(wideNeeds.textContent, /Queued finished question\?/)
       }
       assert.equal(
-        (panel.dom.content.textContent.match(/Queued finished question\?/g) || []).length,
+        (liveText(panel.dom.content).match(/Queued finished question\?/g) || []).length,
         1,
         `${surface} ${filter}`,
       )
@@ -14751,14 +14820,15 @@ test('table: every question is shown once and can be opened for every claim, que
               }
               for (const item of questions) {
                 assert.equal(
-                  content.textContent.split(item.text).length - 1,
+                  liveText(content).split(item.text).length - 1,
                   1,
                   `${surfaceLabel} shows ${item.text} once`,
                 )
                 const row = elements(content).find(
                   (node) =>
                     hasClass(node, 'question-entry') &&
-                    node.textContent.includes(item.text),
+                    node.textContent.includes(item.text) &&
+                    !isInertNode(node),
                 )
                 assert.ok(row, `${surfaceLabel} row ${item.number}`)
                 const button = elements(row).find((node) => hasClass(node, 'question-open'))
@@ -14775,7 +14845,7 @@ test('table: every question is shown once and can be opened for every claim, que
                   surfaceLabel,
                 )
                 assert.equal(
-                  (content.textContent.match(/Orca was asked to open the card/g) || []).length,
+                  (liveText(content).match(/Orca was asked to open the card/g) || []).length,
                   before + 1,
                   surfaceLabel,
                 )
@@ -15294,7 +15364,7 @@ test('Cancel closes the confirmation, returns focus to Approve, and closing or r
   approveButtonIn(panel.dom.content).click()
   await flush()
   assert.ok(approveConfirmIn(panel.dom.content))
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   assert.equal(panel.approveRequests.length, 0)
   titleButtonIn(panel.dom.content, 'AA-1').click()
@@ -15377,7 +15447,7 @@ test('each approval answer shows its fixed message, re-reads only the named answ
       const keptButton = approveButtonIn(panel.dom.content)
       assert.ok(keptButton)
       assert.equal(keptButton.hidden, false)
-      buttonByText(panel.dom.content, 'Back to the list').click()
+      buttonByText(panel.dom.content, 'Close').click()
       await flush()
       titleButtonIn(panel.dom.content, 'AA-1').click()
       await flush(3)
@@ -15583,7 +15653,10 @@ test('Approve the merge is a keyboard reachable button on list, board and detail
 
   const detailsPanel = await openApproveDetails()
   const ownerButtons = elements(detailsPanel.dom.content).filter(
-    (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+    (node) =>
+      node.tagName === 'BUTTON' &&
+      node.textContent === 'Approve the merge' &&
+      !isInertNode(node),
   )
   assert.equal(ownerButtons.length, 1)
   assert.equal(hasClass(ownerButtons[0], 'owner-action'), true)
@@ -15758,7 +15831,7 @@ test('two pages that share one remembered read recover from stale and head-misma
   )
 
   heads['AA-1'] = HEAD_C
-  buttonByText(wideTab.dom.content, 'Back to the board').click()
+  buttonByText(wideTab.dom.content, 'Close').click()
   await flush()
   titleButtonIn(wideTab.dom.content, 'AA-1').click()
   await flush(3)
@@ -15916,7 +15989,10 @@ test('Approve the merge buttons on cards and in the details keep focus through s
 
   const detailsPanel = await openApproveDetails()
   const ownerButton = elements(detailsPanel.dom.content).find(
-    (node) => node.tagName === 'BUTTON' && node.textContent === 'Approve the merge',
+    (node) =>
+      node.tagName === 'BUTTON' &&
+      node.textContent === 'Approve the merge' &&
+      !isInertNode(node),
   )
   assert.ok(ownerButton)
   const ownerFocusId = ownerButton.getAttribute('data-focus-id')
@@ -15976,7 +16052,7 @@ test('an answer after the details are closed is kept for reopening and starts no
   nowValue += 1000
   approveConfirmButtonIn(panel.dom.content).click()
   await flush()
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   assert.equal(Boolean(detailsIn(panel.dom.content)), false)
   pending.resolve({ state: 'approved', issue: 'AA-1' })
@@ -16003,7 +16079,7 @@ test('label-left-behind stays in a top notice until dismissed, dismissing clears
   nowValue += 1000
   approveConfirmButtonIn(panel.dom.content).click()
   await flush()
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   pending.resolve({ state: 'label-left-behind', issue: 'AA-1' })
   await flush(4)
@@ -16025,7 +16101,7 @@ test('label-left-behind stays in a top notice until dismissed, dismissing clears
   const approveButton = approveButtonIn(panel.dom.content)
   assert.ok(approveButton)
   assert.equal(approveButton.hidden, false)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   const dismiss = elements(panel.dom.notices).find((node) =>
     hasClass(node, 'approve-left-behind-dismiss'),
@@ -16055,7 +16131,7 @@ test('Dismiss keeps focus through a status redraw and moves focus to an existing
   nowValue += 1000
   approveConfirmButtonIn(panel.dom.content).click()
   await flush()
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   pending.resolve({ state: 'label-left-behind', issue: 'AA-1' })
   await flush(4)
@@ -16116,7 +16192,7 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     approveMessageIn(panel.dom.content).textContent,
     'Approved. The factory merges it when its checks pass',
   )
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
@@ -16124,7 +16200,7 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     approveMessageIn(panel.dom.content).textContent,
     'Approved. The factory merges it when its checks pass',
   )
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   head = HEAD_B
   titleButtonIn(panel.dom.content, 'AA-1').click()
@@ -16162,12 +16238,12 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     approveConfirmButtonIn(shortPanel.dom.content).click()
     await flush(4)
     assert.equal(shortPanel.approveRequests.length, 1, `${word} one request`)
-    buttonByText(shortPanel.dom.content, 'Back to the list').click()
+    buttonByText(shortPanel.dom.content, 'Close').click()
     await flush()
     titleButtonIn(shortPanel.dom.content, 'AA-1').click()
     await flush(3)
     assert.ok(approveMessageIn(shortPanel.dom.content), `${word} shown once after reopening`)
-    buttonByText(shortPanel.dom.content, 'Back to the list').click()
+    buttonByText(shortPanel.dom.content, 'Close').click()
     await flush()
     titleButtonIn(shortPanel.dom.content, 'AA-1').click()
     await flush(3)
@@ -16189,7 +16265,7 @@ test('a switch-off answer is dropped after reopening and turning the switch on s
   approveConfirmButtonIn(panel.dom.content).click()
   await flush(4)
   assert.equal(panel.approveRequests.length, 1)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   panel.handlers['status.changed'](okPayload(approveSnapshot()))
   await flush(3)
@@ -16199,7 +16275,7 @@ test('a switch-off answer is dropped after reopening and turning the switch on s
     approveMessageIn(panel.dom.content).textContent,
     'Approving from the dashboard is off',
   )
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
@@ -16228,7 +16304,7 @@ test('reopening details during a pending approval shows the sending line and sho
   approveConfirmButtonIn(panel.dom.content).click()
   await flush(3)
   assert.equal(approveSendingIn(panel.dom.content).textContent, 'Sending your approval. This can take a few minutes.')
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
@@ -16247,7 +16323,7 @@ test('reopening details during a pending approval shows the sending line and sho
     'Approved. The factory merges it when its checks pass',
   )
   assert.equal(panel.approveRequests.length, 1)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
@@ -16266,7 +16342,7 @@ test('a rejected pending approval clears the mark and shows the answer in reopen
   nowValue += 1000
   approveConfirmButtonIn(panel.dom.content).click()
   await flush(3)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
@@ -16283,7 +16359,7 @@ test('a rejected pending approval clears the mark and shows the answer in reopen
     'No clear answer. Check the pull request before you try again',
   )
   assert.equal(panel.approveRequests.length, 1)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(3)
@@ -16317,7 +16393,7 @@ test('reopening details during a pending approval keeps sending when the commit 
   await flush(3)
   assert.equal(panel.approveRequests.length, 1)
   head = HEAD_B
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(4)
@@ -16336,7 +16412,7 @@ test('reopening details during a pending approval keeps sending when the commit 
     'This change was updated. Look at it again before you approve.',
   )
   assert.equal(panel.approveRequests.length, 1)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(4)
@@ -16391,7 +16467,7 @@ test('a busy answer to a second press keeps the pending mark of the running appr
   const approveButton = approveButtonIn(panel.dom.content)
   assert.equal(approveButton === null || approveButton.hidden === true, true)
   assert.equal(approveConfirmIn(panel.dom.content), null)
-  buttonByText(panel.dom.content, 'Back to the list').click()
+  buttonByText(panel.dom.content, 'Close').click()
   await flush()
   titleButtonIn(panel.dom.content, 'AA-1').click()
   await flush(4)
@@ -18412,4 +18488,655 @@ test('README documents the four batch demo states, the twelve screenshot targets
   assert.match(readme, /twelve demo pictures/)
   assert.match(readme, /`approve\.batch\.run`/)
   assert.match(readme, /`approve\.batch\.read`/)
+})
+
+function stepSummary(snapshot, overrides = {}) {
+  const model = viewModel.buildViewModel(snapshot, '')
+  const ticket = ticketFromModel(model, overrides.issue || 'AA-1')
+  assert.ok(ticket)
+  return viewModel.ticketSteps(snapshot, ticket)
+}
+
+function stepPairs(steps) {
+  return steps.map((step) => [step.label, step.state])
+}
+
+test('ticketSteps maps each stage group to Now with Done before and To come after', () => {
+  const cases = [
+    [['claimed', 'triage', 'architect', 'spec'], 0],
+    [['dev', 'fix', 'pr-maintenance'], 1],
+    [['qa'], 2],
+    [['review', 'ci-wait'], 3],
+    [['awaiting-approval'], 4],
+    [['merge-queue', 'merging'], 5],
+  ]
+  const labels = ['Planned', 'Built', 'Checked', 'Reviewed', 'Your OK', 'Merged']
+  for (const [stages, nowIndex] of cases) {
+    for (const stage of stages) {
+      const snapshot = baseSnapshot({
+        claims: [claim({ issue: 'AA-1', stage, status: 'working' })],
+      })
+      const steps = stepSummary(snapshot)
+      assert.equal(steps.length, 6, stage)
+      assert.deepEqual(
+        steps.map((step) => step.label),
+        labels,
+        stage,
+      )
+      steps.forEach((step, index) => {
+        const expected =
+          index < nowIndex ? 'Done' : index === nowIndex ? 'Now' : 'To come'
+        assert.equal(step.state, expected, `${stage} ${step.label}`)
+        assert.equal(step.word, expected, `${stage} ${step.label} word`)
+      })
+    }
+  }
+  const ciWait = stepSummary(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          stage: 'ci-wait',
+          status: 'waiting-reviews',
+          review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+        }),
+      ],
+    }),
+  )
+  assert.equal(ciWait[3].label, 'Reviewed')
+  assert.equal(ciWait[3].state, 'Now')
+  const repair = stepSummary(
+    baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'fix', status: 'working' })] }),
+  )
+  assert.deepEqual(stepPairs(repair), [
+    ['Planned', 'Done'],
+    ['Built', 'Now'],
+    ['Checked', 'To come'],
+    ['Reviewed', 'To come'],
+    ['Your OK', 'To come'],
+    ['Merged', 'To come'],
+  ])
+})
+
+test('ticketSteps marks Merged Done only with recorded merge data and Not known otherwise', () => {
+  const doneWithout = stepSummary(
+    baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'done', status: 'done' })] }),
+  )
+  assert.equal(doneWithout[5].label, 'Merged')
+  assert.equal(doneWithout[5].state, 'Not known')
+  assert.equal(doneWithout[0].state, 'Done')
+
+  const recentMerged = stepSummary(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-1', stage: 'done', status: 'done' })],
+      recent: [{ time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'merged' }],
+    }),
+  )
+  assert.equal(recentMerged[5].state, 'Done')
+
+  const stateMerged = stepSummary(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          stage: 'done',
+          status: 'done',
+          pr: {
+            number: 4,
+            url: 'https://github.com/example-org/alpha/pull/4',
+            state: 'merged',
+            checks: 'passing',
+          },
+        }),
+      ],
+    }),
+  )
+  assert.equal(stateMerged[5].state, 'Done')
+
+  const released = stepSummary(
+    baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'released', status: null })] }),
+  )
+  assert.deepEqual(
+    released.map((step) => step.state),
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
+  )
+
+  const unknown = stepSummary(
+    baseSnapshot({ claims: [claim({ issue: 'AA-1', stage: 'mystery-stage', status: 'working' })] }),
+  )
+  assert.deepEqual(
+    unknown.map((step) => step.state),
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
+  )
+
+  const ideaModel = viewModel.buildViewModel(
+    baseSnapshot({ claims: [claim({ issue: 'AA-1', kind: 'idea', stage: 'spec' })] }),
+    '',
+  )
+  const ideaTicket = ticketFromModel(ideaModel, 'AA-1')
+  assert.equal(viewModel.ticketSteps(ideaModel, ideaTicket), null)
+})
+
+test('the ticket panel shows steps with words, keeps the role list below them and explains missing history or ideas', async () => {
+  const snapshot = baseSnapshot({
+    claims: [claim({ issue: 'AA-1', title: 'A building ticket', stage: 'dev', status: 'working' })],
+    recent: [
+      { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'architect' },
+      { time: '2026-02-01T11:30:00Z', issue: 'AA-1', type: 'worker_start', stage: 'spec' },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const stepItems = elements(details).filter((node) => hasClass(node, 'ticket-step'))
+  assert.equal(stepItems.length, 6)
+  assert.deepEqual(
+    stepItems.map((item) => [
+      item.getAttribute('data-step'),
+      item.getAttribute('data-step-state'),
+      elements(item).find((node) => hasClass(node, 'step-word')).textContent,
+    ]),
+    [
+      ['Planned', 'Done', 'Done'],
+      ['Built', 'Now', 'Now'],
+      ['Checked', 'To come', 'To come'],
+      ['Reviewed', 'To come', 'To come'],
+      ['Your OK', 'To come', 'To come'],
+      ['Merged', 'To come', 'To come'],
+    ],
+  )
+  const stepsList = elements(details).find((node) => hasClass(node, 'ticket-steps'))
+  const rolesList = elements(details).find((node) => hasClass(node, 'roles'))
+  assert.ok(stepsList)
+  assert.ok(rolesList)
+  const allDetailsNodes = elements(details)
+  assert.ok(allDetailsNodes.indexOf(stepsList) < allDetailsNodes.indexOf(rolesList))
+  assert.match(rolesList.textContent, /estimated|so far/)
+
+  const unknownPanel = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [claim({ issue: 'UNK-1', title: 'Unknown stage', stage: 'mystery', status: 'working' })],
+      }),
+    ),
+  })
+  titleButtonIn(unknownPanel.dom.content, 'UNK-1').click()
+  await flush(3)
+  const unknownDetails = detailsIn(unknownPanel.dom.content)
+  assert.match(unknownDetails.textContent, /Earlier steps are not recorded\./)
+  const unknownWords = elements(unknownDetails)
+    .filter((node) => hasClass(node, 'step-word'))
+    .map((node) => node.textContent)
+  assert.deepEqual(unknownWords, ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'])
+
+  const ideaPanel = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [
+          claim({
+            issue: 'IDEA-1',
+            title: 'An idea ticket',
+            kind: 'idea',
+            stage: 'spec',
+            status: 'working',
+            worker: { role: 'developer', live: true, model: null },
+          }),
+        ],
+      }),
+    ),
+  })
+  titleButtonIn(ideaPanel.dom.content, 'IDEA-1').click()
+  await flush(3)
+  const ideaDetails = detailsIn(ideaPanel.dom.content)
+  assert.equal(elements(ideaDetails).some((node) => hasClass(node, 'ticket-steps')), false)
+  assert.match(ideaDetails.textContent, /Developer is working on it/)
+  assert.match(ideaDetails.textContent, /Earlier steps are not recorded\./)
+})
+
+test('the ticket panel sections are in order with the links row last and clear missing information', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'A section ticket',
+        stage: 'dev',
+        status: 'working',
+        workspace: { name: null, branch: null },
+        pr: { number: null, url: null, state: null, checks: null },
+      }),
+    ],
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({ diff: { files: 3, additions: 42, deletions: 7 } }),
+    }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const details = detailsIn(panel.dom.content)
+  const headings = elements(details)
+    .filter((node) => node.tagName === 'H3')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, [
+    'Needs you and where it is now',
+    'What it changes',
+    'Checks',
+    'Code review',
+    'Sessions',
+    'Approve',
+  ])
+  const changes = changesSectionText(panel.dom.content)
+  assert.match(changes, /No summary is available yet\./)
+  assert.match(changes, /Size of the change: 3 files, 42 additions, 7 deletions/)
+  assert.match(changes, /Workspace Not recorded/)
+  assert.match(changes, /Branch Not recorded/)
+  assert.match(changes, /No pull request yet/)
+  const checks = checksSectionText(panel.dom.content)
+  const review = reviewSectionText(panel.dom.content)
+  assert.ok(details.textContent.indexOf('What it changes') < details.textContent.indexOf('Checks'))
+  assert.ok(details.textContent.indexOf('Checks') < details.textContent.indexOf('Code review'))
+  assert.ok(checks.length > 0)
+  assert.ok(review.length > 0)
+  const last = details.children[details.children.length - 1]
+  assert.ok(hasClass(last, 'ticket-links-row') || hasClass(last, 'detail-links'))
+  assert.match(last.textContent, /Open ticket/)
+
+  const missingPanel = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        claims: [claim({ issue: 'MISS-1', title: 'Missing details', stage: 'dev' })],
+      }),
+    ),
+    reviewRead: sampleReviewAnswer('MISS-1'),
+    reviewRemoteRead: { state: 'read-failed', issue: 'MISS-1', remote: null, forgeOk: false },
+  })
+  titleButtonIn(missingPanel.dom.content, 'MISS-1').click()
+  await flush(3)
+  assert.match(changesSectionText(missingPanel.dom.content), /Size of the change: could not read/)
+  assert.match(checksSectionText(missingPanel.dom.content), /Checks: could not read/)
+  assert.match(
+    checksSectionText(missingPanel.dom.content),
+    /Overall checks result: could not read/,
+  )
+  assert.match(changesSectionText(missingPanel.dom.content), /No pull request yet/)
+})
+
+test('the Checks section keeps every state word and only Pass carries the passed mark or success tone', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: 'Checks ticket', stage: 'dev' })] })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleRemoteAnswer('AA-1', {
+      remote: sampleRemoteData({
+        checksSummary: 'failing',
+        checks: [
+          { name: 'unit', state: 'pass', at: '2026-02-01T11:00:00Z' },
+          { name: 'lint', state: 'fail', at: null },
+          { name: 'build', state: 'pending', at: null },
+          { name: 'other', state: 'other', at: null },
+          { name: 'mystery', state: null, at: null },
+        ],
+      }),
+    }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const section = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-checks'))
+  assert.ok(section)
+  const text = section.textContent
+  assert.match(text, /Checks: Failing/)
+  assert.match(text, /unit, .*Pass/)
+  assert.match(text, /lint, .*Fail/)
+  assert.match(text, /build, .*Pending/)
+  assert.match(text, /other, Other/)
+  assert.match(text, /mystery, State unknown/)
+  const marks = elements(section).filter((node) => hasClass(node, 'check-mark'))
+  assert.equal(marks.length, 1)
+  const states = elements(section).filter((node) => hasClass(node, 'check-state'))
+  assert.equal(states.length, 5)
+  const byWord = new Map(states.map((node) => [node.textContent, node]))
+  assert.equal(byWord.get('Pass').getAttribute('data-state'), 'ok')
+  assert.equal(byWord.get('Fail').getAttribute('data-state'), 'danger')
+  assert.equal(byWord.get('Pending').getAttribute('data-state'), 'warn')
+  assert.equal(byWord.get('Other').getAttribute('data-state'), null)
+  assert.equal(byWord.get('State unknown').getAttribute('data-state'), null)
+})
+
+test('the board stays drawn behind an open ticket but is inert and focus stays in the dialog', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Dialog ticket', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BB-1', title: 'Other ticket', stage: 'qa', status: 'working' }),
+    ],
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleRemoteAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(cardsIn(panel.dom.content).length, 2)
+  const stage = elements(panel.dom.content).find((node) => hasClass(node, 'board-stage'))
+  assert.ok(stage)
+  const boardWrap = elements(stage).find((node) => hasClass(node, 'board-area'))
+  assert.ok(boardWrap)
+  assert.equal(boardWrap.hasAttribute('inert'), true)
+  assert.equal(boardWrap.getAttribute('aria-hidden'), 'true')
+  const dialog = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+  assert.ok(dialog)
+  assert.equal(dialog.getAttribute('role'), 'dialog')
+  assert.equal(dialog.getAttribute('aria-modal'), 'true')
+  const labelledBy = dialog.getAttribute('aria-labelledby')
+  assert.ok(labelledBy)
+  const titleNode = elements(dialog).find((node) => node.id === labelledBy)
+  assert.ok(titleNode)
+  assert.match(titleNode.textContent, /Dialog ticket/)
+  const close = backButtonIn(dialog)
+  assert.ok(close)
+  assert.equal(close.getAttribute('aria-label'), 'Close the ticket')
+  close.focus()
+  const boardCardTitle = focusById(panel.dom.content, 'title|AA-1')
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush(3)
+  assert.equal(panel.dom.document.activeElement, backButtonIn(panel.dom.content))
+  assert.notEqual(panel.dom.document.activeElement, focusById(panel.dom.content, 'title|AA-1'))
+  assert.equal(isInertNode(boardCardTitle), true)
+})
+
+test('Close and Escape follow the layer order and return to Approve several or settings as expected', async () => {
+  const snapshot = approveSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.ok(approveConfirmIn(panel.dom.content))
+  passEventThroughNodeThenWindow(panel.dom.document.body, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.ok(detailsIn(panel.dom.content))
+  passEventThroughNodeThenWindow(panel.dom.document.body, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.equal(cardsIn(panel.dom.content).length > 0, true)
+  assert.equal(panel.dom.document.activeElement, titleButtonIn(panel.dom.content, 'AA-1'))
+
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const sending = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    approveRun: () => pending.promise,
+    now: () => nowValue,
+  })
+  titleButtonIn(sending.dom.content, 'AA-1').click()
+  await flush(3)
+  approveButtonIn(sending.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(sending.dom.content).click()
+  await flush(3)
+  assert.ok(approveSendingIn(sending.dom.content))
+  passEventThroughNodeThenWindow(sending.dom.document.body, sending.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(detailsIn(sending.dom.content), undefined)
+  assert.equal(cardsIn(sending.dom.content).length > 0, true)
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(3)
+
+  const settingsPanel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    settingsRead: { state: 'ok', actionsEnabled: false, settings: [] },
+  })
+  titleButtonIn(settingsPanel.dom.content, 'AA-1').click()
+  await flush(3)
+  settingsPanel.dom.openSettings.click()
+  await flush(3)
+  assert.ok(elements(settingsPanel.dom.content).some((node) => hasClass(node, 'settings-page')))
+  passEventThroughNodeThenWindow(settingsPanel.dom.document.body, settingsPanel.windowListeners, {
+    key: 'Escape',
+  })
+  await flush(3)
+  assert.ok(elements(settingsPanel.dom.content).some((node) => hasClass(node, 'settings-page')))
+  buttonByText(settingsPanel.dom.content, 'Back').click()
+  await flush(3)
+  assert.ok(detailsIn(settingsPanel.dom.content))
+})
+
+test('closing a ticket restores the board scroll and focus in both surfaces, and a gone card falls back to a heading', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'Scroll ticket', stage: 'dev', status: 'working' }),
+      claim({ issue: 'BB-1', title: 'Second ticket', stage: 'qa', status: 'working' }),
+    ],
+  })
+  for (const surface of ['panel', 'editor']) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface,
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleReviewAnswer('AA-1'),
+    })
+    if (surface === 'panel') resizePanelWidth(panel, 700)
+    const board = boardIn(panel.dom.content)
+    assert.ok(board)
+    board.scrollLeft = 160
+    panel.dom.document.documentElement.scrollTop = 95
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content))
+    assert.ok(boardIn(panel.dom.content))
+    backButtonIn(panel.dom.content).click()
+    await flush(2)
+    const restoredBoard = boardIn(panel.dom.content)
+    assert.equal(restoredBoard.scrollLeft, 160, surface)
+    assert.equal(panel.dom.document.documentElement.scrollTop, 95, surface)
+    assert.equal(panel.dom.document.activeElement, titleButtonIn(panel.dom.content, 'AA-1'), surface)
+  }
+
+  const panelList = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleReviewAnswer('AA-1'),
+  })
+  panelList.dom.document.documentElement.scrollTop = 70
+  titleButtonIn(panelList.dom.content, 'AA-1').click()
+  await flush(3)
+  backButtonIn(panelList.dom.content).click()
+  await flush(2)
+  assert.equal(panelList.dom.document.documentElement.scrollTop, 70)
+  assert.equal(panelList.dom.document.activeElement, titleButtonIn(panelList.dom.content, 'AA-1'))
+
+  const gone = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: sampleReviewAnswer('AA-1'),
+  })
+  titleButtonIn(gone.dom.content, 'AA-1').click()
+  await flush(3)
+  gone.handlers['status.changed'](
+    okPayload(
+      baseSnapshot({
+        claims: [claim({ issue: 'BB-1', title: 'Second ticket', stage: 'qa', status: 'working' })],
+      }),
+    ),
+  )
+  await flush(3)
+  assert.equal(detailsIn(gone.dom.content), undefined)
+  const active = gone.dom.document.activeElement
+  assert.ok(active)
+  assert.notEqual(active.getAttribute('data-focus-heading'), null)
+})
+
+test('a refresh keeps the panel scroll, focus and open confirmation, and the slide in plays once per opening', async () => {
+  const snapshot = approveSnapshot()
+  const panel = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  const firstPanel = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+  assert.ok(firstPanel)
+  assert.equal(hasClass(firstPanel, 'ticket-panel-slide'), true)
+  await flush(3)
+  const settledPanel = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+  assert.equal(hasClass(settledPanel, 'ticket-panel-slide'), false)
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  const confirmHeading = focusById(panel.dom.content, 'approve-confirm-heading|AA-1')
+  assert.ok(confirmHeading)
+  assert.equal(panel.dom.document.activeElement, confirmHeading)
+  const currentPanel = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+  currentPanel.scrollTop = 66
+  panel.dom.refresh.click()
+  await flush(3)
+  const nextPanel = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+  assert.equal(nextPanel.scrollTop, 66)
+  assert.equal(hasClass(nextPanel, 'ticket-panel-slide'), false)
+  assert.equal(
+    panel.dom.document.activeElement,
+    focusById(panel.dom.content, 'approve-confirm-heading|AA-1'),
+  )
+  assert.ok(approveConfirmIn(panel.dom.content))
+
+  const demo = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&width=320&open=ZZ-101' },
+  })
+  await flush(3)
+  const demoPanel = elements(demo.dom.content).find((node) => hasClass(node, 'ticket-panel'))
+  assert.ok(demoPanel)
+  assert.equal(hasClass(demoPanel, 'ticket-panel-slide'), false)
+
+  const mediaStart = styleSource.indexOf('@media (prefers-reduced-motion: no-preference)')
+  assert.notEqual(mediaStart, -1, 'the reduced motion media query is present')
+  const motionBlock = styleSource.slice(mediaStart)
+  assert.match(motionBlock, /@keyframes ticket-panel-slide-in/)
+  assert.match(motionBlock, /\.ticket-panel-slide\s*\{[^}]*animation:/s)
+  const beforeMotion = styleSource.slice(0, mediaStart)
+  assert.doesNotMatch(beforeMotion, /@keyframes ticket-panel-slide-in/)
+  assert.doesNotMatch(beforeMotion, /\.ticket-panel-slide\s*\{/)
+  assert.doesNotMatch(scriptSource, /clientWidth|window\.innerWidth|matchMedia/)
+})
+
+test('the ticket panel takes the wide class from 700 pixels and full width below 680 in both surfaces', async () => {
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: 'Width ticket', stage: 'dev' })] })
+  for (const surface of ['panel', 'editor']) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      surface,
+      reviewRead: sampleReviewAnswer('AA-1'),
+      reviewRemoteRead: sampleReviewAnswer('AA-1'),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(2)
+    const panelClass = () => {
+      const node = elements(panel.dom.content).find((item) => hasClass(item, 'ticket-panel'))
+      assert.ok(node)
+      return node
+    }
+    resizePanelWidth(panel, 700)
+    await flush(2)
+    assert.equal(hasClass(panelClass(), 'ticket-panel-wide'), true, `${surface} wide at 700`)
+    assert.equal(hasClass(panelClass(), 'ticket-panel-full'), false, `${surface} wide at 700`)
+    resizePanelWidth(panel, 900)
+    await flush(2)
+    assert.equal(hasClass(panelClass(), 'ticket-panel-wide'), true, `${surface} wide at 900`)
+    resizePanelWidth(panel, 680)
+    await flush(2)
+    assert.equal(hasClass(panelClass(), 'ticket-panel-wide'), true, `${surface} keeps hysteresis at 680`)
+    resizePanelWidth(panel, 679)
+    await flush(2)
+    assert.equal(hasClass(panelClass(), 'ticket-panel-full'), true, `${surface} full at 679`)
+    assert.equal(hasClass(panelClass(), 'ticket-panel-wide'), false, `${surface} full at 679`)
+  }
+  assert.doesNotMatch(styleSource, /@media[^{]*700/)
+})
+
+test('the settings page groups options under Pause, Whole factory and projects with one sentence each', async () => {
+  const panel = await openSettingsPanel()
+  const page = elements(panel.dom.content).find((node) => hasClass(node, 'settings-page'))
+  assert.ok(page)
+  const headings = elements(page)
+    .filter((node) => node.tagName === 'H3')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['Pause', 'Whole factory', 'Alpha Repo'])
+  const pauseSection = elements(page).find((node) => hasClass(node, 'settings-pause'))
+  assert.match(pauseSection.textContent, /Pause new work/)
+  assert.match(pauseSection.textContent, /Running work continues\. No new tickets or ideas start\./)
+  assert.match(pauseSection.textContent, /New work is not paused/)
+  const expectedRows = {
+    'limits.maxConcurrentImplementations': ['Tickets at the same time', 'How many tickets the factory works on at once.', '5 tickets'],
+    'limits.maxRemediationAttempts': ['Repair tries', 'How often the factory tries to fix a change before it asks you.', '3 times'],
+    allowBotMerge: ['Merging', 'Whether the factory may merge after you approve.', 'Off'],
+    prScreenshots: ['Pictures', 'When pull requests include pictures of the screen.', 'Off'],
+  }
+  for (const [key, [title, sentence, value]] of Object.entries(expectedRows)) {
+    const row = settingsSectionByKey(panel, key)
+    assert.ok(row, key)
+    const rowTitle = elements(row).find((node) => hasClass(node, 'settings-row-title'))
+    const rowSentence = elements(row).find((node) => hasClass(node, 'settings-sentence'))
+    const rowValue = elements(row).find((node) => hasClass(node, 'settings-value'))
+    assert.equal(rowTitle.textContent, title, key)
+    assert.equal(rowSentence.textContent, sentence, key)
+    assert.equal(rowValue.textContent, value, key)
+  }
+  const project = elements(page).find((node) => hasClass(node, 'settings-project'))
+  assert.ok(project)
+  const projectRows = elements(project).filter((node) => hasClass(node, 'settings-row'))
+  assert.deepEqual(
+    projectRows.map((row) => row.getAttribute('data-setting-key')),
+    ['allowBotMerge', 'prScreenshots'],
+  )
+  assert.equal(
+    page.textContent.split('Every change asks "Are you sure?" first.').length - 1,
+    1,
+  )
+  const plusLabels = elements(page)
+    .filter((node) => hasClass(node, 'settings-step-plus'))
+    .map((node) => node.getAttribute('aria-label'))
+  const minusLabels = elements(page)
+    .filter((node) => hasClass(node, 'settings-step-minus'))
+    .map((node) => node.getAttribute('aria-label'))
+  assert.ok(plusLabels.includes('Increase tickets at the same time'))
+  assert.ok(plusLabels.includes('Increase repair tries'))
+  assert.ok(minusLabels.includes('Decrease tickets at the same time'))
+  assert.ok(minusLabels.includes('Decrease repair tries'))
+  assert.match(page.textContent, /Standard value/)
+  assert.match(page.textContent, /Same as the whole factory/)
+  assert.match(page.textContent, /Tickets waiting for approval or merging count too\./)
+
+  const off = await openSettingsPanel({
+    settingsRead: { state: 'ok', actionsEnabled: false, settings: settingsRows() },
+  })
+  assert.match(off.dom.content.textContent, /Changing settings from the dashboard is off/)
+  assert.equal(
+    off.dom.content.textContent.includes('Every change asks "Are you sure?" first.'),
+    false,
+  )
+  const unsupported = await openSettingsPanel({
+    settingsRead: { state: 'unsupported', actionsEnabled: false, settings: [] },
+  })
+  assert.match(unsupported.dom.content.textContent, /Update the factory to use this/)
 })

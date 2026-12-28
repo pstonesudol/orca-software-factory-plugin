@@ -405,6 +405,18 @@ async function startPanel(options = {}) {
   }
 }
 
+function pressWindowEscape(panel) {
+  const event = {
+    type: 'keydown',
+    key: 'Escape',
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true
+    },
+  }
+  for (const listener of panel.windowListeners.keydown || []) listener(event)
+}
+
 function batchViewIn(content) {
   return elements(content).find((node) => hasClass(node, 'batch-page')) || null
 }
@@ -1072,9 +1084,7 @@ test('Escape and Back clear the selection and nothing is written to storage or a
   toggleRow(panel.dom.content, 'AA-1')
   await flush(2)
   assert.equal(continueButtonIn(panel.dom.content).textContent, 'Continue with 1 selected')
-  for (const listener of panel.windowListeners.keydown || []) {
-    listener({ type: 'keydown', key: 'Escape', preventDefault() {} })
-  }
+  pressWindowEscape(panel)
   await flush(3)
   assert.equal(batchViewIn(panel.dom.content), null)
   elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button')).click()
@@ -1086,9 +1096,7 @@ test('Escape and Back clear the selection and nothing is written to storage or a
   continueButtonIn(panel.dom.content).click()
   await flush(2)
   assert.ok(confirmWrapIn(panel.dom.content))
-  for (const listener of panel.windowListeners.keydown || []) {
-    listener({ type: 'keydown', key: 'Escape', preventDefault() {} })
-  }
+  pressWindowEscape(panel)
   await flush(2)
   assert.equal(confirmWrapIn(panel.dom.content), null)
   assert.equal(continueButtonIn(panel.dom.content).textContent, 'Continue with 1 selected')
@@ -1115,7 +1123,7 @@ test('pressing a title opens details and Back returns to the batch view with the
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
   const back = elements(panel.dom.content).find((node) => hasClass(node, 'back-button'))
   assert.ok(back)
-  assert.equal(back.textContent, 'Back to Approve several')
+  assert.equal(back.textContent, 'Close')
   back.click()
   await flush(10)
   assert.ok(batchViewIn(panel.dom.content))
@@ -1397,10 +1405,14 @@ test('F5: Escape in ticket details opened from the batch view keeps the selectio
   focusNodeIn(panel.dom.content, 'batch-title|AA-2').click()
   await flush(80)
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
-  for (const listener of panel.windowListeners.keydown || []) {
-    listener({ type: 'keydown', key: 'Escape', preventDefault() {} })
-  }
+  pressWindowEscape(panel)
   await flush(5)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')), false)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true)
+
+  focusNodeIn(panel.dom.content, 'batch-title|AA-2').click()
+  await flush(80)
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
   const approveButton = focusNodeIn(panel.dom.content, 'approve|AA-2')
   assert.ok(approveButton)
@@ -1409,20 +1421,15 @@ test('F5: Escape in ticket details opened from the batch view keeps the selectio
   assert.ok(confirmWrapIn(panel.dom.content) === null)
   const approveConfirm = elements(panel.dom.content).find((node) => hasClass(node, 'approve-confirm'))
   assert.ok(approveConfirm)
-  for (const listener of panel.windowListeners.keydown || []) {
-    listener({ type: 'keydown', key: 'Escape', preventDefault() {} })
-  }
+  pressWindowEscape(panel)
   await flush(5)
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
   assert.equal(
     elements(panel.dom.content).some((node) => hasClass(node, 'approve-confirm')),
     false,
   )
-  const back = elements(panel.dom.content).find((node) => hasClass(node, 'back-button'))
-  assert.ok(back)
-  assert.equal(back.textContent, 'Back to Approve several')
-  back.click()
-  await flush(10)
+  pressWindowEscape(panel)
+  await flush(5)
   assert.ok(batchViewIn(panel.dom.content))
   assert.equal(continueButtonIn(panel.dom.content).textContent, 'Continue with 1 selected')
   assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true)
