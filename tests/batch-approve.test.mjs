@@ -953,7 +953,7 @@ test('closing and reopening the batch view sends nothing and only reads the last
   elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button')).click()
   await flush(4)
   assert.equal(panel.batchRunRequests.length, 1)
-  assert.equal(panel.batchReadRequests.length, readsBefore + 1)
+  assert.equal(panel.batchReadRequests.length, readsBefore, 'a finished group is not read again')
   assert.equal(resultEntriesIn(panel.dom.content).length, 2)
   assert.equal(batchViewIn(panel.dom.content) !== null, true)
 })
@@ -1270,6 +1270,8 @@ test('F2: a fresh page reads and shows a running or finished group without sendi
   assert.equal(running.batchRunRequests.length, 0)
   t.mock.timers.tick(2000)
   await flush(6)
+  t.mock.timers.tick(2000)
+  await flush(6)
   assert.equal(resultEntriesIn(running.dom.content).length, 2)
   assert.equal(running.batchRunRequests.length, 0)
 })
@@ -1316,8 +1318,13 @@ test('F3: the last result stays reachable after Back when fewer than two tickets
   elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
   await flush(3)
   assert.equal(batchViewIn(panel.dom.content), null)
-  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
-  assert.ok(entry, 'the result entry stays reachable with one waiting ticket')
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'batch-entry-button')),
+    false,
+    'no Approve several button with one waiting ticket',
+  )
+  const entry = offerButtonIn(panel.dom.content)
+  assert.ok(entry, 'the result stays reachable through its offer with one waiting ticket')
   entry.click()
   await flush(6)
   assert.ok(batchViewIn(panel.dom.content))
@@ -1688,8 +1695,11 @@ test('F12: a failed first read shows the error, offers Read again and a later re
   await flush(10)
   assert.equal(panel.batchDiscoveryRequests.length, 2)
   assert.equal(panel.batchRunRequests.length, 0)
-  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(batchViewIn(panel.dom.content), null, 'Read again on the list only offers')
+  offerButtonIn(panel.dom.content).click()
+  await flush(10)
   assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+  assert.equal(panel.batchRunRequests.length, 0)
 
   const second = await startPanel({
     payload: okPayload(snapshot({ claims })),
@@ -1704,7 +1714,8 @@ test('F12: a failed first read shows the error, offers Read again and a later re
   await flush(20)
   assert.equal(second.batchDiscoveryRequests.length, 2)
   assert.equal(second.batchRunRequests.length, 0)
-  assert.ok(batchViewIn(second.dom.content))
+  assert.equal(batchViewIn(second.dom.content), null, 'a retry never opens the group by itself')
+  assert.ok(offerButtonIn(second.dom.content))
 })
 
 test('F13: a page that did not send a running group shows only progress without confirmation facts', async (t) => {
@@ -1854,8 +1865,8 @@ test('a running group stays reachable after Back with fewer than two waiting tic
   assert.ok(back)
   back.click()
   await flush(3)
-  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
-  assert.ok(entry, 'the running group entry stays reachable')
+  const entry = offerButtonIn(panel.dom.content)
+  assert.ok(entry, 'the running group stays reachable through its offer')
   entry.click()
   await flush(6)
   assert.ok(batchViewIn(panel.dom.content))
@@ -2111,9 +2122,12 @@ async function runDiscoveryMatrix(paths, outcome, t) {
         continue
       }
       assert.ok(leftBehindNoticeFor(panel, 'AA-2'), label + ': label notice is raised')
-      if (stateName === 'closed') {
+      if (stateName === 'closed' && pathName === 'pageLoad') {
         assertDiscoveryShowing(panel, outcome, label)
         continue
+      }
+      if (stateName === 'closed') {
+        assert.equal(batchViewIn(panel.dom.content), null, label + ': only the first read opens')
       }
       if (pathName === 'back') {
         if (stateName === 'detailsBatch') {
@@ -2247,9 +2261,8 @@ test('F12: Read again inside an open selecting view keeps the selection and the 
   elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
   await flush(14)
   assert.equal(batchViewIn(panel.dom.content), null)
-  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  const entry = offerButtonIn(panel.dom.content)
   assert.ok(entry, 'the group stays reachable with fewer than two waiting tickets')
-  assert.equal(entry.textContent, 'View last approval result')
   entry.click()
   await flush(14)
   assert.ok(batchViewIn(panel.dom.content))
