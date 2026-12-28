@@ -18900,7 +18900,7 @@ test('the Checks section keeps every state word and only Pass carries the passed
   assert.equal(byWord.get('State unknown').getAttribute('data-state'), null)
 })
 
-test('the board stays drawn behind an open ticket but is inert and focus stays in the dialog', async () => {
+test('the board stays drawn behind an open ticket but is inert and focus stays in the ticket dialog', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', title: 'Dialog ticket', stage: 'dev', status: 'working' }),
@@ -18925,7 +18925,9 @@ test('the board stays drawn behind an open ticket but is inert and focus stays i
   const dialog = elements(panel.dom.content).find((node) => hasClass(node, 'ticket-panel'))
   assert.ok(dialog)
   assert.equal(dialog.getAttribute('role'), 'dialog')
-  assert.equal(dialog.getAttribute('aria-modal'), 'true')
+  assert.equal(dialog.getAttribute('aria-modal'), null)
+  assert.equal(isInertNode(panel.dom.openSettings), false)
+  assert.equal(isInertNode(panel.dom.refresh), false)
   const labelledBy = dialog.getAttribute('aria-labelledby')
   assert.ok(labelledBy)
   const titleNode = elements(dialog).find((node) => node.id === labelledBy)
