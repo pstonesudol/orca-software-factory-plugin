@@ -367,4 +367,39 @@ export function walk(root, visit) {
   return nodes
 }
 
+export function passEventThroughNodeThenWindow(node, windowListeners, event) {
+  const details = event || {}
+  let propagationStopped = false
+  const evt = {
+    type: details.type || 'keydown',
+    key: details.key || '',
+    repeat: details.repeat === true,
+    target: node,
+    currentTarget: node,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true
+    },
+    stopPropagation() {
+      propagationStopped = true
+    },
+  }
+  if (typeof details.preventDefault === 'function') {
+    evt.preventDefault = details.preventDefault.bind(evt)
+  }
+  if (typeof details.stopPropagation === 'function') {
+    evt.stopPropagation = details.stopPropagation.bind(evt)
+  }
+  node.dispatchEvent(evt.type, evt)
+  if (!propagationStopped) {
+    const listeners = (windowListeners && windowListeners[evt.type]) || []
+    for (const listener of listeners.slice()) {
+      evt.currentTarget = evt.target
+      listener.call(node, evt)
+      if (propagationStopped) break
+    }
+  }
+  return evt
+}
+
 export { FakeNode }
