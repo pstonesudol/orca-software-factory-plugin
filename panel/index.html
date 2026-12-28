@@ -2610,7 +2610,10 @@
             })
           }
           if (stage === null) return all('Not known')
-          if (stage === 'done' || stage === 'released') {
+          if (stage === 'released') {
+            return all(ticketMergedEvidence(snapshot, t) ? 'Done' : 'Not known')
+          }
+          if (stage === 'done') {
             var merged = ticketMergedEvidence(snapshot, t)
             return labels.map(function (label, index) {
               if (index === labels.length - 1) {
