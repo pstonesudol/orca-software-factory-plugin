@@ -18839,7 +18839,20 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
   )
   assert.deepEqual(
     released.map((step) => step.state),
-    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
+  )
+
+  const releasedStoppedEarly = stepSummary(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-1', stage: 'released', status: 'requeued' })],
+      recent: [
+        { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'triage' },
+      ],
+    }),
+  )
+  assert.deepEqual(
+    releasedStoppedEarly.map((step) => step.state),
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
   )
 
   const releasedRecentMerged = stepSummary(
@@ -18870,7 +18883,10 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
       ],
     }),
   )
-  assert.equal(releasedStateMerged[5].state, 'Done')
+  assert.deepEqual(
+    releasedStateMerged.map((step) => step.state),
+    ['Done', 'Done', 'Done', 'Done', 'Done', 'Done'],
+  )
 
   const releasedOldMergeEntry = stepSummary(
     baseSnapshot({
@@ -18883,7 +18899,7 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
   )
   assert.deepEqual(
     releasedOldMergeEntry.map((step) => step.state),
-    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
   )
 
   const releasedMissingRecent = stepSummary(
@@ -18894,7 +18910,7 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
   )
   assert.deepEqual(
     releasedMissingRecent.map((step) => step.state),
-    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
   )
 
   const doneOldMergeEntry = stepSummary(
