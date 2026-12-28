@@ -5032,6 +5032,15 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   assert.ok(selectedMatch, 'selected card rule is present')
   assert.match(selectedMatch[1], /border-color:\s*var\(--sf-hover-text\)/)
   assert.match(selectedMatch[1], /box-shadow:\s*inset\s+\d+px\s+0\s+0\s+0\s+var\(--sf-hover-text\)/)
+  const needsYouHover = styleSource.match(
+    /\.card\.card-needs-you:hover,\s*\.card\.card-needs-you\.selected\s*\{([^}]*)\}/s,
+  )
+  assert.ok(needsYouHover, 'needs you cards restore the hover and selected border')
+  assert.match(needsYouHover[1], /border-color:\s*var\(--sf-hover-text\)/)
+  assert.ok(
+    needsYouHover.index > styleSource.indexOf('.card.card-needs-you {'),
+    'the needs you hover rule follows the needs you border rule',
+  )
   assert.match(styleSource, /\.card\.selected\s+\.title\s*\{[^}]*font-weight:\s*600/s)
   const ticketsBlock = tokenBlock(styleSource, '.tickets {')
   assert.match(ticketsBlock, /gap:\s*6px/)
