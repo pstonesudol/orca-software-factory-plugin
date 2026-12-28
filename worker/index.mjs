@@ -8,7 +8,10 @@ import { ownerNeedsFor } from './owner-needs.mjs'
 import { botId as checkedBotId } from './shape.mjs'
 import { runOwnerApprove } from './run-approve.mjs'
 import { runTicketDetail } from './run-detail.mjs'
+import { runOwnerPause } from './run-pause.mjs'
+import { runSettingsSet, runSettingsShow } from './run-settings.mjs'
 import { runStatus } from './run-status.mjs'
+import { SETTINGS_KEYS, validSettingsRepository } from './settings-shape.mjs'
 import { slug } from './shape.mjs'
 import { statusBarItemFor } from './status-bar.mjs'
 import { createTitleStore } from './titles.mjs'
@@ -23,6 +26,37 @@ export const POLL_MS = 60_000
 
 let approvalRunning = false
 let approvalAbortController = null
+let changeRunning = false
+let changeAbortController = null
+
+const SETTINGS_MAX_ROWS = 60
+const LIMIT_KEYS = ['limits.maxConcurrentImplementations', 'limits.maxRemediationAttempts']
+const SETTINGS_KEY_SET = new Set(SETTINGS_KEYS)
+const SETTINGS_REFUSAL_CODES = new Set([
+  'switch-off',
+  'locked',
+  'approval-not-required',
+  'value-changed',
+  'busy',
+  'unknown-repository',
+  'policy-unreadable',
+  'policy-check-failed',
+  'write-failed',
+  'bad-arguments',
+  'bad-value',
+  'unknown-key',
+])
+const SETTINGS_INT_TOKEN = /^(0|[1-9][0-9]*)$/
+const SETTINGS_SHOT_TOKENS = ['off', 'ui-only', 'always']
+const PAUSE_HOURS = [1, 4, 12]
+const PAUSE_WORDS = new Set([
+  'done',
+  'other-pause',
+  'failed',
+  'missing-command',
+  'timed-out',
+  'unclear',
+])
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -73,7 +107,10 @@ export default function activate(orca, deps = {}) {
     lastGood: null,
   }
   let rememberedApprovalRead = null
+  let rememberedSettings = null
+  let settingsReadInFlight = null
   let inFlight = null
+  let statusReadGeneration = 0
   const read = deps.runStatus ?? runStatus
   const now = deps.now ?? Date.now
   const titles = createTitleStore({ now })
@@ -81,10 +118,13 @@ export default function activate(orca, deps = {}) {
   let remoteInFlight = null
   let shutDown = false
   const remoteAbort = typeof AbortController === 'function' ? new AbortController() : null
+  changeRunning = false
+  changeAbortController = null
   shutdownActive = () => {
     shutDown = true
     if (remoteAbort) remoteAbort.abort()
     if (approvalAbortController) approvalAbortController.abort()
+    if (changeAbortController) changeAbortController.abort()
   }
 
   function buildPayload() {
@@ -147,9 +187,9 @@ export default function activate(orca, deps = {}) {
     return remoteInFlight
   }
 
-  function readStatus() {
-    if (inFlight) return inFlight
-    inFlight = (async () => {
+  function beginStatusRead() {
+    const generation = ++statusReadGeneration
+    return (async () => {
       const started = Date.now()
       let raw
       try {
@@ -159,6 +199,7 @@ export default function activate(orca, deps = {}) {
       }
       const durationMs = Math.max(0, Date.now() - started)
       const readAt = new Date().toISOString()
+      if (shutDown || generation !== statusReadGeneration) return buildPayload()
 
       state.state = raw.state
       state.reason = raw.reason ?? null
@@ -173,7 +214,6 @@ export default function activate(orca, deps = {}) {
       }
 
       const payload = buildPayload()
-      if (shutDown) return payload
 
       try {
         orca.log(
@@ -198,10 +238,28 @@ export default function activate(orca, deps = {}) {
         maybeRefreshTitles()
       }
       return payload
-    })().finally(() => {
-      inFlight = null
-    })
-    return inFlight
+    })()
+  }
+
+  function readStatus() {
+    if (inFlight) return inFlight
+    const promise = beginStatusRead()
+    inFlight = promise
+    const clear = () => {
+      if (inFlight === promise) inFlight = null
+    }
+    promise.then(clear, clear)
+    return promise
+  }
+
+  function readStatusFresh() {
+    const promise = beginStatusRead()
+    inFlight = promise
+    const clear = () => {
+      if (inFlight === promise) inFlight = null
+    }
+    promise.then(clear, clear)
+    return promise
   }
 
   const readDetail = deps.runTicketDetail ?? runTicketDetail
@@ -805,6 +863,353 @@ export default function activate(orca, deps = {}) {
     return answer
   }
 
+  function settingsStoredToken(row) {
+    if (!row || row.value === null || row.value === undefined) return 'unset'
+    if (typeof row.value === 'boolean') return row.value ? 'true' : 'false'
+    if (typeof row.value === 'number') return String(row.value)
+    return typeof row.value === 'string' ? row.value : 'unset'
+  }
+
+  function findSettingsRow(rows, key, repository) {
+    if (!Array.isArray(rows)) return null
+    let match = null
+    for (const row of rows) {
+      if (!row || row.key !== key) continue
+      const found =
+        repository === null
+          ? row.repository === null
+          : Boolean(row.repository && row.repository.slug === repository)
+      if (!found) continue
+      if (match !== null) return null
+      match = row
+    }
+    return match
+  }
+
+  function validateSettingsSetInput(input) {
+    if (!isPlainObject(input)) return 'bad-arguments'
+    const keys = Object.keys(input)
+    if (
+      keys.length !== 4 ||
+      !Object.prototype.hasOwnProperty.call(input, 'key') ||
+      !Object.prototype.hasOwnProperty.call(input, 'repository') ||
+      !Object.prototype.hasOwnProperty.call(input, 'next') ||
+      !Object.prototype.hasOwnProperty.call(input, 'shown')
+    ) {
+      return 'bad-arguments'
+    }
+    if (typeof input.key !== 'string') return 'bad-arguments'
+    if (!SETTINGS_KEY_SET.has(input.key)) return 'unknown-key'
+    const isLimit = LIMIT_KEYS.includes(input.key)
+    if (isLimit) {
+      if (input.repository !== null) return 'bad-arguments'
+      if (
+        typeof input.next !== 'string' ||
+        input.next.length > 3 ||
+        !SETTINGS_INT_TOKEN.test(input.next)
+      ) {
+        return 'bad-value'
+      }
+    } else {
+      if (!validSettingsRepository(input.repository)) return 'bad-arguments'
+      if (input.key === 'allowBotMerge') {
+        if (input.next !== 'true' && input.next !== 'false') return 'bad-value'
+      } else if (!SETTINGS_SHOT_TOKENS.includes(input.next)) {
+        return 'bad-value'
+      }
+    }
+    if (
+      typeof input.shown !== 'string' ||
+      input.shown.length === 0 ||
+      input.shown.length > 64 ||
+      CONTROL.test(input.shown)
+    ) {
+      return 'bad-arguments'
+    }
+    return null
+  }
+
+  function checkSettingsNext(row, token) {
+    if (!row || typeof token !== 'string') return 'bad-value'
+    if (row.type === 'integer') {
+      if (token.length > 3 || !SETTINGS_INT_TOKEN.test(token)) return 'bad-value'
+      const number = Number(token)
+      if (!Number.isSafeInteger(number)) return 'bad-value'
+      if (typeof row.min !== 'number' || typeof row.max !== 'number') return 'bad-value'
+      if (number < row.min || number > row.max) return 'bad-value'
+      return null
+    }
+    if (row.type === 'boolean') {
+      if (token !== 'true' && token !== 'false') return 'bad-value'
+      const desired = token === 'true'
+      if (Array.isArray(row.options) && !row.options.includes(desired)) return 'bad-value'
+      return null
+    }
+    if (row.type === 'string') {
+      if (!SETTINGS_SHOT_TOKENS.includes(token)) return 'bad-value'
+      if (Array.isArray(row.options) && !row.options.includes(token)) return 'bad-value'
+      return null
+    }
+    return 'bad-value'
+  }
+
+  async function performSettingsShow(callDeps) {
+    const runner = deps.runSettingsShow ?? runSettingsShow
+    let result
+    try {
+      result = await runner(callDeps)
+    } catch {
+      result = null
+    }
+    if (result && result.state === 'ok' && result.shaped && result.shaped.ok === true) {
+      const rows = Array.isArray(result.shaped.settings)
+        ? result.shaped.settings.slice(0, SETTINGS_MAX_ROWS)
+        : []
+      const actionsEnabled = result.shaped.actionsEnabled === true
+      rememberedSettings = { actionsEnabled, rows, readAt: now() }
+      return { ok: true, state: 'ok', code: null, actionsEnabled, settings: rows }
+    }
+    let stateWord = 'read-failed'
+    let code = null
+    if (result && result.state === 'missing-command') stateWord = 'unsupported'
+    else if (result && result.state === 'timed-out') stateWord = 'timed-out'
+    else if (result && result.state === 'command-error') code = result.reason ?? null
+    else if (result && typeof result.reason === 'string') code = result.reason
+    return { ok: false, state: stateWord, code, actionsEnabled: false, settings: null }
+  }
+
+  async function readSettings() {
+    const startedAt = Date.now()
+    if (changeRunning) {
+      const answer = { state: 'busy', actionsEnabled: false, settings: [] }
+      logSessions('settings.read', answer.state, startedAt)
+      return answer
+    }
+    if (settingsReadInFlight) return settingsReadInFlight
+    const promise = (async () => {
+      const read = await performSettingsShow({ ...deps })
+      const answer = read.ok
+        ? { state: 'ok', actionsEnabled: read.actionsEnabled, settings: read.settings }
+        : { state: read.state, actionsEnabled: false, settings: [] }
+      logSessions('settings.read', answer.state, startedAt)
+      return answer
+    })()
+    settingsReadInFlight = promise
+    const clear = () => {
+      if (settingsReadInFlight === promise) settingsReadInFlight = null
+    }
+    promise.then(clear, clear)
+    return promise
+  }
+
+  function settingsRefusalForRead(read) {
+    if (read.code === 'policy-unreadable') return 'policy-unreadable'
+    if (read.state === 'timed-out') return 'timeout'
+    if (read.code === 'switch-off') return 'switch-off'
+    return 'unclear'
+  }
+
+  function settingsSetStateForResult(result) {
+    if (!result || typeof result !== 'object') return 'unclear'
+    if (result.state === 'timed-out') return 'timeout'
+    if (result.state === 'ok') {
+      if (result.shaped && result.shaped.ok === true) return 'ok'
+      const code = result.shaped && result.shaped.code
+      return typeof code === 'string' && SETTINGS_REFUSAL_CODES.has(code) ? code : 'unclear'
+    }
+    if (result.state === 'command-error') {
+      const code = result.shaped && result.shaped.code
+      return typeof code === 'string' && SETTINGS_REFUSAL_CODES.has(code) ? code : 'unclear'
+    }
+    return 'unclear'
+  }
+
+  async function settingsSet(input) {
+    const startedAt = Date.now()
+    const invalid = validateSettingsSetInput(input)
+    if (invalid) {
+      logSessions('settings.set', invalid, startedAt)
+      return { state: invalid, actionsEnabled: false, settings: [] }
+    }
+    if (changeRunning) {
+      const post = await performSettingsShow({ ...deps })
+      const answer = {
+        state: 'busy',
+        actionsEnabled: post.ok ? post.actionsEnabled : false,
+        settings: post.ok ? post.settings : null,
+      }
+      logSessions('settings.set', answer.state, startedAt)
+      return answer
+    }
+    changeRunning = true
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    if (controller) changeAbortController = controller
+    let stateWord = 'unclear'
+    let post = null
+    let aborted = false
+    try {
+      const pre = await performSettingsShow(
+        controller ? { ...deps, signal: controller.signal } : { ...deps },
+      )
+      if (!pre.ok) {
+        stateWord = settingsRefusalForRead(pre)
+      } else {
+        const repository = input.repository
+        const row = findSettingsRow(pre.settings, input.key, repository)
+        let refusal = null
+        if (!row) {
+          refusal = 'value-changed'
+          stateWord = refusal
+        } else {
+          const stored = settingsStoredToken(row)
+          if (input.shown !== stored) refusal = 'value-changed'
+          else if (pre.actionsEnabled !== true) refusal = 'switch-off'
+          else if (row.locked === true || row.notEditableReason === 'locked') refusal = 'locked'
+          else if (row.editable !== true) {
+            refusal =
+              row.notEditableReason === 'switch-off'
+                ? 'switch-off'
+                : row.notEditableReason === 'approval-not-required'
+                  ? 'approval-not-required'
+                  : 'bad-value'
+          } else {
+            refusal = checkSettingsNext(row, input.next)
+          }
+          if (refusal === null) {
+            const runner = deps.runSettingsSet ?? runSettingsSet
+            let result
+            try {
+              const callDeps = {
+                ...deps,
+                key: input.key,
+                repo: row.repository ? row.repository.slug : null,
+                old: stored,
+                new: input.next,
+              }
+              if (controller) callDeps.signal = controller.signal
+              result = await runner(callDeps)
+            } catch {
+              result = null
+            }
+            stateWord = settingsSetStateForResult(result)
+          } else {
+            stateWord = refusal
+          }
+        }
+      }
+      aborted = Boolean(controller && controller.signal.aborted)
+      if (!aborted) post = await performSettingsShow({ ...deps })
+    } finally {
+      changeRunning = false
+      if (changeAbortController === controller) changeAbortController = null
+    }
+    const answer = {
+      state: stateWord,
+      actionsEnabled: post && post.ok ? post.actionsEnabled : false,
+      settings: post && post.ok ? post.settings : null,
+    }
+    logSessions('settings.set', answer.state, startedAt)
+    return answer
+  }
+
+  function validatePauseInput(input) {
+    if (!isPlainObject(input)) return false
+    const keys = Object.keys(input)
+    if (input.action === 'start') {
+      if (keys.length !== 2 || !Object.prototype.hasOwnProperty.call(input, 'hours')) return false
+      return PAUSE_HOURS.includes(input.hours)
+    }
+    if (input.action === 'stop') {
+      return keys.length === 1
+    }
+    return false
+  }
+
+  function pauseWordFor(result) {
+    if (typeof result !== 'string' || !PAUSE_WORDS.has(result)) return 'unclear'
+    return result
+  }
+
+  function pauseIsLive(pause, currentNow) {
+    if (!isPlainObject(pause)) return true
+    if (typeof pause.expiresAt !== 'string') return true
+    const expiresMs = Date.parse(pause.expiresAt)
+    if (!Number.isFinite(expiresMs)) return true
+    const nowValue =
+      typeof currentNow === 'number' && Number.isFinite(currentNow) ? currentNow : Date.now()
+    return expiresMs > nowValue
+  }
+
+  async function pauseRun(input) {
+    const startedAt = Date.now()
+    if (!validatePauseInput(input)) {
+      logSessions('pause.run', 'bad-input', startedAt)
+      return { state: 'bad-input', pauseStateRead: true }
+    }
+    const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
+    const fallback =
+      !snapshot && state.lastGood && state.lastGood.shaped ? state.lastGood.shaped : null
+    const known = snapshot || fallback
+    const knownFactory = known && isPlainObject(known.factory) ? known.factory : null
+    if (knownFactory && knownFactory.intakePauseSupported !== true) {
+      logSessions('pause.run', 'unsupported', startedAt)
+      return { state: 'unsupported', pauseStateRead: true }
+    }
+    if (!snapshot || !knownFactory || knownFactory.intakePauseSupported !== true) {
+      logSessions('pause.run', 'unclear', startedAt)
+      return { state: 'unclear', pauseStateRead: false }
+    }
+    const factory = knownFactory
+    if (factory.intakePause !== null && factory.intakePause !== undefined) {
+      const pause = factory.intakePause
+      const nowValue = now()
+      const currentNow =
+        typeof nowValue === 'number' && Number.isFinite(nowValue) ? nowValue : Date.now()
+      if (pauseIsLive(pause, currentNow)) {
+        const owner =
+          isPlainObject(pause) && typeof pause.owner === 'string' ? pause.owner : null
+        if (owner !== 'owner') {
+          logSessions('pause.run', 'other-pause', startedAt)
+          return { state: 'other-pause', pauseStateRead: true }
+        }
+      }
+    }
+    if (changeRunning) {
+      logSessions('pause.run', 'busy', startedAt)
+      return { state: 'busy', pauseStateRead: true }
+    }
+    changeRunning = true
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    if (controller) changeAbortController = controller
+    let word = 'unclear'
+    let pauseStateRead = false
+    try {
+      const runner = deps.runOwnerPause ?? runOwnerPause
+      try {
+        const callDeps = { ...deps, action: input.action }
+        delete callDeps.hours
+        if (input.action === 'start') callDeps.hours = input.hours
+        if (controller) callDeps.signal = controller.signal
+        word = pauseWordFor(await runner(callDeps))
+      } catch {
+        word = 'unclear'
+      }
+      if (!(controller && controller.signal.aborted)) {
+        try {
+          const payload = await readStatusFresh()
+          pauseStateRead = Boolean(payload && payload.state === 'ok')
+        } catch {
+          pauseStateRead = false
+        }
+      }
+    } finally {
+      changeRunning = false
+      if (changeAbortController === controller) changeAbortController = null
+    }
+    logSessions('pause.run', word, startedAt)
+    return { state: word, pauseStateRead }
+  }
+
   const CARD_STATES = [
     'sent',
     'refused',
@@ -920,6 +1325,9 @@ export default function activate(orca, deps = {}) {
   orca.panels.handle('review.read', (input) => readReview(input))
   orca.panels.handle('review.remote.read', (input) => readReviewRemote(input))
   orca.panels.handle('approve.run', (input) => approveRun(input))
+  orca.panels.handle('settings.read', (input) => readSettings(input))
+  orca.panels.handle('settings.set', (input) => settingsSet(input))
+  orca.panels.handle('pause.run', (input) => pauseRun(input))
 
   clearTimer = deps.clearInterval ?? clearInterval
   activeTimer = (deps.setInterval ?? setInterval)(() => {

@@ -85,6 +85,7 @@ export async function runJsonCommand(deps = {}) {
   const maxOutputBytes =
     typeof deps.maxOutputBytes === 'number' ? deps.maxOutputBytes : MAX_OUTPUT_BYTES
   const errorExitJson = deps.errorExitJson === true
+  const exitCodeOnly = deps.exitCodeOnly === true
   const killGraceMs =
     typeof deps.killGraceMs === 'number' && Number.isFinite(deps.killGraceMs) && deps.killGraceMs >= 0
       ? deps.killGraceMs
@@ -347,7 +348,7 @@ export async function runJsonCommand(deps = {}) {
           tooLarge()
           return
         }
-        stdoutChunks.push(buffer)
+        if (!exitCodeOnly) stdoutChunks.push(buffer)
       })
     }
     if (child.stderr && typeof child.stderr.on === 'function') {
@@ -378,6 +379,14 @@ export async function runJsonCommand(deps = {}) {
       if (settled) return
       if (terminationResult !== null) {
         finishAfterEarlyClose()
+        return
+      }
+      if (exitCodeOnly) {
+        if (code === 0 || code === 1 || code === 2) {
+          settle(makeResult('ok', null, { exitCode: code }, null))
+        } else {
+          settle(makeResult('bad-output', 'exit-code'))
+        }
         return
       }
       if (code !== 0) {

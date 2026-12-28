@@ -51,7 +51,12 @@ const expected = {
       since: null,
     },
   ],
-  factory: { enabled: true, templateCommit: 'abcdef012345' },
+  factory: {
+    enabled: true,
+    templateCommit: 'abcdef012345',
+    intakePauseSupported: false,
+    intakePause: null,
+  },
   limits: {
     slots: 4,
     slotsUsed: 2,
@@ -457,6 +462,66 @@ test('features keeps only known slugs and missing or unreadable features becomes
     features: Array.from({ length: 30 }, () => 'ticket-detail'),
   })
   assert.equal(many.features.length, 20)
+})
+
+test('intakePause keeps absent and null apart and shapes hostile fields', () => {
+  const absent = shapeStatus({ schemaVersion: 1 })
+  assert.equal(absent.factory.intakePauseSupported, false)
+  assert.equal(absent.factory.intakePause, null)
+
+  const empty = shapeStatus({ schemaVersion: 1, factory: { enabled: true } })
+  assert.equal(empty.factory.intakePauseSupported, false)
+  assert.equal(empty.factory.intakePause, null)
+
+  const nullPause = shapeStatus({ schemaVersion: 1, factory: { intakePause: null } })
+  assert.equal(nullPause.factory.intakePauseSupported, true)
+  assert.equal(nullPause.factory.intakePause, null)
+
+  const present = shapeStatus({
+    schemaVersion: 1,
+    factory: {
+      intakePause: {
+        owner: 'owner',
+        reason: 'owner paused new work',
+        setAt: '2026-01-15T09:00:00Z',
+        expiresAt: '2026-01-15T13:00:00Z',
+        extra: 'drop me',
+      },
+    },
+  })
+  assert.equal(present.factory.intakePauseSupported, true)
+  assert.deepEqual(present.factory.intakePause, {
+    owner: 'owner',
+    reason: 'owner paused new work',
+    setAt: '2026-01-15T09:00:00Z',
+    expiresAt: '2026-01-15T13:00:00Z',
+  })
+
+  const hostile = shapeStatus({
+    schemaVersion: 1,
+    factory: {
+      intakePause: {
+        owner: 'orca-factory-update:' + 'x'.repeat(400),
+        reason: '<b>bad</b> /Users/example/secret ' + 'r'.repeat(400),
+        setAt: 'not-a-time',
+        expiresAt: '2026-01-15T13:00:00Z',
+      },
+    },
+  })
+  assert.equal(hostile.factory.intakePauseSupported, true)
+  assert.equal(hostile.factory.intakePause.owner.length, 200)
+  assert.equal(hostile.factory.intakePause.reason, null)
+  assert.equal(hostile.factory.intakePause.setAt, null)
+  assert.equal(hostile.factory.intakePause.expiresAt, '2026-01-15T13:00:00Z')
+
+  const broken = shapeStatus({ schemaVersion: 1, factory: { intakePause: 'hostile' } })
+  assert.equal(broken.factory.intakePauseSupported, true)
+  assert.deepEqual(broken.factory.intakePause, {
+    owner: null,
+    reason: null,
+    setAt: null,
+    expiresAt: null,
+  })
 })
 
 test('actions.approve is true only for the JSON boolean and false otherwise', () => {

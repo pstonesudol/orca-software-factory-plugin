@@ -278,6 +278,11 @@ export function createPanelDocument() {
   statusLine.setAttribute('role', 'status')
   statusLine.textContent = 'Reading factory status...'
 
+  const openSettings = document.createElement('button')
+  openSettings.id = 'open-settings'
+  openSettings.type = 'button'
+  openSettings.textContent = 'Settings'
+
   const refresh = document.createElement('button')
   refresh.id = 'refresh'
   refresh.type = 'button'
@@ -291,6 +296,7 @@ export function createPanelDocument() {
   header.id = 'app-header'
   header.appendChild(lastUpdated)
   header.appendChild(statusLine)
+  header.appendChild(openSettings)
   header.appendChild(refresh)
 
   const notices = document.createElement('div')
@@ -338,6 +344,7 @@ export function createPanelDocument() {
     header,
     statusLine,
     lastUpdated,
+    openSettings,
     refresh,
     demoBanner,
     filterRow,

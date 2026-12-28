@@ -1007,6 +1007,144 @@
       body.stale-data .approve .approve-sending {
         color: var(--sf-muted);
       }
+      .settings-page {
+        display: grid;
+        gap: 10px;
+        margin-top: 6px;
+        font-size: 12px;
+        color: var(--sf-text);
+      }
+      .settings-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .settings-title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .settings-section {
+        display: grid;
+        gap: 5px;
+        padding-top: 8px;
+        border-top: 1px solid var(--sf-border);
+      }
+      .settings-section-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .settings-row {
+        display: grid;
+        gap: 3px;
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+      }
+      .settings-row-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .settings-value {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .settings-note {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .settings-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+      }
+      .settings-controls button[aria-pressed='true'] {
+        border-color: var(--sf-text);
+        font-weight: 600;
+      }
+      .settings-message {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .settings-message[data-state='warn'] {
+        color: var(--sf-warn);
+      }
+      .settings-message[data-state='ok'] {
+        color: var(--sf-ok);
+      }
+      .settings-message[data-state='danger'] {
+        color: var(--sf-danger);
+      }
+      .settings-confirm {
+        margin-top: 4px;
+        padding: 8px 10px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        display: grid;
+        gap: 4px;
+        justify-items: start;
+      }
+      .settings-confirm-title {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .settings-confirm-sentence {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.35;
+        color: var(--sf-card-text);
+      }
+      .settings-confirm-note {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-text);
+      }
+      .settings-confirm-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .pause-notice {
+        margin: 4px 0;
+        padding: 4px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        font-size: 11px;
+        line-height: 1.3;
+      }
+      body.stale-data .settings-page,
+      body.stale-data .settings-page .settings-title,
+      body.stale-data .settings-page .settings-section-title,
+      body.stale-data .settings-page .settings-value,
+      body.stale-data .settings-page .settings-note {
+        color: var(--sf-muted);
+      }
       .meta,
       .role-line {
         font-size: 11px;
@@ -1282,6 +1420,7 @@
         <p id="last-updated" class="last-updated"></p>
         <p id="status-line" class="status" role="status">Reading factory status...</p>
       </div>
+      <button id="open-settings" type="button">Settings</button>
       <button id="refresh" class="primary-button" type="button">Refresh</button>
     </header>
     <div id="notices"></div>
@@ -4855,6 +4994,1424 @@
         }
         // END APPROVE
 
+        // BEGIN SETTINGS
+        var SETTINGS_PAUSE_OWNER = 'owner'
+        var SETTINGS_UPDATE_OWNER_PREFIX = 'orca-factory-update:'
+        var SETTINGS_REFUSAL_TEXT = {
+          'value-changed':
+            'This setting was changed somewhere else. Look at the current value and try again.',
+          'switch-off': 'Changing settings from the dashboard is off.',
+          locked: 'Merging in this project cannot be changed here.',
+          'approval-not-required':
+            'The factory can be allowed to merge here only when merging needs your approval.',
+          busy: 'Another change or a factory update is running. Try again in a moment.',
+          'unknown-repository': 'This project is no longer in the factory settings.',
+          'policy-unreadable': 'The factory settings could not be read.',
+          'policy-check-failed': 'The change could not be saved. The old value is still in use.',
+          'write-failed': 'The change could not be saved. The old value is still in use.',
+          'bad-arguments': 'The factory did not accept this change. Nothing was saved.',
+          'bad-value': 'The factory did not accept this change. Nothing was saved.',
+          'unknown-key': 'The factory did not accept this change. Nothing was saved.',
+          timeout: 'No clear answer. Check the current value before you try again.',
+          unclear: 'No clear answer. Check the current value before you try again.',
+        }
+        var SETTINGS_PAUSE_REFUSAL_TEXT = {
+          'other-pause': 'Another pause is active, so nothing was changed.',
+          busy: 'Another change or a factory update is running. Try again in a moment.',
+          failed: 'No clear answer. Check whether new work is paused before you try again.',
+          'timed-out': 'No clear answer. Check whether new work is paused before you try again.',
+          unclear: 'No clear answer. Check whether new work is paused before you try again.',
+          'bad-input': 'No clear answer. Check whether new work is paused before you try again.',
+        }
+
+        function settingsIsObject(value) {
+          return value !== null && typeof value === 'object' && !Array.isArray(value)
+        }
+
+        function settingsIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        function settingsCountText(count, one, many) {
+          return String(count) + ' ' + (count === 1 ? one : many)
+        }
+
+        function settingsTokenForValue(value) {
+          if (value === null || value === undefined) return 'unset'
+          if (value === true) return 'true'
+          if (value === false) return 'false'
+          if (typeof value === 'number') return String(value)
+          return typeof value === 'string' ? value : 'unset'
+        }
+
+        function settingsStoredToken(row) {
+          if (!settingsIsObject(row)) return 'unset'
+          return settingsTokenForValue(row.value)
+        }
+
+        function settingsEffectiveToken(row) {
+          if (!settingsIsObject(row)) return 'unset'
+          return settingsTokenForValue(row.effective)
+        }
+
+        function settingsValueLabel(value, key) {
+          if (key === 'limits.maxConcurrentImplementations') {
+            return typeof value === 'number'
+              ? settingsCountText(value, 'ticket', 'tickets')
+              : 'Unknown'
+          }
+          if (key === 'limits.maxRemediationAttempts') {
+            return typeof value === 'number'
+              ? settingsCountText(value, 'time', 'times')
+              : 'Unknown'
+          }
+          if (key === 'allowBotMerge') {
+            return value === true ? 'On' : value === false ? 'Off' : 'Unknown'
+          }
+          if (key === 'prScreenshots') {
+            if (value === 'off') return 'Off'
+            if (value === 'ui-only') return 'UI only'
+            if (value === 'always') return 'Always'
+            return 'Unknown'
+          }
+          return value === null || value === undefined ? 'Unknown' : String(value)
+        }
+
+        function settingsRowTitle(key) {
+          if (key === 'limits.maxConcurrentImplementations') return 'Ticket limit'
+          if (key === 'limits.maxRemediationAttempts') return 'Fix attempts'
+          if (key === 'allowBotMerge') return 'Merging'
+          if (key === 'prScreenshots') return 'Screenshots'
+          return String(key)
+        }
+
+        function settingsSentence(change) {
+          var info = settingsIsObject(change) ? change : {}
+          var key = info.key
+          var project = settingsIsText(info.project)
+            ? info.project
+            : settingsIsText(info.repositoryName)
+              ? info.repositoryName
+              : ''
+          if (key === 'start-pause') {
+            var hours = Number(info.hours !== undefined ? info.hours : info.next)
+            if (!isFinite(hours)) hours = 1
+            return (
+              'No new tickets or ideas start for ' +
+              settingsCountText(hours, 'hour', 'hours') +
+              '. Running work, reviews, fixes and approved merges continue.'
+            )
+          }
+          if (key === 'stop-pause') {
+            return 'New tickets and ideas can start again. This can start paid work.'
+          }
+          if (key === 'limits.maxConcurrentImplementations') {
+            var ticketNext = Number(info.next)
+            var ticketPrev = Number(info.previous)
+            if (!isFinite(ticketNext)) ticketNext = 0
+            if (!isFinite(ticketPrev)) ticketPrev = ticketNext
+            var newTickets = settingsCountText(ticketNext, 'ticket', 'tickets')
+            if (ticketNext === ticketPrev) {
+              return 'The factory may work on up to ' + newTickets + ' at once.'
+            }
+            if (ticketNext > ticketPrev) {
+              return (
+                'The factory may work on up to ' +
+                newTickets +
+                ' at once, up from ' +
+                String(ticketPrev) +
+                '. This can cost more.'
+              )
+            }
+            return (
+              'The factory will work on up to ' +
+              newTickets +
+              ' at once, down from ' +
+              String(ticketPrev) +
+              '. Work already running continues.'
+            )
+          }
+          if (key === 'limits.maxRemediationAttempts') {
+            var tryNext = Number(info.next)
+            var tryPrev = Number(info.previous)
+            if (!isFinite(tryNext)) tryNext = 0
+            if (!isFinite(tryPrev)) tryPrev = tryNext
+            var newTries = settingsCountText(tryNext, 'time', 'times')
+            if (tryNext === tryPrev) {
+              return (
+                'The factory may try to fix a pull request up to ' +
+                newTries +
+                ' before it asks you.'
+              )
+            }
+            if (tryNext > tryPrev) {
+              return (
+                'The factory may try to fix a pull request up to ' +
+                newTries +
+                ' before it asks you, up from ' +
+                String(tryPrev) +
+                '. This can cost more.'
+              )
+            }
+            return (
+              'The factory will try to fix a pull request up to ' +
+              newTries +
+              ' before it asks you, down from ' +
+              String(tryPrev) +
+              '. Work already running continues.'
+            )
+          }
+          if (key === 'allowBotMerge') {
+            if (info.next === 'true' || info.next === true) {
+              return 'The factory may merge in ' + project + ' after you approve.'
+            }
+            return 'The factory may no longer merge in ' + project + '. You merge by hand.'
+          }
+          if (key === 'prScreenshots') {
+            if (info.next === 'off') {
+              return 'Pull requests in ' + project + ' will no longer include screenshots.'
+            }
+            if (info.next === 'ui-only') {
+              return (
+                'Pull requests in ' +
+                project +
+                ' will include screenshots when the change is visible.'
+              )
+            }
+            if (info.next === 'always') {
+              return 'Every pull request in ' + project + ' will include screenshots.'
+            }
+          }
+          return 'Are you sure?'
+        }
+
+        function settingsRefusalText(code) {
+          if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(SETTINGS_REFUSAL_TEXT, code)) {
+            return SETTINGS_REFUSAL_TEXT[code]
+          }
+          return SETTINGS_REFUSAL_TEXT.unclear
+        }
+
+        function settingsPauseRefusalText(code) {
+          if (
+            typeof code === 'string' &&
+            Object.prototype.hasOwnProperty.call(SETTINGS_PAUSE_REFUSAL_TEXT, code)
+          ) {
+            return SETTINGS_PAUSE_REFUSAL_TEXT[code]
+          }
+          return SETTINGS_PAUSE_REFUSAL_TEXT.unclear
+        }
+
+        function settingsRowNotes(row) {
+          var notes = []
+          if (!settingsIsObject(row)) return notes
+          var hasRepository = settingsIsObject(row.repository)
+          if (hasRepository && row.source === 'policy') {
+            notes.push('Same as the whole factory')
+          } else if (row.source === 'default') {
+            notes.push('Standard value')
+          }
+          if (row.value !== null && row.value !== undefined) {
+            var storedToken = settingsTokenForValue(row.value)
+            var effectiveToken = settingsTokenForValue(row.effective)
+            if (storedToken !== effectiveToken) {
+              notes.push(
+                'Saved value: ' +
+                  settingsValueLabel(row.value, row.key) +
+                  '. It is not in use.',
+              )
+            }
+          }
+          if (row.editable === true && (row.value === null || row.value === undefined)) {
+            notes.push('Saving gives this project its own value')
+          }
+          if (row.key === 'limits.maxConcurrentImplementations') {
+            notes.push('Tickets waiting for approval or merging count too.')
+          }
+          if (row.locked === true && row.key === 'allowBotMerge') {
+            if (row.effective === false) {
+              notes.push('Always merged by hand')
+            } else if (row.effective === true) {
+              notes.push('The factory may merge here. This cannot be changed here.')
+            }
+          }
+          if (row.notEditableReason === 'missing') {
+            notes.push('The saved value is missing or not valid. Correct it in the settings file.')
+          }
+          return notes
+        }
+
+        function settingsCanSave(row, choiceToken) {
+          if (!settingsIsObject(row) || !settingsIsText(choiceToken)) return false
+          if (row.editable !== true) return false
+          if (row.value === null || row.value === undefined) {
+            return choiceToken !== settingsEffectiveToken(row)
+          }
+          return choiceToken !== settingsStoredToken(row)
+        }
+
+        function settingsPauseState(snapshot, freshness, now, flags) {
+          var opts = settingsIsObject(flags) ? flags : {}
+          if (opts.missingCommand === true) return { kind: 'unsupported' }
+          if (!settingsIsObject(snapshot)) return { kind: 'unknown' }
+          if (freshness && freshness.stale === true) return { kind: 'unknown' }
+          if (opts.readFailed === true) return { kind: 'unknown' }
+          var factory = settingsIsObject(snapshot.factory) ? snapshot.factory : null
+          if (!factory || factory.intakePauseSupported !== true) return { kind: 'unsupported' }
+          if (factory.intakePause === null) return { kind: 'none' }
+          if (factory.intakePause === undefined) return { kind: 'unknown' }
+          if (!settingsIsObject(factory.intakePause)) return { kind: 'unknown' }
+          var pause = factory.intakePause
+          if (!settingsIsText(pause.owner) || !settingsIsText(pause.expiresAt)) {
+            return { kind: 'unknown' }
+          }
+          var expiresMs = Date.parse(pause.expiresAt)
+          if (!isFinite(expiresMs)) return { kind: 'unknown' }
+          var nowValue = typeof now === 'number' && isFinite(now) ? now : Date.now()
+          if (expiresMs <= nowValue) {
+            return { kind: 'none', expired: true, expiresAt: pause.expiresAt, expiresMs: expiresMs }
+          }
+          var kind = 'other'
+          if (pause.owner === SETTINGS_PAUSE_OWNER) kind = 'owner'
+          else if (pause.owner.indexOf(SETTINGS_UPDATE_OWNER_PREFIX) === 0) kind = 'update'
+          return {
+            kind: kind,
+            pause: pause,
+            owner: pause.owner,
+            reason: typeof pause.reason === 'string' ? pause.reason : null,
+            expiresAt: pause.expiresAt,
+            expiresMs: expiresMs,
+          }
+        }
+
+        function settingsTimeText(iso, now) {
+          var ms = typeof iso === 'string' ? Date.parse(iso) : NaN
+          if (!isFinite(ms)) return null
+          var date = new Date(ms)
+          if (!isFinite(date.getTime())) return null
+          var hours = date.getHours()
+          var minutes = date.getMinutes()
+          var suffix = hours >= 12 ? 'PM' : 'AM'
+          var hour12 = hours % 12
+          if (hour12 === 0) hour12 = 12
+          var clock =
+            hour12 + ':' + (minutes < 10 ? '0' : '') + minutes + ' ' + suffix
+          var nowValue = typeof now === 'number' && isFinite(now) ? now : ms
+          var nowDate = new Date(nowValue)
+          var sameDay =
+            date.getFullYear() === nowDate.getFullYear() &&
+            date.getMonth() === nowDate.getMonth() &&
+            date.getDate() === nowDate.getDate()
+          if (sameDay) return clock
+          var months = [
+            'Jan',
+            'Feb',
+            'Mar',
+            'Apr',
+            'May',
+            'Jun',
+            'Jul',
+            'Aug',
+            'Sep',
+            'Oct',
+            'Nov',
+            'Dec',
+          ]
+          return months[date.getMonth()] + ' ' + date.getDate() + ', ' + clock
+        }
+
+        function settingsRowId(row) {
+          if (!settingsIsObject(row)) return ''
+          var repository =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.slug)
+              ? row.repository.slug
+              : ''
+          var name =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.name)
+              ? row.repository.name
+              : ''
+          return String(row.key) + '|' + repository + (name ? '|' + name : '')
+        }
+
+        function settingsProjectName(row) {
+          if (!settingsIsObject(row) || !settingsIsObject(row.repository)) return ''
+          return settingsIsText(row.repository.name) ? row.repository.name : row.repository.slug
+        }
+
+        function settingsRowMatchesConfirm(row, confirm) {
+          if (!settingsIsObject(row) || !settingsIsObject(confirm)) return false
+          if (confirm.kind !== 'setting' || row.key !== confirm.key) return false
+          var slug =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.slug)
+              ? row.repository.slug
+              : null
+          var repository = confirm.repository || null
+          if (slug !== repository) return false
+          if (repository === null) return true
+          var rowName =
+            settingsIsObject(row.repository) && settingsIsText(row.repository.name)
+              ? row.repository.name
+              : slug
+          var confirmName = settingsIsText(confirm.repositoryName)
+            ? confirm.repositoryName
+            : repository
+          return rowName === confirmName
+        }
+
+        function settingsConfirmAnchorVisible(confirm, pauseState, now) {
+          if (!settingsIsObject(confirm)) return false
+          if (confirm.kind === 'setting') {
+            if (settingsReadState !== 'ok' || !Array.isArray(settingsRows)) return false
+            return settingsRows.some(function (row) {
+              return settingsRowMatchesConfirm(row, confirm)
+            })
+          }
+          if (confirm.kind === 'pause-start') return pauseState.kind === 'none'
+          if (confirm.kind === 'pause-stop') {
+            return pauseState.kind === 'owner' && !!settingsTimeText(pauseState.expiresAt, now)
+          }
+          return false
+        }
+
+        function settingsPausedNoticeText(snapshot, freshness, now, flags) {
+          var state = settingsPauseState(snapshot, freshness, now, flags)
+          if (state.kind !== 'owner' && state.kind !== 'update' && state.kind !== 'other') {
+            return null
+          }
+          var time = settingsTimeText(state.expiresAt, now)
+          if (!time) return null
+          return 'New work is paused until ' + time
+        }
+
+        function settingsClearConfirmTimer() {
+          if (settingsConfirmTimer !== null) {
+            try {
+              clearTimeout(settingsConfirmTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            settingsConfirmTimer = null
+          }
+        }
+
+        function settingsScheduleConfirmTimer() {
+          settingsClearConfirmTimer()
+          if (settingsFlow !== 'confirming') return
+          var delay = Math.max(0, settingsConfirmReadyAt - nowMs())
+          settingsConfirmTimer = setTimeout(function () {
+            settingsConfirmTimer = null
+            if (settingsFlow !== 'confirming') return
+            settingsConfirmTimerFired = true
+            if (settingsConfirmNode) {
+              settingsConfirmNode.disabled = false
+              if (typeof settingsConfirmNode.removeAttribute === 'function') {
+                settingsConfirmNode.removeAttribute('disabled')
+              }
+            }
+          }, delay)
+          if (
+            settingsConfirmTimer &&
+            typeof settingsConfirmTimer.unref === 'function'
+          ) {
+            settingsConfirmTimer.unref()
+          }
+        }
+
+        function discardSettingsConfirm() {
+          settingsClearConfirmTimer()
+          settingsConfirm = null
+          settingsFlow = 'idle'
+          settingsConfirmReadyAt = 0
+          settingsConfirmTimerFired = false
+          settingsConfirmNode = null
+        }
+
+        function openSettingsConfirm(confirm) {
+          if (!settingsIsObject(confirm) || settingsFlow !== 'idle') return
+          settingsConfirm = confirm
+          settingsFlow = 'confirming'
+          settingsConfirmReadyAt = nowMs() + 1000
+          settingsConfirmTimerFired = false
+          settingsConfirmNode = null
+          settingsScheduleConfirmTimer()
+          pendingFocus = 'settings-confirm-heading'
+          pendingFocusInfo = null
+          renderSettingsView()
+        }
+
+        function closeSettingsConfirm(returnFocus) {
+          if (settingsFlow !== 'confirming') return
+          var target =
+            returnFocus === true && settingsConfirm && settingsIsText(settingsConfirm.returnFocus)
+              ? settingsConfirm.returnFocus
+              : null
+          discardSettingsConfirm()
+          if (target) {
+            pendingFocus = target
+            pendingFocusInfo = null
+          }
+          renderSettingsView()
+        }
+
+        function settingsConfirmKeydown(event) {
+          if (!event) return
+          if (event.repeat === true) {
+            if (event.preventDefault) event.preventDefault()
+            return
+          }
+          if (event.key === 'Escape') {
+            if (event.preventDefault) event.preventDefault()
+            if (settingsFlow === 'confirming') closeSettingsConfirm(true)
+          }
+        }
+
+        function settingsControlKeydown(event, action) {
+          if (!event) return
+          if (event.repeat === true) {
+            if (event.preventDefault) event.preventDefault()
+            return
+          }
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            if (event.preventDefault) event.preventDefault()
+            action()
+          }
+        }
+
+        function settingsRenderConfirmBlock(section) {
+          if (!settingsConfirm || (settingsFlow !== 'confirming' && settingsFlow !== 'sending')) {
+            settingsConfirmNode = null
+            return
+          }
+          var confirmWrap = el('div', 'settings-confirm')
+          confirmWrap.setAttribute('role', 'group')
+          confirmWrap.addEventListener('keydown', settingsConfirmKeydown)
+          var heading = el('h4', 'settings-confirm-title', 'Are you sure?')
+          heading.setAttribute('tabindex', '-1')
+          heading.setAttribute('data-focus-id', 'settings-confirm-heading')
+          heading.addEventListener('keydown', settingsConfirmKeydown)
+          confirmWrap.appendChild(heading)
+          confirmWrap.appendChild(
+            el('p', 'settings-confirm-sentence', settingsConfirm.sentence),
+          )
+          if (settingsConfirm.note) {
+            confirmWrap.appendChild(el('p', 'settings-confirm-note', settingsConfirm.note))
+          }
+          var actions = el('div', 'settings-confirm-actions')
+          var cancelButton = el('button', 'settings-confirm-cancel', 'Cancel')
+          cancelButton.type = 'button'
+          cancelButton.setAttribute('data-focus-id', 'settings-confirm-cancel')
+          markFocusControl(cancelButton, 'button')
+          if (settingsFlow === 'sending') {
+            cancelButton.disabled = true
+            cancelButton.setAttribute('disabled', 'disabled')
+          }
+          var cancelAction = function () {
+            if (settingsFlow !== 'confirming') return
+            closeSettingsConfirm(true)
+          }
+          cancelButton.addEventListener('keydown', function (event) {
+            settingsConfirmKeydown(event)
+            settingsControlKeydown(event, cancelAction)
+          })
+          cancelButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            cancelAction()
+          })
+          actions.appendChild(cancelButton)
+          var confirmButton = el('button', 'settings-confirm-button', 'Confirm')
+          confirmButton.type = 'button'
+          confirmButton.setAttribute('data-focus-id', 'settings-confirm-button')
+          markFocusControl(confirmButton, 'button')
+          var ready =
+            settingsFlow === 'confirming' &&
+            (settingsConfirmTimerFired === true || nowMs() >= settingsConfirmReadyAt)
+          confirmButton.disabled = !ready
+          if (!ready) confirmButton.setAttribute('disabled', 'disabled')
+          var confirmId = settingsConfirmId(settingsConfirm)
+          var confirmAction = function () {
+            if (settingsFlow !== 'confirming') return
+            if (settingsConfirmTimerFired !== true && nowMs() < settingsConfirmReadyAt) return
+            confirmButton.disabled = true
+            confirmButton.setAttribute('disabled', 'disabled')
+            settingsFlow = 'sending'
+            settingsClearConfirmTimer()
+            var current = settingsConfirm
+            announceSession('Sending your change.')
+            pendingFocus = 'settings-sending'
+            pendingFocusInfo = null
+            renderSettingsView()
+            sendSettingsConfirmed(current, confirmId)
+          }
+          confirmButton.addEventListener('keydown', function (event) {
+            settingsConfirmKeydown(event)
+            settingsControlKeydown(event, confirmAction)
+          })
+          confirmButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            confirmAction()
+          })
+          actions.appendChild(confirmButton)
+          confirmWrap.appendChild(actions)
+          if (settingsFlow === 'sending') {
+            var sending = el('p', 'settings-message settings-sending', 'Sending your change.')
+            sending.setAttribute('data-focus-id', 'settings-sending')
+            sending.setAttribute('tabindex', '-1')
+            confirmWrap.appendChild(sending)
+          }
+          settingsConfirmNode = confirmButton
+          section.appendChild(confirmWrap)
+        }
+
+        function settingsConfirmId(confirm) {
+          if (!settingsIsObject(confirm)) return 'unknown'
+          if (confirm.kind === 'setting') {
+            return String(confirm.key) + '|' + (confirm.repository || '')
+          }
+          if (confirm.kind === 'pause-start') return 'pause-start|' + String(confirm.hours)
+          return 'pause-stop'
+        }
+
+        function settingsOpenRowConfirm(row, choiceToken) {
+          if (!settingsIsObject(row) || settingsFlow !== 'idle') return
+          var rowId = settingsRowId(row)
+          var stored = settingsStoredToken(row)
+          var project = settingsProjectName(row)
+          openSettingsConfirm({
+            kind: 'setting',
+            key: row.key,
+            repository: row.repository ? row.repository.slug : null,
+            repositoryName: project,
+            next: choiceToken,
+            shown: stored,
+            sentence: settingsSentence({
+              key: row.key,
+              project: project,
+              next: choiceToken,
+              previous: settingsEffectiveToken(row),
+            }),
+            note:
+              row.key === 'limits.maxConcurrentImplementations'
+                ? 'Tickets waiting for approval or merging count too.'
+                : null,
+            returnFocus: 'settings-save|' + rowId,
+          })
+        }
+
+        function settingsOpenPauseConfirm(action, hours) {
+          if (settingsFlow !== 'idle') return
+          if (action === 'start') {
+            openSettingsConfirm({
+              kind: 'pause-start',
+              hours: hours,
+              sentence: settingsSentence({ key: 'start-pause', hours: hours }),
+              returnFocus: 'settings-pause-start|' + String(hours),
+            })
+            return
+          }
+          openSettingsConfirm({
+            kind: 'pause-stop',
+            sentence: settingsSentence({ key: 'stop-pause' }),
+            returnFocus: 'settings-pause-end',
+          })
+        }
+
+        function settingsRenderRow(section, row, actionsEnabled, choices) {
+          if (!settingsIsObject(row)) return
+          var rowId = settingsRowId(row)
+          var node = el('div', 'settings-row')
+          node.setAttribute('data-setting-key', row.key)
+          node.setAttribute(
+            'data-setting-repository',
+            row.repository && settingsIsText(row.repository.slug) ? row.repository.slug : '',
+          )
+          node.setAttribute('data-setting-id', rowId)
+          node.appendChild(el('p', 'settings-row-title', settingsRowTitle(row.key)))
+          node.appendChild(
+            el('p', 'settings-value', settingsValueLabel(row.effective, row.key)),
+          )
+          settingsRowNotes(row).forEach(function (note) {
+            node.appendChild(el('p', 'settings-note', note))
+          })
+          var interactive =
+            actionsEnabled === true &&
+            row.editable === true &&
+            row.locked !== true &&
+            row.notEditableReason !== 'locked' &&
+            row.notEditableReason !== 'missing'
+          if (interactive) {
+            var choice =
+              Object.prototype.hasOwnProperty.call(choices, rowId)
+                ? choices[rowId]
+                : settingsEffectiveToken(row)
+            if (!settingsIsText(choice)) choice = settingsEffectiveToken(row)
+            if (row.type === 'integer') {
+              var min = typeof row.min === 'number' ? row.min : null
+              var max = typeof row.max === 'number' ? row.max : null
+              var currentNumber = Number(choice)
+              if (!isFinite(currentNumber)) currentNumber = Number(row.effective)
+              var controls = el('div', 'settings-controls')
+              var stepFocus = function (direction, nextNumber) {
+                var decDisabled = min !== null && nextNumber <= min
+                var incDisabled = max !== null && nextNumber >= max
+                if (direction === 'dec' && !decDisabled) return 'settings-dec|' + rowId
+                if (direction === 'inc' && !incDisabled) return 'settings-inc|' + rowId
+                if (!decDisabled) return 'settings-dec|' + rowId
+                if (!incDisabled) return 'settings-inc|' + rowId
+                return 'settings-value|' + rowId
+              }
+              var rowTitle = settingsRowTitle(row.key).toLowerCase()
+              var minus = el('button', 'settings-step settings-step-minus', '-')
+              minus.type = 'button'
+              minus.setAttribute('data-focus-id', 'settings-dec|' + rowId)
+              minus.setAttribute('aria-label', 'Decrease ' + rowTitle)
+              if (min !== null && currentNumber <= min) minus.disabled = true
+              var minusAction = function () {
+                if (settingsFlow !== 'idle') return
+                if (min !== null && currentNumber <= min) return
+                var nextNumber = Math.max(min !== null ? min : currentNumber - 1, currentNumber - 1)
+                settingsChoices[rowId] = String(nextNumber)
+                pendingFocus = stepFocus('dec', nextNumber)
+                pendingFocusInfo = null
+                renderSettingsView()
+              }
+              minus.addEventListener('click', function (event) {
+                if (event && event.repeat === true) return
+                minusAction()
+              })
+              minus.addEventListener('keydown', function (event) {
+                settingsControlKeydown(event, minusAction)
+              })
+              markFocusControl(minus, 'button')
+              controls.appendChild(minus)
+              var valueNode = el('span', 'settings-choice', settingsValueLabel(currentNumber, row.key))
+              valueNode.setAttribute('tabindex', '-1')
+              valueNode.setAttribute('data-focus-id', 'settings-value|' + rowId)
+              controls.appendChild(valueNode)
+              var plus = el('button', 'settings-step settings-step-plus', '+')
+              plus.type = 'button'
+              plus.setAttribute('data-focus-id', 'settings-inc|' + rowId)
+              plus.setAttribute('aria-label', 'Increase ' + rowTitle)
+              if (max !== null && currentNumber >= max) plus.disabled = true
+              var plusAction = function () {
+                if (settingsFlow !== 'idle') return
+                if (max !== null && currentNumber >= max) return
+                var nextNumber = Math.min(max !== null ? max : currentNumber + 1, currentNumber + 1)
+                settingsChoices[rowId] = String(nextNumber)
+                pendingFocus = stepFocus('inc', nextNumber)
+                pendingFocusInfo = null
+                renderSettingsView()
+              }
+              plus.addEventListener('click', function (event) {
+                if (event && event.repeat === true) return
+                plusAction()
+              })
+              plus.addEventListener('keydown', function (event) {
+                settingsControlKeydown(event, plusAction)
+              })
+              markFocusControl(plus, 'button')
+              controls.appendChild(plus)
+              node.appendChild(controls)
+            } else {
+              var optionControls = el('div', 'settings-controls')
+              var choicesForRow = []
+              if (row.type === 'boolean') {
+                if (!Array.isArray(row.options) || row.options.indexOf(true) !== -1) {
+                  choicesForRow.push({ token: 'true', label: 'On' })
+                }
+                if (!Array.isArray(row.options) || row.options.indexOf(false) !== -1) {
+                  choicesForRow.push({ token: 'false', label: 'Off' })
+                }
+              } else if (row.type === 'string') {
+                ;[
+                  { token: 'off', label: 'Off' },
+                  { token: 'ui-only', label: 'UI only' },
+                  { token: 'always', label: 'Always' },
+                ].forEach(function (item) {
+                  if (!Array.isArray(row.options) || row.options.indexOf(item.token) !== -1) {
+                    choicesForRow.push(item)
+                  }
+                })
+              }
+              choicesForRow.forEach(function (item) {
+                var button = el('button', 'settings-option', item.label)
+                button.type = 'button'
+                button.setAttribute('data-value', item.token)
+                button.setAttribute(
+                  'data-focus-id',
+                  'settings-option|' + rowId + '|' + item.token,
+                )
+                button.setAttribute('aria-pressed', choice === item.token ? 'true' : 'false')
+                markFocusControl(button, 'button')
+                var optionAction = function () {
+                  if (settingsFlow !== 'idle') return
+                  settingsChoices[rowId] = item.token
+                  pendingFocus = 'settings-option|' + rowId + '|' + item.token
+                  pendingFocusInfo = null
+                  renderSettingsView()
+                }
+                button.addEventListener('click', function (event) {
+                  if (event && event.repeat === true) return
+                  optionAction()
+                })
+                button.addEventListener('keydown', function (event) {
+                  settingsControlKeydown(event, optionAction)
+                })
+                optionControls.appendChild(button)
+              })
+              node.appendChild(optionControls)
+            }
+            if (settingsCanSave(row, choice)) {
+              var save = el('button', 'settings-save', 'Save')
+              save.type = 'button'
+              save.setAttribute('data-focus-id', 'settings-save|' + rowId)
+              markFocusControl(save, 'button')
+              var saveAction = function () {
+                if (settingsFlow !== 'idle') return
+                settingsOpenRowConfirm(row, choice)
+              }
+              save.addEventListener('click', function (event) {
+                if (event && event.repeat === true) return
+                saveAction()
+              })
+              save.addEventListener('keydown', function (event) {
+                settingsControlKeydown(event, saveAction)
+              })
+              node.appendChild(save)
+            }
+          }
+          if (settingsConfirm && settingsRowMatchesConfirm(row, settingsConfirm)) {
+            settingsRenderConfirmBlock(node)
+          }
+          section.appendChild(node)
+        }
+
+        function renderSettingsPage(target, snapshot, freshness) {
+          var now = nowMs()
+          var pauseFlags = {
+            missingCommand: settingsPauseMissingCommand === true,
+            readFailed: settingsPauseReadFailed === true,
+          }
+          var pauseState = settingsPauseState(snapshot, freshness, now, pauseFlags)
+          var confirmVisible = settingsConfirm
+            ? settingsConfirmAnchorVisible(settingsConfirm, pauseState, now)
+            : false
+          if (settingsFlow === 'confirming' && settingsConfirm && !confirmVisible) {
+            discardSettingsConfirm()
+            confirmVisible = false
+          }
+          var sendingUnanchored =
+            settingsFlow === 'sending' && settingsConfirm && !confirmVisible
+          var page = el('div', 'settings-page')
+          var headerRow = el('div', 'settings-header')
+          var back = el('button', 'back-button settings-back', 'Back')
+          back.type = 'button'
+          back.setAttribute('data-focus-id', 'settings-back')
+          markFocusControl(back, 'button')
+          back.addEventListener('click', function () {
+            closeSettingsPage()
+          })
+          headerRow.appendChild(back)
+          var heading = el('h2', 'settings-title', 'Settings')
+          heading.setAttribute('tabindex', '-1')
+          heading.setAttribute('data-focus-id', 'settings-heading')
+          headerRow.appendChild(heading)
+          page.appendChild(headerRow)
+
+          if (settingsNotice && settingsIsText(settingsNotice.text)) {
+            var notice = el('p', 'settings-message', settingsNotice.text)
+            notice.setAttribute('tabindex', '-1')
+            notice.setAttribute('data-focus-id', 'settings-message')
+            if (settingsNotice.state) notice.setAttribute('data-state', settingsNotice.state)
+            page.appendChild(notice)
+          }
+
+          if (sendingUnanchored) {
+            var pendingSending = el(
+              'p',
+              'settings-message settings-sending',
+              'Sending your change.',
+            )
+            pendingSending.setAttribute('tabindex', '-1')
+            pendingSending.setAttribute('data-focus-id', 'settings-sending')
+            page.appendChild(pendingSending)
+          }
+
+          if (settingsReadState === 'ok' && settingsActionsEnabled !== true) {
+            page.appendChild(
+              el(
+                'p',
+                'settings-message settings-off-line',
+                'Changing settings from the dashboard is off',
+              ),
+            )
+          }
+
+          var pauseSection = el('section', 'settings-section settings-pause')
+          pauseSection.setAttribute('data-settings-section', 'pause')
+          pauseSection.addEventListener('keydown', settingsConfirmKeydown)
+          var pauseTitle = el('h3', 'settings-section-title', 'Pause new work')
+          pauseTitle.setAttribute('tabindex', '-1')
+          pauseTitle.setAttribute('data-focus-id', 'settings-pause-title')
+          pauseSection.appendChild(pauseTitle)
+          if (pauseState.kind === 'unsupported') {
+            pauseSection.appendChild(
+              el('p', 'settings-note settings-pause-message', 'Update the factory to use this'),
+            )
+          } else if (pauseState.kind === 'unknown') {
+            pauseSection.appendChild(
+              el('p', 'settings-note settings-pause-message', 'The pause state is unknown.'),
+            )
+            var pauseRefresh = el('button', 'settings-pause-refresh', 'Refresh')
+            pauseRefresh.type = 'button'
+            pauseRefresh.setAttribute('data-focus-id', 'settings-pause-refresh')
+            markFocusControl(pauseRefresh, 'button')
+            var refreshAction = function () {
+              if (currentOptions && currentOptions.demo === true) {
+                renderSettingsView()
+                return
+              }
+              requestStatus()
+              renderSettingsView()
+            }
+            pauseRefresh.addEventListener('click', refreshAction)
+            pauseRefresh.addEventListener('keydown', function (event) {
+              settingsControlKeydown(event, refreshAction)
+            })
+            pauseSection.appendChild(pauseRefresh)
+          } else if (pauseState.kind === 'none') {
+            pauseSection.appendChild(
+              el('p', 'settings-note settings-pause-message', 'New work is not paused'),
+            )
+            var durations = el('div', 'settings-controls settings-pause-durations')
+            ;[1, 4, 12].forEach(function (hours) {
+              var startButton = el(
+                'button',
+                'settings-pause-start',
+                settingsCountText(hours, 'hour', 'hours'),
+              )
+              startButton.type = 'button'
+              startButton.setAttribute('data-hours', String(hours))
+              startButton.setAttribute('data-focus-id', 'settings-pause-start|' + String(hours))
+              markFocusControl(startButton, 'button')
+              var startAction = function () {
+                settingsOpenPauseConfirm('start', hours)
+              }
+              startButton.addEventListener('click', function (event) {
+                if (event && event.repeat === true) return
+                startAction()
+              })
+              startButton.addEventListener('keydown', function (event) {
+                settingsControlKeydown(event, startAction)
+              })
+              durations.appendChild(startButton)
+            })
+            pauseSection.appendChild(durations)
+            if (settingsConfirm && settingsConfirm.kind === 'pause-start') {
+              settingsRenderConfirmBlock(pauseSection)
+            }
+          } else if (pauseState.kind === 'owner') {
+            var ownerTime = settingsTimeText(pauseState.expiresAt, now)
+            pauseSection.appendChild(
+              el(
+                'p',
+                'settings-note settings-pause-message',
+                ownerTime
+                  ? 'New work is paused until ' + ownerTime + '.'
+                  : 'The pause state is unknown.',
+              ),
+            )
+            if (ownerTime) {
+              var endButton = el('button', 'settings-pause-end', 'End the pause')
+              endButton.type = 'button'
+              endButton.setAttribute('data-focus-id', 'settings-pause-end')
+              markFocusControl(endButton, 'button')
+              var endAction = function () {
+                settingsOpenPauseConfirm('stop')
+              }
+              endButton.addEventListener('click', function (event) {
+                if (event && event.repeat === true) return
+                endAction()
+              })
+              endButton.addEventListener('keydown', function (event) {
+                settingsControlKeydown(event, endAction)
+              })
+              pauseSection.appendChild(endButton)
+              if (settingsConfirm && settingsConfirm.kind === 'pause-stop') {
+                settingsRenderConfirmBlock(pauseSection)
+              }
+            }
+          } else {
+            var otherTime = settingsTimeText(pauseState.expiresAt, now)
+            var text
+            if (!otherTime) {
+              text = 'The pause state is unknown.'
+            } else if (pauseState.kind === 'update') {
+              text =
+                'New work is paused by a factory update until ' +
+                otherTime +
+                '. It ends by itself.'
+            } else {
+              text =
+                'New work is paused by something else until ' +
+                otherTime +
+                '. It ends by itself.'
+            }
+            pauseSection.appendChild(
+              el('p', 'settings-note settings-pause-message', text),
+            )
+          }
+          page.appendChild(pauseSection)
+
+          var settingsPart = el('div', 'settings-part')
+          if (settingsReadState === 'loading' || settingsReadState === 'idle') {
+            settingsPart.appendChild(el('p', 'settings-note', 'Reading settings...'))
+          } else if (settingsReadState === 'unsupported') {
+            settingsPart.appendChild(
+              el('p', 'settings-note settings-unsupported', 'Update the factory to use this'),
+            )
+          } else if (settingsReadState === 'busy') {
+            settingsPart.appendChild(
+              el('p', 'settings-note settings-read-busy', settingsRefusalText('busy')),
+            )
+            var busyReload = el('button', 'settings-reload', 'Refresh')
+            busyReload.type = 'button'
+            busyReload.setAttribute('data-focus-id', 'settings-reload')
+            markFocusControl(busyReload, 'button')
+            var busyReloadAction = function () {
+              requestSettingsRead()
+            }
+            busyReload.addEventListener('click', busyReloadAction)
+            busyReload.addEventListener('keydown', function (event) {
+              settingsControlKeydown(event, busyReloadAction)
+            })
+            settingsPart.appendChild(busyReload)
+          } else if (settingsReadState !== 'ok') {
+            settingsPart.appendChild(
+              el(
+                'p',
+                'settings-note settings-read-failed',
+                'The factory settings could not be read.',
+              ),
+            )
+            var reload = el('button', 'settings-reload', 'Refresh')
+            reload.type = 'button'
+            reload.setAttribute('data-focus-id', 'settings-reload')
+            markFocusControl(reload, 'button')
+            var reloadAction = function () {
+              requestSettingsRead()
+            }
+            reload.addEventListener('click', reloadAction)
+            reload.addEventListener('keydown', function (event) {
+              settingsControlKeydown(event, reloadAction)
+            })
+            settingsPart.appendChild(reload)
+          } else {
+            var rows = Array.isArray(settingsRows) ? settingsRows : []
+            var limitRows = rows.filter(function (row) {
+              return row && row.repository === null
+            })
+            if (limitRows.length > 0) {
+              var whole = el('section', 'settings-section settings-whole-factory')
+              whole.setAttribute('data-settings-section', 'whole-factory')
+              whole.addEventListener('keydown', settingsConfirmKeydown)
+              var wholeTitle = el('h3', 'settings-section-title', 'Whole factory')
+              wholeTitle.setAttribute('tabindex', '-1')
+              wholeTitle.setAttribute('data-focus-id', 'settings-whole-title')
+              whole.appendChild(wholeTitle)
+              limitRows.forEach(function (row) {
+                settingsRenderRow(whole, row, settingsActionsEnabled, settingsChoices)
+              })
+              settingsPart.appendChild(whole)
+            }
+            var projects = []
+            rows.forEach(function (row) {
+              if (!row || !settingsIsObject(row.repository)) return
+              var slugValue = row.repository.slug
+              var nameValue = settingsIsText(row.repository.name)
+                ? row.repository.name
+                : slugValue
+              var groupKey = String(slugValue) + '|' + String(nameValue)
+              var group = null
+              for (var projectIndex = 0; projectIndex < projects.length; projectIndex += 1) {
+                if (projects[projectIndex].key === groupKey) {
+                  group = projects[projectIndex]
+                  break
+                }
+              }
+              if (!group) {
+                group = {
+                  key: groupKey,
+                  slug: slugValue,
+                  name: nameValue,
+                  rows: [],
+                }
+                projects.push(group)
+              }
+              group.rows.push(row)
+            })
+            projects.forEach(function (project) {
+              var projectSection = el('section', 'settings-section settings-project')
+              projectSection.setAttribute('data-settings-section', 'project')
+              projectSection.setAttribute('data-project-slug', project.slug)
+              projectSection.setAttribute('data-project-name', project.name)
+              projectSection.addEventListener('keydown', settingsConfirmKeydown)
+              var projectTitle = el('h3', 'settings-section-title', project.name)
+              projectTitle.setAttribute('tabindex', '-1')
+              projectTitle.setAttribute(
+                'data-focus-id',
+                'settings-project-title|' + project.slug + '|' + project.name,
+              )
+              projectSection.appendChild(projectTitle)
+              project.rows.forEach(function (row) {
+                settingsRenderRow(projectSection, row, settingsActionsEnabled, settingsChoices)
+              })
+              settingsPart.appendChild(projectSection)
+            })
+          }
+          page.appendChild(settingsPart)
+          target.appendChild(page)
+        }
+
+        function renderSettingsView() {
+          if (!settingsOpen) return
+          if (currentSnapshot !== null) {
+            if (!renderingSnapshot) renderCurrentSnapshot()
+            else renderSnapshotBody(currentSnapshot, currentFreshness || freshnessFor(currentPayload, nowMs(), currentOptions))
+            return
+          }
+          var savedFocus = focusedLinkInfo()
+          clear(content)
+          if (filterRow) filterRow.hidden = true
+          tabMessageNode = null
+          tabButtonNode = null
+          renderingSnapshot = true
+          try {
+            renderSettingsPage(content, null, currentFreshness)
+          } finally {
+            renderingSnapshot = false
+          }
+          syncPauseExpiryTimer(null, currentFreshness)
+          var wanted = pendingFocus || (savedFocus && savedFocus.id) || null
+          pendingFocus = null
+          pendingFocusInfo = null
+          if (isText(wanted)) {
+            var target = findFocusTarget(content, wanted)
+            if (target && typeof target.focus === 'function') {
+              target.focus({ preventScroll: true })
+            }
+          }
+        }
+
+        function openSettingsPage() {
+          if (settingsOpen) return
+          settingsOpen = true
+          settingsReadToken += 1
+          settingsReadState = 'loading'
+          settingsRows = null
+          settingsActionsEnabled = false
+          settingsPauseMissingCommand = false
+          if (settingsFlow !== 'sending') {
+            settingsChoices = {}
+            if (settingsFlow === 'confirming') discardSettingsConfirm()
+          } else if (!settingsConfirm) {
+            discardSettingsConfirm()
+          }
+          settingsDemoConfirmOpened = false
+          pendingFocus =
+            settingsFlow === 'sending' && settingsConfirm ? 'settings-sending' : 'settings-heading'
+          pendingFocusInfo = null
+          renderSettingsView()
+          requestSettingsRead()
+        }
+
+        function closeSettingsPage() {
+          if (!settingsOpen) return
+          settingsOpen = false
+          settingsReadToken += 1
+          if (settingsFlow === 'confirming') discardSettingsConfirm()
+          if (settingsFlow !== 'sending') settingsChoices = {}
+          settingsDemoConfirmOpened = false
+          pendingFocus = null
+          pendingFocusInfo = null
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+          else {
+            clear(content)
+            if (currentPayload) renderDataPayload(currentPayload, currentOptions || {})
+            else handleUnreachable()
+          }
+          if (openSettingsButton && typeof openSettingsButton.focus === 'function') {
+            openSettingsButton.focus()
+          }
+        }
+
+        function applySettingsReadAnswer(result) {
+          if (result && result.state === 'ok' && Array.isArray(result.settings)) {
+            settingsReadState = 'ok'
+            settingsRows = result.settings
+            settingsActionsEnabled = result.actionsEnabled === true
+            return
+          }
+          if (result && result.state === 'unsupported') {
+            settingsReadState = 'unsupported'
+            settingsRows = null
+            settingsActionsEnabled = false
+            return
+          }
+          if (result && result.state === 'timed-out') settingsReadState = 'timed-out'
+          else if (result && result.state === 'busy') settingsReadState = 'busy'
+          else settingsReadState = 'read-failed'
+          settingsRows = null
+          settingsActionsEnabled = false
+        }
+
+        function requestSettingsRead() {
+          if (!settingsOpen) return
+          if (currentOptions && currentOptions.demo === true) {
+            applySettingsReadAnswer(demoSettingsAnswerFor(currentOptions.demoState))
+            renderSettingsView()
+            return
+          }
+          var token = settingsReadToken
+          settingsReadState = 'loading'
+          settingsRows = null
+          settingsActionsEnabled = false
+          renderSettingsView()
+          var request
+          try {
+            if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request('settings.read', null, { timeoutMs: 30000 })
+          } catch (error) {
+            if (token !== settingsReadToken || !settingsOpen) return
+            applySettingsReadAnswer(null)
+            renderSettingsView()
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              if (token !== settingsReadToken || !settingsOpen) return
+              applySettingsReadAnswer(result)
+              renderSettingsView()
+            })
+            .catch(function () {
+              if (token !== settingsReadToken || !settingsOpen) return
+              applySettingsReadAnswer(null)
+              renderSettingsView()
+            })
+        }
+
+        function sendSettingsConfirmed(confirm, confirmId) {
+          if (!settingsIsObject(confirm)) return
+          if (currentOptions && currentOptions.demo === true) {
+            discardSettingsConfirm()
+            settingsNotice = { text: 'Sample data (demo mode)', state: null }
+            announceSession('Sample data (demo mode)')
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+            renderSettingsView()
+            return
+          }
+          var actionToken = ++settingsActionToken
+          var request
+          try {
+            if (!window.orca || !window.orca.plugin || typeof window.orca.plugin.request !== 'function') {
+              throw new Error('no worker')
+            }
+            if (confirm.kind === 'setting') {
+              request = window.orca.plugin.request(
+                'settings.set',
+                {
+                  key: confirm.key,
+                  repository: confirm.repository,
+                  next: confirm.next,
+                  shown: confirm.shown,
+                },
+                { timeoutMs: 180000 },
+              )
+            } else if (confirm.kind === 'pause-start') {
+              request = window.orca.plugin.request(
+                'pause.run',
+                { action: 'start', hours: confirm.hours },
+                { timeoutMs: 180000 },
+              )
+            } else {
+              request = window.orca.plugin.request(
+                'pause.run',
+                { action: 'stop' },
+                { timeoutMs: 180000 },
+              )
+            }
+          } catch (error) {
+            handleSettingsActionAnswer(confirm, null, confirmId, actionToken)
+            return
+          }
+          Promise.resolve(request)
+            .then(function (result) {
+              handleSettingsActionAnswer(confirm, result, confirmId, actionToken)
+            })
+            .catch(function () {
+              handleSettingsActionAnswer(confirm, null, confirmId, actionToken)
+            })
+        }
+
+        function handleSettingsActionAnswer(confirm, answer, confirmId, actionToken) {
+          if (
+            actionToken !== settingsActionToken ||
+            settingsFlow !== 'sending' ||
+            !settingsIsObject(settingsConfirm)
+          ) {
+            return
+          }
+          var kind = settingsIsObject(confirm) ? confirm.kind : 'setting'
+          var state =
+            answer && typeof answer === 'object' && typeof answer.state === 'string'
+              ? answer.state
+              : 'unclear'
+          discardSettingsConfirm()
+          if (kind === 'setting') {
+            settingsReadToken += 1
+            if (answer && Array.isArray(answer.settings)) {
+              settingsRows = answer.settings
+              settingsActionsEnabled = answer.actionsEnabled === true
+              settingsReadState = 'ok'
+            } else if (answer && answer.state === 'unsupported') {
+              settingsReadState = 'unsupported'
+              settingsRows = null
+              settingsActionsEnabled = false
+            } else {
+              settingsReadState = 'read-failed'
+              settingsRows = null
+              settingsActionsEnabled = false
+            }
+            settingsChoices = {}
+            if (state === 'ok') {
+              settingsNotice = { text: 'Saved.', state: 'ok' }
+              announceSession('Saved.')
+            } else {
+              var text = settingsRefusalText(state)
+              if (!(answer && Array.isArray(answer.settings))) {
+                text += ' The current value could not be read.'
+              }
+              settingsNotice = {
+                text: text,
+                state: state === 'busy' || state === 'value-changed' ? 'warn' : 'danger',
+              }
+              announceSession(text)
+            }
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+            renderSettingsView()
+            return
+          }
+          if (state === 'unsupported' || state === 'missing-command') {
+            settingsPauseMissingCommand = true
+            settingsPauseReadFailed = false
+            pendingFocus = 'settings-pause-title'
+            pendingFocusInfo = null
+            renderSettingsView()
+            return
+          }
+          settingsPauseMissingCommand = false
+          settingsPauseReadFailed = !(answer && answer.pauseStateRead === true)
+          if (state === 'done') {
+            var doneText = kind === 'pause-stop' ? 'The pause has ended.' : 'New work is paused.'
+            settingsNotice = null
+            announceSession(doneText)
+            pendingFocus = 'settings-pause-title'
+            pendingFocusInfo = null
+          } else if (state === 'other-pause') {
+            var otherText = settingsPauseRefusalText('other-pause')
+            settingsNotice = { text: otherText, state: 'warn' }
+            announceSession(otherText)
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+          } else if (state === 'busy') {
+            var busyText = settingsPauseRefusalText('busy')
+            settingsNotice = { text: busyText, state: 'warn' }
+            announceSession(busyText)
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+          } else {
+            var unclearText = settingsPauseRefusalText(
+              state === 'failed' || state === 'timed-out' ? state : 'unclear',
+            )
+            settingsNotice = { text: unclearText, state: 'danger' }
+            announceSession(unclearText)
+            pendingFocus = 'settings-message'
+            pendingFocusInfo = null
+          }
+          if (settingsOpen && settingsReadState === 'busy') {
+            settingsReadToken += 1
+            requestSettingsRead()
+            return
+          }
+          renderSettingsView()
+        }
+
+        function syncPauseExpiryTimer(snapshot, freshness) {
+          if (settingsPauseTimer !== null) {
+            try {
+              clearTimeout(settingsPauseTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            settingsPauseTimer = null
+            settingsPauseTimerExpiry = null
+          }
+          if (currentOptions && currentOptions.demo === true) return
+          var state = settingsPauseState(snapshot, freshness, nowMs(), {
+            missingCommand: settingsPauseMissingCommand === true,
+            readFailed: settingsPauseReadFailed === true,
+          })
+          if (state.kind !== 'owner' && state.kind !== 'update' && state.kind !== 'other') return
+          if (!isFinite(state.expiresMs)) return
+          var currentPauseNow = nowMs()
+          if (typeof currentPauseNow !== 'number' || !isFinite(currentPauseNow)) return
+          var delay = Math.max(1, state.expiresMs - currentPauseNow)
+          if (!isFinite(delay)) return
+          settingsPauseTimerExpiry = state.expiresAt
+          settingsPauseTimer = setTimeout(function () {
+            settingsPauseTimer = null
+            settingsPauseTimerExpiry = null
+            var currentNow = nowMs()
+            if (typeof currentNow !== 'number' || !isFinite(currentNow)) currentNow = Date.now()
+            var nextState = settingsPauseState(currentSnapshot, currentFreshness, currentNow, {
+              missingCommand: settingsPauseMissingCommand === true,
+              readFailed: settingsPauseReadFailed === true,
+            })
+            if (
+              (nextState.kind === 'owner' ||
+                nextState.kind === 'update' ||
+                nextState.kind === 'other') &&
+              isFinite(nextState.expiresMs) &&
+              nextState.expiresMs > currentNow
+            ) {
+              syncPauseExpiryTimer(currentSnapshot, currentFreshness)
+              return
+            }
+            if (settingsOpen) renderSettingsView()
+            else if (currentSnapshot !== null) renderCurrentSnapshot()
+            if (!(currentOptions && currentOptions.demo === true)) requestStatus()
+          }, Math.min(delay, 2147483647))
+          if (
+            settingsPauseTimer &&
+            typeof settingsPauseTimer.unref === 'function'
+          ) {
+            settingsPauseTimer.unref()
+          }
+        }
+
+        function renderPausedNotice(target, snapshot, freshness) {
+          var text = settingsPausedNoticeText(snapshot, freshness, nowMs(), {
+            missingCommand: settingsPauseMissingCommand === true,
+            readFailed: settingsPauseReadFailed === true,
+          })
+          if (!isText(text)) return
+          target.appendChild(el('p', 'pause-notice', text))
+        }
+        // END SETTINGS
+
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
           pr: ['github.com', 'gitlab.com'],
@@ -4930,6 +6487,7 @@
         var appHeader = document.getElementById('app-header')
         var statusLine = document.getElementById('status-line')
         var lastUpdatedLine = document.getElementById('last-updated')
+        var openSettingsButton = document.getElementById('open-settings')
         var refreshButton = document.getElementById('refresh')
         var demoBanner = document.getElementById('demo-banner')
         var filterRow = document.getElementById('filter-row')
@@ -4994,6 +6552,25 @@
         var approveConfirmTimerFired = false
         var approveConfirmNode = null
         var approveDemoOpened = false
+        var settingsOpen = false
+        var settingsReadToken = 0
+        var settingsReadState = 'idle'
+        var settingsRows = null
+        var settingsActionsEnabled = false
+        var settingsNotice = null
+        var settingsChoices = {}
+        var settingsConfirm = null
+        var settingsFlow = 'idle'
+        var settingsActionToken = 0
+        var settingsConfirmReadyAt = 0
+        var settingsConfirmTimer = null
+        var settingsConfirmTimerFired = false
+        var settingsConfirmNode = null
+        var settingsPauseMissingCommand = false
+        var settingsPauseReadFailed = false
+        var settingsPauseTimer = null
+        var settingsPauseTimerExpiry = null
+        var settingsDemoConfirmOpened = false
         var renderingSnapshot = false
         var cardOpenBusy = {}
         var cardOpenResults = {}
@@ -5194,7 +6771,10 @@
 
         function nowMs() {
           try {
-            if (window.Date && typeof window.Date.now === 'function') return window.Date.now()
+            if (window.Date && typeof window.Date.now === 'function') {
+              var value = window.Date.now()
+              if (typeof value === 'number' && isFinite(value)) return value
+            }
           } catch (error) {
             // Fall back to the global clock.
           }
@@ -7077,6 +8657,7 @@
           repoFilter = model.filter
           populateFilter(snapshot, model.filter)
           currentModel = model
+          if (settingsOpen && filterRow) filterRow.hidden = true
 
           var selectedTicket = findModelTicket(model, selectedKey)
           if (!selectedTicket) {
@@ -7087,7 +8668,10 @@
           }
           var stale = freshness.stale === true
 
-          if (surface === 'panel') {
+          if (!settingsOpen) renderPausedNotice(content, snapshot, freshness)
+          if (settingsOpen) {
+            renderSettingsPage(content, snapshot, freshness)
+          } else if (surface === 'panel') {
             renderWideTabRow()
             renderNav(content, model, stale)
             if (selectedTicket) {
@@ -7150,6 +8734,7 @@
           }
 
           applyFreshnessView(freshness, model)
+          syncPauseExpiryTimer(snapshot, freshness)
 
           var focused = false
           if (pendingFocus) {
@@ -7167,8 +8752,10 @@
               var demoConfirmHeading =
                 currentOptions &&
                 currentOptions.demo === true &&
-                currentOptions.demoState === 'approve-confirm' &&
-                requested.indexOf('approve-confirm-heading|') === 0
+                ((currentOptions.demoState === 'approve-confirm' &&
+                  requested.indexOf('approve-confirm-heading|') === 0) ||
+                  (currentOptions.demoState === 'settings-confirm' &&
+                    requested === 'settings-confirm-heading'))
               if (
                 demoConfirmHeading ||
                 (surface === 'editor' &&
@@ -7235,6 +8822,7 @@
           )
           if (hasOkSnapshot) {
             currentDisplayedReadAt = isText(payload.readAt) ? payload.readAt : null
+            if (settingsPauseReadFailed === true) settingsPauseReadFailed = false
             var freshness = freshnessFor(payload, nowMs(), currentOptions)
             renderSnapshotWithFreshness(payload.snapshot, freshness)
             return
@@ -7266,6 +8854,10 @@
           currentDisplayedReadAt = null
           var emptyFreshness = freshnessFor(payload, nowMs(), currentOptions)
           applyFreshnessView(emptyFreshness, null)
+          if (settingsOpen) {
+            renderSettingsView()
+            return
+          }
           if (state === 'missing-command') {
             clearContentForState()
             return
@@ -7294,6 +8886,10 @@
           currentDisplayedReadAt = null
           var emptyFreshness = freshnessFor(null, nowMs(), { unreachable: true })
           applyFreshnessView(emptyFreshness, null)
+          if (settingsOpen) {
+            renderSettingsView()
+            return
+          }
           showStateMessage('Cannot reach the plugin worker.')
         }
 
@@ -7322,7 +8918,8 @@
             document.body.classList.toggle('stale-data', false)
             if (lastUpdatedLine) lastUpdatedLine.textContent = ''
             setStatus('Reading factory status...', 'reading')
-            showStateMessage('Reading factory status...')
+            if (settingsOpen) renderSettingsView()
+            else showStateMessage('Reading factory status...')
           }
           var request
           try {
@@ -7346,6 +8943,11 @@
         refreshButton.addEventListener('click', function () {
           requestStatus()
         })
+        if (openSettingsButton) {
+          openSettingsButton.addEventListener('click', function () {
+            openSettingsPage()
+          })
+        }
 
         function isDemoRequested() {
           try {
@@ -7366,7 +8968,12 @@
           generatedAt: '2026-01-15T10:00:00Z',
           features: ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions', 'owner-approve'],
           actions: { approve: true },
-          factory: { enabled: true, templateCommit: 'abc123def456' },
+          factory: {
+            enabled: true,
+            templateCommit: 'abc123def456',
+            intakePauseSupported: true,
+            intakePause: null,
+          },
           limits: {
             slots: 4,
             slotsUsed: 3,
@@ -7842,6 +9449,174 @@
           return JSON.parse(JSON.stringify(DEMO_SNAPSHOT))
         }
 
+        var DEMO_SETTINGS_ROWS = [
+          {
+            key: 'limits.maxConcurrentImplementations',
+            repository: null,
+            type: 'integer',
+            min: 1,
+            max: 20,
+            options: null,
+            value: 5,
+            effective: 5,
+            source: 'policy',
+            locked: false,
+            editable: true,
+            notEditableReason: null,
+          },
+          {
+            key: 'limits.maxRemediationAttempts',
+            repository: null,
+            type: 'integer',
+            min: 1,
+            max: 5,
+            options: null,
+            value: 3,
+            effective: 3,
+            source: 'policy',
+            locked: false,
+            editable: true,
+            notEditableReason: null,
+          },
+          {
+            key: 'allowBotMerge',
+            repository: { slug: 'example-app', name: 'Example App' },
+            type: 'boolean',
+            min: null,
+            max: null,
+            options: [true, false],
+            value: true,
+            effective: true,
+            source: 'repository',
+            locked: false,
+            editable: true,
+            notEditableReason: null,
+          },
+          {
+            key: 'prScreenshots',
+            repository: { slug: 'example-app', name: 'Example App' },
+            type: 'string',
+            min: null,
+            max: null,
+            options: ['off', 'ui-only', 'always'],
+            value: 'off',
+            effective: 'off',
+            source: 'repository',
+            locked: false,
+            editable: true,
+            notEditableReason: null,
+          },
+          {
+            key: 'allowBotMerge',
+            repository: { slug: 'example-site', name: 'Example Site' },
+            type: 'boolean',
+            min: null,
+            max: null,
+            options: [true, false],
+            value: null,
+            effective: false,
+            source: 'policy',
+            locked: false,
+            editable: true,
+            notEditableReason: null,
+          },
+          {
+            key: 'prScreenshots',
+            repository: { slug: 'example-site', name: 'Example Site' },
+            type: 'string',
+            min: null,
+            max: null,
+            options: ['off', 'ui-only', 'always'],
+            value: null,
+            effective: 'ui-only',
+            source: 'policy',
+            locked: false,
+            editable: true,
+            notEditableReason: null,
+          },
+        ]
+
+        function demoSettingsRowsFor(state) {
+          var rows = JSON.parse(JSON.stringify(DEMO_SETTINGS_ROWS))
+          if (state === 'settings-off') {
+            rows = rows.map(function (row) {
+              if (row.locked !== true) {
+                row.editable = false
+                row.notEditableReason = 'switch-off'
+              }
+              return row
+            })
+          }
+          if (state === 'settings-locked') {
+            rows = rows.map(function (row) {
+              if (row.key === 'allowBotMerge' && row.repository && row.repository.slug === 'example-app') {
+                row.locked = true
+                row.editable = false
+                row.notEditableReason = 'locked'
+                row.options = [false]
+                row.value = false
+                row.effective = false
+                row.source = 'repository'
+              }
+              return row
+            })
+          }
+          return rows
+        }
+
+        function demoSettingsAnswerFor(state) {
+          if (state === 'settings-unsupported') return { state: 'unsupported' }
+          return {
+            state: 'ok',
+            actionsEnabled: state !== 'settings-off',
+            settings: demoSettingsRowsFor(state),
+          }
+        }
+
+        function demoPrepareSettingsState(state) {
+          settingsReadState = 'loading'
+          settingsActionsEnabled = false
+          settingsRows = null
+          settingsNotice = null
+          settingsChoices = {}
+          discardSettingsConfirm()
+          if (!settingsOpen) return
+          applySettingsReadAnswer(demoSettingsAnswerFor(state))
+          if (state === 'settings-refused') {
+            settingsNotice = {
+              text: settingsRefusalText('value-changed'),
+              state: 'warn',
+            }
+          }
+          if (state === 'settings-confirm') {
+            var row = demoSettingsRowsFor(state)[0]
+            if (row) {
+              var rowId = settingsRowId(row)
+              settingsChoices[rowId] = '6'
+              settingsConfirm = {
+                kind: 'setting',
+                key: row.key,
+                repository: null,
+                repositoryName: '',
+                next: '6',
+                shown: '5',
+                sentence: settingsSentence({
+                  key: row.key,
+                  next: '6',
+                  previous: '5',
+                }),
+                note: 'Tickets waiting for approval or merging count too.',
+                returnFocus: 'settings-save|' + rowId,
+              }
+              settingsFlow = 'confirming'
+              settingsConfirmReadyAt = nowMs() + 1000
+              settingsConfirmTimerFired = false
+              settingsConfirmNode = null
+              settingsScheduleConfirmTimer()
+            }
+          }
+        }
+
         function demoSnapshotFor(state) {
           if (state === 'source-failed') {
             var failed = demoSnapshotClone()
@@ -7950,6 +9725,34 @@
             var approveOff = demoSnapshotClone()
             approveOff.actions = { approve: false }
             return approveOff
+          }
+          if (state === 'pause-owner') {
+            var pausedOwner = demoSnapshotClone()
+            pausedOwner.factory.intakePauseSupported = true
+            pausedOwner.factory.intakePause = {
+              owner: 'owner',
+              reason: 'owner paused new work',
+              setAt: '2099-01-15T08:00:00Z',
+              expiresAt: '2099-01-15T13:00:00Z',
+            }
+            return pausedOwner
+          }
+          if (state === 'pause-update') {
+            var pausedUpdate = demoSnapshotClone()
+            pausedUpdate.factory.intakePauseSupported = true
+            pausedUpdate.factory.intakePause = {
+              owner: 'orca-factory-update:example',
+              reason: 'factory update running',
+              setAt: '2099-01-15T08:00:00Z',
+              expiresAt: '2099-01-15T13:00:00Z',
+            }
+            return pausedUpdate
+          }
+          if (state === 'pause-unsupported') {
+            var pausedUnsupported = demoSnapshotClone()
+            pausedUnsupported.factory.intakePauseSupported = false
+            delete pausedUnsupported.factory.intakePause
+            return pausedUnsupported
           }
           return demoSnapshotClone()
         }
@@ -8431,6 +10234,7 @@
             }
           }
           if (!params) return
+          if (params.get('page') === 'settings') settingsOpen = true
           var openKey = params.get('open')
           if (isText(openKey)) selectedKey = openKey
           var width = params.get('width')
@@ -8449,6 +10253,11 @@
           var params = demoParams()
           var state = params ? params.get('state') : null
           var stateName = isText(state) ? state : null
+          demoPrepareSettingsState(stateName)
+          if (settingsOpen && stateName === 'settings-confirm') {
+            pendingFocus = 'settings-confirm-heading'
+            pendingFocusInfo = null
+          }
           renderDataPayload(demoPayloadFor(stateName), { demo: true, demoState: stateName })
         }
 
