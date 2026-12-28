@@ -69,7 +69,7 @@ function loadReview() {
   const region = scriptSource.match(/\/\/ BEGIN REVIEW([\s\S]*?)\/\/ END REVIEW/)
   assert.ok(region, 'review markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { REVIEW_AMBIGUOUS_MESSAGE, reviewedCommitState, reviewShortHead, reviewVerdictInfo, reviewChecksSummaryInfo, reviewCheckStateWord, reviewCountText, reviewRoundLine, reviewNewestRound, reviewReviewedHead, reviewLocalMessage }`,
+    `${region[1]}\nreturn { REVIEW_AMBIGUOUS_MESSAGE, REVIEW_READ_UNKNOWN_MESSAGE, reviewReadNotice, reviewedCommitState, reviewShortHead, reviewVerdictInfo, reviewChecksSummaryInfo, reviewCheckStateWord, reviewCountText, reviewRoundLine, reviewNewestRound, reviewReviewedHead, reviewLocalMessage }`,
   )
   return factory()
 }
@@ -10940,6 +10940,154 @@ test('What it changes follows every GitHub read state and never reports a false 
     /Reading from GitHub|Update the factory to use this|No pull request yet/,
   )
   assert.match(checksSectionText(failed.dom.content), /Checks: could not read/)
+})
+
+test('Checks, What it changes and Code review agree on every review read state', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'State table ticket',
+        pr: {
+          number: 42,
+          url: 'https://github.com/example-org/alpha/pull/42',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  const failureStates = ['read-failed', 'failed', 'timed-out', 'busy', 'unavailable']
+  const rows = [
+    {
+      state: 'reading',
+      checks: ['Reading from GitHub'],
+      changes: ['Reading from GitHub'],
+      review: ['Reading the review...', 'Reading from GitHub'],
+      forbidden: ['could not read', 'No review recorded'],
+    },
+    {
+      state: 'ok',
+      checks: ['Checks: Failing'],
+      changes: ['Size of the change: 3 files, 42 additions, 7 deletions'],
+      review: ['Verdict: Approved', 'Open comments: 1'],
+      forbidden: ['could not read'],
+    },
+    {
+      state: 'unsupported',
+      checks: ['Update the factory to use this'],
+      changes: ['Update the factory to use this'],
+      review: ['Update the factory to use this'],
+      forbidden: ['could not read'],
+    },
+    {
+      state: 'no-claim',
+      checks: ['No review recorded'],
+      changes: ['No review recorded'],
+      review: ['No review recorded'],
+      forbidden: ['could not read'],
+    },
+    {
+      state: 'ambiguous',
+      checks: [reviewKit.REVIEW_AMBIGUOUS_MESSAGE],
+      changes: [reviewKit.REVIEW_AMBIGUOUS_MESSAGE],
+      review: [reviewKit.REVIEW_AMBIGUOUS_MESSAGE],
+      forbidden: ['could not read'],
+    },
+    {
+      state: 'no-pull-request',
+      checks: ['No pull request yet'],
+      changes: ['No pull request yet'],
+      review: ['No pull request yet'],
+      forbidden: ['could not read'],
+    },
+    ...failureStates.map((state) => ({
+      state,
+      checks: ['Checks: could not read', 'Overall checks result: could not read'],
+      changes: ['Size of the change: could not read'],
+      review: ['The review could not be read', 'Open comments: could not read'],
+      forbidden: ['Reading from GitHub', 'No review yet', 'Checks: Passing'],
+    })),
+    {
+      state: 'mystery-state',
+      checks: ['The read result is unknown'],
+      changes: ['The read result is unknown'],
+      review: ['The read result is unknown'],
+      forbidden: ['could not read', 'Checks: Passing', 'Pass', 'No review yet'],
+    },
+  ]
+
+  function answersFor(state) {
+    if (state === 'reading') {
+      return { reviewRead: 'PENDING', reviewRemoteRead: 'PENDING' }
+    }
+    if (state === 'ok') {
+      return {
+        reviewRead: sampleReviewAnswer('AA-1'),
+        reviewRemoteRead: sampleRemoteAnswer('AA-1'),
+      }
+    }
+    if (state === 'no-pull-request') {
+      return {
+        reviewRead: sampleReviewAnswer('AA-1'),
+        reviewRemoteRead: {
+          state,
+          issue: 'AA-1',
+          remote: null,
+          forgeOk: false,
+          approval: null,
+          pullRequest: null,
+        },
+      }
+    }
+    return {
+      reviewRead: {
+        state,
+        issue: 'AA-1',
+        review: null,
+        factoryFilesOk: false,
+        prNumber: 42,
+      },
+      reviewRemoteRead: {
+        state,
+        issue: 'AA-1',
+        remote: null,
+        forgeOk: false,
+        approval: null,
+        pullRequest: null,
+      },
+    }
+  }
+
+  for (const row of rows) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      ...answersFor(row.state),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    const sections = {
+      Checks: checksSectionText(panel.dom.content),
+      'What it changes': changesSectionText(panel.dom.content),
+      'Code review': reviewSectionText(panel.dom.content),
+    }
+    for (const name of ['Checks', 'What it changes', 'Code review']) {
+      const text = sections[name]
+      for (const expected of row[name === 'What it changes' ? 'changes' : name === 'Code review' ? 'review' : 'checks']) {
+        assert.ok(
+          text.includes(expected),
+          `${row.state} ${name} should show ${JSON.stringify(expected)}, got ${JSON.stringify(text)}`,
+        )
+      }
+      for (const forbidden of row.forbidden) {
+        assert.equal(
+          text.includes(forbidden),
+          false,
+          `${row.state} ${name} should not show ${JSON.stringify(forbidden)}, got ${JSON.stringify(text)}`,
+        )
+      }
+    }
+  }
 })
 
 test('the Review section shows review text that looks like a file path in full as text nodes', async () => {

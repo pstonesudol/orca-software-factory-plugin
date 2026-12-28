@@ -4022,14 +4022,42 @@
           return newest && reviewIsText(newest.head) ? newest.head : null
         }
 
-        function reviewLocalMessage(answer) {
+        var REVIEW_READ_UNKNOWN_MESSAGE = 'The read result is unknown'
+
+        function reviewReadNotice(answer, readingText) {
           var item = reviewIsObject(answer) ? answer : {}
           var state = item.state
-          if (state === 'reading' || state === 'idle') return 'Reading the review...'
-          if (state === 'unsupported') return 'Update the factory to use this'
-          if (state === 'no-claim') return 'No review recorded'
-          if (state === 'ambiguous') return REVIEW_AMBIGUOUS_MESSAGE
-          if (state === 'ok') {
+          if (state === 'reading' || state === 'idle') {
+            return {
+              kind: 'reading',
+              message: reviewIsText(readingText) ? readingText : 'Reading from GitHub',
+            }
+          }
+          if (state === 'ok') return { kind: 'ok', message: null }
+          if (state === 'unsupported') {
+            return { kind: 'state', message: 'Update the factory to use this' }
+          }
+          if (state === 'no-pull-request') {
+            return { kind: 'state', message: 'No pull request yet' }
+          }
+          if (state === 'no-claim') return { kind: 'state', message: 'No review recorded' }
+          if (state === 'ambiguous') return { kind: 'state', message: REVIEW_AMBIGUOUS_MESSAGE }
+          if (
+            state === 'read-failed' ||
+            state === 'failed' ||
+            state === 'timed-out' ||
+            state === 'busy' ||
+            state === 'unavailable'
+          ) {
+            return { kind: 'failure', message: null }
+          }
+          return { kind: 'unknown', message: REVIEW_READ_UNKNOWN_MESSAGE }
+        }
+
+        function reviewLocalMessage(answer) {
+          var item = reviewIsObject(answer) ? answer : {}
+          var notice = reviewReadNotice(item, 'Reading the review...')
+          if (notice.kind === 'ok') {
             if (!reviewIsObject(item.review)) {
               return item.factoryFilesOk === false
                 ? 'The review could not be read'
@@ -4037,7 +4065,8 @@
             }
             return null
           }
-          return 'The review could not be read'
+          if (notice.kind === 'failure') return 'The review could not be read'
+          return notice.message
         }
 
         function reviewWordLine(prefix, info) {
@@ -4297,20 +4326,16 @@
         function renderReviewSize(section, answer) {
           section.appendChild(el('h4', 'review-subtitle', 'Size of the change'))
           var item = reviewIsObject(answer) ? answer : {}
-          var state = item.state
-          if (state === 'reading' || state === 'idle') {
-            section.appendChild(el('p', 'review-message', 'Reading from GitHub'))
+          var notice = reviewReadNotice(item, 'Reading from GitHub')
+          if (notice.kind !== 'ok') {
+            if (notice.kind === 'failure') {
+              section.appendChild(el('p', 'review-message', 'Size of the change: could not read'))
+              return
+            }
+            section.appendChild(el('p', 'review-message', notice.message))
             return
           }
-          if (state === 'unsupported') {
-            section.appendChild(el('p', 'review-message', 'Update the factory to use this'))
-            return
-          }
-          if (state === 'no-pull-request') {
-            section.appendChild(el('p', 'review-message', 'No pull request yet'))
-            return
-          }
-          var remote = state === 'ok' && reviewIsObject(item.remote) ? item.remote : null
+          var remote = reviewIsObject(item.remote) ? item.remote : null
           if (!reviewIsObject(remote) || !reviewIsObject(remote.diff)) {
             section.appendChild(el('p', 'review-message', 'Size of the change: could not read'))
             return
@@ -4374,20 +4399,16 @@
 
         function renderReviewRemote(section, answer, localAnswer, stale) {
           var item = reviewIsObject(answer) ? answer : {}
-          var state = item.state
-          if (state === 'reading' || state === 'idle') {
-            section.appendChild(el('p', 'review-message', 'Reading from GitHub'))
+          var notice = reviewReadNotice(item, 'Reading from GitHub')
+          if (notice.kind !== 'ok') {
+            if (notice.kind === 'failure') {
+              renderReviewComments(section, null, stale)
+              return
+            }
+            section.appendChild(el('p', 'review-message', notice.message))
             return
           }
-          if (state === 'unsupported') {
-            section.appendChild(el('p', 'review-message', 'Update the factory to use this'))
-            return
-          }
-          if (state === 'no-pull-request') {
-            section.appendChild(el('p', 'review-message', 'No pull request yet'))
-            return
-          }
-          var remote = state === 'ok' && reviewIsObject(item.remote) ? item.remote : null
+          var remote = reviewIsObject(item.remote) ? item.remote : null
           renderReviewComments(section, remote, stale)
         }
 
@@ -4488,22 +4509,19 @@
 
         function renderChecksSection(section, answers, stale) {
           var remoteAnswer = answers && answers.remote ? answers.remote : null
-          if (!reviewIsObject(remoteAnswer) || remoteAnswer.state === 'reading' || remoteAnswer.state === 'idle') {
-            section.appendChild(el('p', 'review-message', 'Reading from GitHub'))
+          var notice = reviewReadNotice(remoteAnswer, 'Reading from GitHub')
+          if (notice.kind !== 'ok') {
+            if (notice.kind === 'failure') {
+              section.appendChild(el('p', 'review-message', 'Checks: could not read'))
+              section.appendChild(
+                el('p', 'review-message', 'Overall checks result: could not read'),
+              )
+              return
+            }
+            section.appendChild(el('p', 'review-message', notice.message))
             return
           }
-          if (remoteAnswer.state === 'unsupported') {
-            section.appendChild(el('p', 'review-message', 'Update the factory to use this'))
-            return
-          }
-          if (remoteAnswer.state === 'no-pull-request') {
-            section.appendChild(el('p', 'review-message', 'No pull request yet'))
-            return
-          }
-          var remote =
-            remoteAnswer.state === 'ok' && reviewIsObject(remoteAnswer.remote)
-              ? remoteAnswer.remote
-              : null
+          var remote = reviewIsObject(remoteAnswer.remote) ? remoteAnswer.remote : null
           renderReviewChecks(section, remote, stale)
         }
 
@@ -4595,7 +4613,10 @@
                 refreshReviewView()
                 return
               }
-              finish('failed')
+              reviewStatus = result.state
+              reviewData = null
+              localReadAt = null
+              refreshReviewView()
             })
             .catch(function () {
               finish('failed')
@@ -4695,7 +4716,10 @@
                 refreshReviewView()
                 return
               }
-              finish('failed')
+              remoteStatus = result.state
+              remoteData = null
+              remoteReadAt = null
+              refreshReviewView()
             })
             .catch(function () {
               finish('failed')
