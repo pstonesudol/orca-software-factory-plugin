@@ -239,6 +239,7 @@ async function startPanel(options = {}) {
   const reviewRemoteRequests = []
   const batchRunRequests = []
   const batchReadRequests = []
+  const batchDiscoveryRequests = []
   const storageWrites = []
   const cookieWrites = []
   function reply(behavior, args, fallback) {
@@ -298,6 +299,15 @@ async function startPanel(options = {}) {
               })
             }
             if (method === 'approve.batch.read') {
+              if (
+                args &&
+                typeof args === 'object' &&
+                !Array.isArray(args) &&
+                Object.keys(args).length === 0
+              ) {
+                batchDiscoveryRequests.push({ method, args, options: requestOptions })
+                return reply(options.approveBatchDiscovery, args, { state: 'unknown' })
+              }
               batchReadRequests.push({ method, args, options: requestOptions })
               return reply(options.approveBatchRead, args, {
                 state: 'running',
@@ -380,6 +390,7 @@ async function startPanel(options = {}) {
     reviewRemoteRequests,
     batchRunRequests,
     batchReadRequests,
+    batchDiscoveryRequests,
     storageWrites,
     cookieWrites,
     windowListeners,
@@ -461,6 +472,9 @@ async function openBatch(options = {}) {
     ...(options.reviewRemoteRead !== undefined ? { reviewRemoteRead: options.reviewRemoteRead } : {}),
     ...(options.approveBatchRun !== undefined ? { approveBatchRun: options.approveBatchRun } : {}),
     ...(options.approveBatchRead !== undefined ? { approveBatchRead: options.approveBatchRead } : {}),
+    ...(options.approveBatchDiscovery !== undefined
+      ? { approveBatchDiscovery: options.approveBatchDiscovery }
+      : {}),
     ...(typeof options.now === 'number' || typeof options.now === 'function'
       ? { now: options.now }
       : {}),
@@ -1164,4 +1178,406 @@ test('demo batch states show invented selecting, confirming and mixed result pic
   assert.ok(batchViewIn(wideSelect.dom.content))
   const wideConfirm = await demo('batch-confirm', '&surface=editor')
   assert.equal(confirmEntriesIn(wideConfirm.dom.content).length, 3)
+})
+
+test('F2: a fresh page reads and shows a running or finished group without sending', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const doneId = 'fresh_page_done_0001'
+  const doneRecord = {
+    state: 'done',
+    confirmationId: doneId,
+    running: false,
+    total: 2,
+    done: 2,
+    entries: [
+      { issue: 'AA-1', word: 'approved' },
+      { issue: 'AA-2', word: 'changed' },
+    ],
+  }
+  const done = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery: doneRecord,
+  })
+  await flush(10)
+  assert.equal(done.batchDiscoveryRequests.length, 1)
+  assert.deepEqual(done.batchDiscoveryRequests[0].args, {})
+  assert.equal(done.batchRunRequests.length, 0)
+  assert.ok(batchViewIn(done.dom.content))
+  const doneEntries = resultEntriesIn(done.dom.content)
+  assert.equal(doneEntries.length, 2)
+  assert.equal(doneEntries[0].getAttribute('data-batch-result-issue'), 'AA-1')
+  assert.equal(doneEntries[0].getAttribute('data-batch-result-group'), 'approved')
+  assert.equal(doneEntries[1].getAttribute('data-batch-result-issue'), 'AA-2')
+  assert.equal(doneEntries[1].getAttribute('data-batch-result-group'), 'changed')
+  assert.equal(done.batchRunRequests.length, 0)
+
+  const runningId = 'fresh_page_running_0001'
+  let readCalls = 0
+  const running = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery: {
+      state: 'running',
+      confirmationId: runningId,
+      running: true,
+      total: 2,
+      done: 1,
+      entries: [
+        { issue: 'AA-1', word: 'approved' },
+        { issue: 'AA-2', word: null },
+      ],
+    },
+    approveBatchRead(args) {
+      readCalls += 1
+      if (readCalls === 1) {
+        return {
+          state: 'running',
+          confirmationId: args.confirmationId,
+          running: true,
+          total: 2,
+          done: 1,
+          entries: [
+            { issue: 'AA-1', word: 'approved' },
+            { issue: 'AA-2', word: null },
+          ],
+        }
+      }
+      return {
+        state: 'done',
+        confirmationId: args.confirmationId,
+        running: false,
+        total: 2,
+        done: 2,
+        entries: [
+          { issue: 'AA-1', word: 'approved' },
+          { issue: 'AA-2', word: 'approved' },
+        ],
+      }
+    },
+  })
+  await flush(10)
+  assert.equal(running.batchDiscoveryRequests.length, 1)
+  assert.deepEqual(running.batchDiscoveryRequests[0].args, {})
+  assert.ok(batchViewIn(running.dom.content))
+  assert.ok(elements(running.dom.content).find((node) => hasClass(node, 'batch-sending')))
+  assert.equal(running.batchRunRequests.length, 0)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(resultEntriesIn(running.dom.content).length, 2)
+  assert.equal(running.batchRunRequests.length, 0)
+})
+
+test('F3: the last result stays reachable after Back when fewer than two tickets wait', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const panel = await openBatch({
+    snapshot: snapshot({ claims }),
+    now: () => nowValue,
+    approveBatchRead(args) {
+      return {
+        state: 'done',
+        confirmationId: args.confirmationId,
+        running: false,
+        total: 2,
+        done: 2,
+        entries: [
+          { issue: 'AA-1', word: 'approved' },
+          { issue: 'AA-2', word: 'changed' },
+        ],
+      }
+    },
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  toggleRow(panel.dom.content, 'AA-2')
+  await flush(2)
+  continueButtonIn(panel.dom.content).click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  confirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+  panel.handlers['status.changed'](
+    okPayload(snapshot({ claims: [claim({ number: 2 })] })),
+  )
+  await flush(10)
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
+  await flush(3)
+  assert.equal(batchViewIn(panel.dom.content), null)
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry, 'the result entry stays reachable with one waiting ticket')
+  entry.click()
+  await flush(6)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+})
+
+test('F4: a status refresh during sending keeps sent tickets and leaves no false note', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const panel = await openBatch({
+    snapshot: snapshot({ claims }),
+    now: () => nowValue,
+    approveBatchRead(args) {
+      return {
+        state: 'done',
+        confirmationId: args.confirmationId,
+        running: false,
+        total: 2,
+        done: 2,
+        entries: [
+          { issue: 'AA-1', word: 'approved' },
+          { issue: 'AA-2', word: 'changed' },
+        ],
+      }
+    },
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  toggleRow(panel.dom.content, 'AA-2')
+  await flush(2)
+  continueButtonIn(panel.dom.content).click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  confirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  assert.ok(elements(panel.dom.content).find((node) => hasClass(node, 'batch-sending')))
+  panel.handlers['status.changed'](
+    okPayload(snapshot({ claims: [claim({ number: 2 })] })),
+  )
+  await flush(10)
+  const sendingEntries = elements(panel.dom.content).filter((node) =>
+    hasClass(node, 'batch-sending-entry'),
+  )
+  assert.equal(sendingEntries.length, 2, 'both sent tickets stay in the progress list')
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'batch-note')),
+    false,
+    'no false removal note during sending',
+  )
+  assert.equal(panel.dom.content.textContent.includes('no longer waiting for merge approval'), false)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'batch-note')),
+    false,
+    'no false removal note on the result',
+  )
+})
+
+test('F5: Escape in ticket details opened from the batch view keeps the selection', async () => {
+  const panel = await openBatch({
+    snapshot: snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] }),
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'batch-title|AA-2').click()
+  await flush(80)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
+  for (const listener of panel.windowListeners.keydown || []) {
+    listener({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  }
+  await flush(5)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
+  const approveButton = focusNodeIn(panel.dom.content, 'approve|AA-2')
+  assert.ok(approveButton)
+  approveButton.click()
+  await flush(5)
+  assert.ok(confirmWrapIn(panel.dom.content) === null)
+  const approveConfirm = elements(panel.dom.content).find((node) => hasClass(node, 'approve-confirm'))
+  assert.ok(approveConfirm)
+  for (const listener of panel.windowListeners.keydown || []) {
+    listener({ type: 'keydown', key: 'Escape', preventDefault() {} })
+  }
+  await flush(5)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'approve-confirm')),
+    false,
+  )
+  const back = elements(panel.dom.content).find((node) => hasClass(node, 'back-button'))
+  assert.ok(back)
+  assert.equal(back.textContent, 'Back to Approve several')
+  back.click()
+  await flush(10)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(continueButtonIn(panel.dom.content).textContent, 'Continue with 1 selected')
+  assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true)
+})
+
+test('F6: a ticket that starts waiting while the batch view is open is read and selectable', async () => {
+  const first = snapshot({
+    claims: [
+      claim({ number: 1 }),
+      claim({ number: 2 }),
+      claim({ number: 3, status: 'working', stage: 'dev', needsOwner: false }),
+    ],
+  })
+  const panel = await openBatch({ snapshot: first })
+  assert.equal(rowFor(panel.dom.content, 'AA-3'), null)
+  panel.handlers['status.changed'](
+    okPayload(
+      snapshot({
+        claims: [claim({ number: 1 }), claim({ number: 2 }), claim({ number: 3 })],
+      }),
+    ),
+  )
+  await flush(250)
+  const row = rowFor(panel.dom.content, 'AA-3')
+  assert.ok(row, 'the newly waiting ticket is listed')
+  assert.equal(/Checking\.\.\./.test(row.textContent), false)
+  assert.ok(checkboxFor(panel.dom.content, 'AA-3'))
+  assert.ok(panel.reviewRequests.some((request) => request.args.issue === 'AA-3'))
+  assert.ok(panel.reviewRemoteRequests.some((request) => request.args.issue === 'AA-3'))
+})
+
+test('F7: removal notes are in a live region and announced', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let headTwo = headFor(2)
+  const panel = await openBatch({
+    snapshot: snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] }),
+    now: () => nowValue,
+    reviewRemoteRead(args) {
+      if (args.issue === 'AA-2') return remoteAnswer(args.issue, { head: headTwo })
+      return remoteAnswer(args.issue)
+    },
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  toggleRow(panel.dom.content, 'AA-2')
+  await flush(2)
+  continueButtonIn(panel.dom.content).click()
+  await flush(2)
+  headTwo = 'f'.repeat(40)
+  panel.handlers['status.changed'](
+    okPayload(snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] })),
+  )
+  await flush(150)
+  const notes = elements(panel.dom.content).find((node) => hasClass(node, 'batch-notes'))
+  assert.ok(notes)
+  assert.equal(notes.getAttribute('role'), 'status')
+  assert.equal(notes.getAttribute('aria-live'), 'polite')
+  assert.match(notes.textContent, /AA-2 has another commit now/)
+  const live = panel.dom.sessionStatus
+  assert.ok(live, 'session live region exists')
+  assert.match(live.textContent, /AA-2 has another commit now/)
+})
+
+test('F8: dismissed label-left-behind notices stay dismissed when a finished result is reopened', async () => {
+  const record = {
+    state: 'done',
+    confirmationId: 'fresh_page_label_0001',
+    running: false,
+    total: 2,
+    done: 2,
+    entries: [
+      { issue: 'AA-1', word: 'label-left-behind' },
+      { issue: 'AA-2', word: 'approved' },
+    ],
+  }
+  const panel = await startPanel({
+    payload: okPayload(snapshot()),
+    approveBatchDiscovery: record,
+    approveBatchRead() {
+      return record
+    },
+  })
+  await flush(10)
+  const notice = elements(panel.dom.notices).find((node) =>
+    hasClass(node, 'notice-approve-left-behind'),
+  )
+  assert.ok(notice)
+  elements(notice)
+    .find((node) => hasClass(node, 'approve-left-behind-dismiss'))
+    .click()
+  await flush(5)
+  assert.equal(
+    elements(panel.dom.notices).some((node) => hasClass(node, 'notice-approve-left-behind')),
+    false,
+  )
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
+  await flush(3)
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry)
+  entry.click()
+  await flush(10)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(
+    elements(panel.dom.notices).some((node) => hasClass(node, 'notice-approve-left-behind')),
+    false,
+    'the dismissed notice does not return on reopening the result',
+  )
+})
+
+test('F9: a bad-input or already-used answer shows one group error and no per-ticket result', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  for (const refusalState of ['bad-input', 'already-used']) {
+    const panel = await openBatch({
+      snapshot: snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] }),
+      now: () => nowValue,
+      approveBatchRun() {
+        return { state: refusalState }
+      },
+    })
+    toggleRow(panel.dom.content, 'AA-1')
+    await flush(2)
+    toggleRow(panel.dom.content, 'AA-2')
+    await flush(2)
+    continueButtonIn(panel.dom.content).click()
+    await flush(2)
+    nowValue += 1000
+    t.mock.timers.tick(1000)
+    await flush(2)
+    confirmButtonIn(panel.dom.content).click()
+    await flush(5)
+    assert.equal(resultEntriesIn(panel.dom.content).length, 0, refusalState)
+    assert.equal(panel.dom.content.textContent.includes('No clear answer'), false, refusalState)
+    assert.match(panel.dom.content.textContent, /nothing was sent/, refusalState)
+    assert.ok(confirmWrapIn(panel.dom.content), refusalState + ' returns to the confirmation')
+  }
+})
+
+test('F9: repeated approve.batch.read failures show an error instead of Sending forever', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openBatch({
+    snapshot: snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] }),
+    now: () => nowValue,
+    approveBatchRead() {
+      return Promise.reject(new Error('read failed'))
+    },
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  toggleRow(panel.dom.content, 'AA-2')
+  await flush(2)
+  continueButtonIn(panel.dom.content).click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  confirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    t.mock.timers.tick(2000)
+    await flush(8)
+  }
+  const errorNode = elements(panel.dom.content).find((node) => hasClass(node, 'batch-poll-error'))
+  assert.ok(errorNode, 'a read error is shown')
+  assert.match(errorNode.textContent, /Could not read the approval progress/)
+  const readsBefore = panel.batchReadRequests.length
+  t.mock.timers.tick(2000)
+  await flush(8)
+  assert.equal(panel.batchReadRequests.length, readsBefore, 'polling stops after the error')
 })

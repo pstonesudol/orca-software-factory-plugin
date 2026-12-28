@@ -324,6 +324,12 @@ async function startPanel(options = {}) {
                 requestOptions,
               )
             }
+            if (method === 'approve.batch.read') {
+              return withRequestTimeout(
+                sessionReply(options.approveBatchRead, args, { state: 'unknown' }),
+                requestOptions,
+              )
+            }
             if (method === 'settings.read') {
               settingsRequests.push({ method, args, options: requestOptions })
               return withRequestTimeout(
@@ -1649,7 +1655,8 @@ test('every status has a word, and mint and alert tones stay on owner and proble
         block.selector.includes(".review-word[data-state='danger']") ||
         block.selector.includes(".approve-message[data-state='danger']") ||
         block.selector.includes(".settings-message[data-state='danger']") ||
-        block.selector.includes(".batch-result-word[data-group='failed']"),
+        block.selector.includes(".batch-result-word[data-group='failed']") ||
+        block.selector.includes('.batch-error'),
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
