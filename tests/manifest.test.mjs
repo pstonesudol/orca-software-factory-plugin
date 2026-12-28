@@ -95,7 +95,10 @@ test('manifest is a valid software-factory trusted-worker plugin with one HTML p
   assert.match(html, /Factory is off/)
   assert.match(html, /Nothing active/)
   assert.match(html, /Could not read:/)
-  assert.match(html, /<p id="status-line" class="status" role="status">Reading factory status\.\.\.<\/p>/)
+  assert.match(
+    html,
+    /<p id="status-line" class="status"><span id="status-dot" class="status-dot" aria-hidden="true" hidden><\/span><span id="status-live" class="status-words" role="status">Reading factory status\.\.\.<\/span><span id="status-age" class="status-age"><\/span><\/p>/,
+  )
   assert.doesNotMatch(html, /id="last-updated"/)
   assert.match(html, /<div id="notices"><\/div>/)
   assert.match(html, /var\(--orca-foreground,/)

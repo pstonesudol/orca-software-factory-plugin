@@ -4660,16 +4660,20 @@ test('the role=status line is written only when its text or state changes across
   })
   assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'ok')
-  const wordsNode = elements(panel.dom.statusLine).find((node) =>
-    hasClass(node, 'status-words'),
+  const liveRegion = elements(panel.dom.statusLine).find(
+    (node) => node.getAttribute('role') === 'status',
   )
-  assert.ok(wordsNode)
+  assert.ok(liveRegion)
+  assert.equal(liveRegion.textContent, 'Live')
+  assert.equal(panel.dom.statusAge.textContent, ', updated just now')
+  assert.equal(panel.dom.statusAge.parentNode, panel.dom.statusLine)
+  assert.doesNotMatch(liveRegion.textContent, /updated|minute|ago/)
   const descriptor = Object.getOwnPropertyDescriptor(
-    Object.getPrototypeOf(wordsNode),
+    Object.getPrototypeOf(liveRegion),
     'textContent',
   )
   let writes = 0
-  Object.defineProperty(wordsNode, 'textContent', {
+  Object.defineProperty(liveRegion, 'textContent', {
     configurable: true,
     get: function () {
       return descriptor.get.call(this)
@@ -4679,18 +4683,23 @@ test('the role=status line is written only when its text or state changes across
       descriptor.set.call(this, value)
     },
   })
-  now += 30 * 1000
+  now += 60 * 1000
   intervals[0].fn()
   assert.equal(writes, 0)
-  assert.equal(wordsNode.textContent, 'Live, updated just now')
+  assert.equal(liveRegion.textContent, 'Live')
+  assert.equal(panel.dom.statusAge.textContent, ', updated 1 minute ago')
+  assert.equal(panel.dom.statusLine.textContent, 'Live, updated 1 minute ago')
   now = Date.parse('2026-02-01T12:11:10Z')
   intervals[0].fn()
   assert.equal(writes, 1)
+  assert.equal(liveRegion.textContent, 'Out of date')
+  assert.equal(panel.dom.statusAge.textContent, ', updated 11 minutes ago')
   assert.equal(panel.dom.statusLine.textContent, 'Out of date, updated 11 minutes ago')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'warning')
   now = Date.parse('2026-02-01T12:11:40Z')
   intervals[0].fn()
   assert.equal(writes, 1)
+  assert.equal(liveRegion.textContent, 'Out of date')
 })
 
 test('both side panel and wide tab show the same header, notices and stale marking', async () => {
@@ -17855,12 +17864,18 @@ test('compact header has one status line, project filter, Settings and a keyboar
   assert.ok(headerNodes.some((node) => node.tagName === 'H1' && node.textContent === 'Software Factory'))
   assert.equal(headerNodes.some((node) => node.id === 'last-updated'), false)
   assert.equal(panel.dom.statusLine.parentNode, panel.dom.header)
-  assert.equal(panel.dom.statusLine.getAttribute('role'), 'status')
+  assert.equal(panel.dom.statusLine.getAttribute('role'), null)
+  assert.equal(panel.dom.statusLive.getAttribute('role'), 'status')
+  assert.equal(panel.dom.statusLive.parentNode, panel.dom.statusLine)
+  assert.equal(panel.dom.statusAge.parentNode, panel.dom.statusLine)
+  assert.equal(panel.dom.statusLive.textContent, 'Live')
+  assert.equal(panel.dom.statusAge.textContent, ', updated just now')
   assert.equal(panel.dom.statusLine.textContent, 'Live, updated just now')
   assert.equal(panel.dom.statusLine.getAttribute('data-state'), 'ok')
   const dot = elements(panel.dom.statusLine).find((node) => hasClass(node, 'status-dot'))
   assert.ok(dot)
   assert.equal(dot.getAttribute('aria-hidden'), 'true')
+  assert.equal(dot.hidden, false)
   assert.equal(panel.dom.filterRow.parentNode, panel.dom.header)
   assert.equal(panel.dom.label.textContent, 'Project')
   assert.equal(panel.dom.select.options[0].textContent, 'All projects')
@@ -17872,7 +17887,10 @@ test('compact header has one status line, project filter, Settings and a keyboar
   assert.equal(panel.dom.refreshGlyph.getAttribute('aria-hidden'), 'true')
   assert.equal(panel.dom.refreshGlyph.textContent, '\u21bb')
   assert.equal(panel.dom.refreshHidden.textContent, 'Refresh')
+  assert.equal(panel.dom.refreshHidden.getAttribute('aria-hidden'), null)
   assert.equal(panel.dom.refreshWord.hidden, true)
+  assert.equal(panel.dom.refreshWord.getAttribute('aria-hidden'), 'true')
+  assert.equal(accessibleName(panel.dom.refresh), 'Refresh')
   assert.equal(panel.dom.refresh.disabled, false)
   panel.dom.refresh.focus()
   assert.equal(panel.dom.document.activeElement, panel.dom.refresh)
@@ -17894,7 +17912,13 @@ test('compact header has one status line, project filter, Settings and a keyboar
   })
   assert.equal(stale.dom.refreshWord.hidden, false)
   assert.equal(stale.dom.refreshWord.textContent, 'Refresh')
-  assert.match(stale.dom.statusLine.textContent, /^Out of date, updated 5 minutes ago$/)
+  assert.equal(stale.dom.refreshWord.getAttribute('aria-hidden'), 'true')
+  assert.equal(stale.dom.refreshHidden.getAttribute('aria-hidden'), null)
+  assert.equal(accessibleName(stale.dom.refresh), 'Refresh')
+  assert.equal(stale.dom.statusLive.getAttribute('role'), 'status')
+  assert.equal(stale.dom.statusLive.textContent, 'Out of date')
+  assert.equal(stale.dom.statusAge.textContent, ', updated 5 minutes ago')
+  assert.equal(stale.dom.statusLine.textContent, 'Out of date, updated 5 minutes ago')
 })
 
 test('freshness signs say Live, Out of date, Incomplete and unknown in words', () => {

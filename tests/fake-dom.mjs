@@ -278,8 +278,26 @@ export function createPanelDocument() {
   const statusLine = document.createElement('p')
   statusLine.id = 'status-line'
   statusLine.className = 'status'
-  statusLine.setAttribute('role', 'status')
-  statusLine.textContent = 'Reading factory status...'
+
+  const statusDot = document.createElement('span')
+  statusDot.id = 'status-dot'
+  statusDot.className = 'status-dot'
+  statusDot.setAttribute('aria-hidden', 'true')
+  statusDot.hidden = true
+
+  const statusLive = document.createElement('span')
+  statusLive.id = 'status-live'
+  statusLive.className = 'status-words'
+  statusLive.setAttribute('role', 'status')
+  statusLive.textContent = 'Reading factory status...'
+
+  const statusAge = document.createElement('span')
+  statusAge.id = 'status-age'
+  statusAge.className = 'status-age'
+
+  statusLine.appendChild(statusDot)
+  statusLine.appendChild(statusLive)
+  statusLine.appendChild(statusAge)
 
   const filterRow = document.createElement('div')
   filterRow.id = 'filter-row'
@@ -313,6 +331,7 @@ export function createPanelDocument() {
   const refreshWord = document.createElement('span')
   refreshWord.id = 'refresh-word'
   refreshWord.className = 'refresh-word'
+  refreshWord.setAttribute('aria-hidden', 'true')
   refreshWord.hidden = true
   refreshWord.textContent = 'Refresh'
   refresh.appendChild(refreshGlyph)
@@ -362,6 +381,9 @@ export function createPanelDocument() {
     header,
     title,
     statusLine,
+    statusDot,
+    statusLive,
+    statusAge,
     openSettings,
     refresh,
     refreshGlyph,

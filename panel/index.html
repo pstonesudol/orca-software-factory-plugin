@@ -129,7 +129,7 @@
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 4px;
+        gap: 0;
         min-width: 0;
         margin-top: 1px;
         color: var(--sf-muted);
@@ -140,8 +140,12 @@
         flex: 0 0 auto;
         width: 8px;
         height: 8px;
+        margin-right: 4px;
         border-radius: var(--sf-radius);
         background: currentColor;
+      }
+      .status-age {
+        min-width: 0;
       }
       .status[data-state='ok'] {
         color: var(--sf-ok);
@@ -1559,13 +1563,13 @@
   <body>
     <header id="app-header">
       <h1>Software Factory</h1>
-      <p id="status-line" class="status" role="status">Reading factory status...</p>
+      <p id="status-line" class="status"><span id="status-dot" class="status-dot" aria-hidden="true" hidden></span><span id="status-live" class="status-words" role="status">Reading factory status...</span><span id="status-age" class="status-age"></span></p>
       <div id="filter-row" class="filter-row" hidden>
         <label for="repo-filter">Project</label>
         <select id="repo-filter"></select>
       </div>
       <div class="header-actions">
-        <button id="refresh" class="icon-button" type="button" title="Refresh"><span aria-hidden="true">&#8635;</span><span class="visually-hidden">Refresh</span><span id="refresh-word" class="refresh-word" hidden>Refresh</span></button>
+        <button id="refresh" class="icon-button" type="button" title="Refresh"><span aria-hidden="true">&#8635;</span><span class="visually-hidden">Refresh</span><span id="refresh-word" class="refresh-word" aria-hidden="true" hidden>Refresh</span></button>
         <button id="open-settings" type="button">Settings</button>
       </div>
     </header>
@@ -6742,6 +6746,9 @@
 
         var appHeader = document.getElementById('app-header')
         var statusLine = document.getElementById('status-line')
+        var statusDotNode = document.getElementById('status-dot')
+        var statusLiveNode = document.getElementById('status-live')
+        var statusAgeNode = document.getElementById('status-age')
         var openSettingsButton = document.getElementById('open-settings')
         var refreshButton = document.getElementById('refresh')
         var refreshWord = document.getElementById('refresh-word')
@@ -7098,31 +7105,34 @@
           if (offset !== null) root.style.setProperty('--sf-header-height', offset + 'px')
         }
 
-        var statusDotNode = null
-        var statusWordsNode = null
-
         function setStatus(message, state, showDot) {
-          if (showDot === true) {
-            if (!statusDotNode || !statusWordsNode) {
-              clear(statusLine)
-              statusDotNode = el('span', 'status-dot')
-              statusDotNode.setAttribute('aria-hidden', 'true')
-              statusLine.appendChild(statusDotNode)
-              statusWordsNode = el('span', 'status-words')
-              statusLine.appendChild(statusWordsNode)
-            }
-          } else if (!statusWordsNode || statusDotNode) {
-            clear(statusLine)
-            statusDotNode = null
-            statusWordsNode = el('span', 'status-words')
-            statusLine.appendChild(statusWordsNode)
-          }
-          if (statusWordsNode.textContent !== message) statusWordsNode.textContent = message
+          if (!statusLine || !statusLiveNode) return
+          if (statusDotNode) statusDotNode.hidden = showDot !== true
+          if (statusLiveNode.textContent !== message) statusLiveNode.textContent = message
           var nextState = state ? String(state) : null
           if (statusLine.getAttribute('data-state') !== nextState) {
             if (nextState) statusLine.setAttribute('data-state', nextState)
             else statusLine.removeAttribute('data-state')
           }
+        }
+
+        function setStatusAge(text) {
+          if (!statusAgeNode) return
+          var value = isText(text) ? text : ''
+          if (statusAgeNode.textContent !== value) statusAgeNode.textContent = value
+        }
+
+        function splitStatusText(freshness) {
+          var sign = isText(freshness.signText) ? freshness.signText : freshness.statusText
+          if (
+            freshness.signWord !== null &&
+            isText(freshness.signWord) &&
+            isText(sign) &&
+            sign.indexOf(freshness.signWord) === 0
+          ) {
+            return { live: freshness.signWord, age: sign.slice(freshness.signWord.length) }
+          }
+          return { live: sign, age: '' }
         }
 
         function setBusy(value) {
@@ -7318,8 +7328,9 @@
 
         function applyFreshnessView(freshness, model) {
           currentFreshness = freshness
-          var sign = isText(freshness.signText) ? freshness.signText : freshness.statusText
-          setStatus(sign, freshness.statusTone, freshness.signWord !== null)
+          var status = splitStatusText(freshness)
+          setStatus(status.live, freshness.statusTone, freshness.signWord !== null)
+          setStatusAge(status.age)
           if (refreshWord) refreshWord.hidden = freshness.stale !== true
           renderNotices(freshness, model)
           document.body.classList.toggle('stale-data', freshness.stale === true)
@@ -9258,6 +9269,7 @@
             clear(notices)
             document.body.classList.toggle('stale-data', false)
             setStatus('Reading factory status...', 'reading')
+            setStatusAge('')
             if (settingsOpen) renderSettingsView()
             else showStateMessage('Reading factory status...')
           }
@@ -10654,6 +10666,7 @@
           }
           if (stateName === 'loading') {
             setStatus('Reading factory status...', 'reading')
+            setStatusAge('')
             showStateMessage('Reading factory status...')
             return
           }
