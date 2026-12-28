@@ -290,6 +290,13 @@ async function startPanel(options = {}) {
                 remoteAnswer(args && args.issue),
               )
             }
+            if (method === 'settings.read') {
+              return Promise.resolve(
+                options.settingsRead === undefined
+                  ? { state: 'ok', settings: [], actionsEnabled: true }
+                  : reply(options.settingsRead, args),
+              )
+            }
             if (method === 'approve.batch.run') {
               batchRunRequests.push({ method, args, options: requestOptions })
               return reply(options.approveBatchRun, args, {
@@ -1853,4 +1860,380 @@ test('a running group stays reachable after Back with fewer than two waiting tic
   await flush(6)
   assert.ok(batchViewIn(panel.dom.content))
   assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'batch-sending')))
+})
+
+const DISCOVERY_MATRIX_STATES = [
+  'closed',
+  'selectingEmpty',
+  'selectingSelected',
+  'confirming',
+  'detailsMain',
+  'detailsBatch',
+  'settings',
+]
+
+function offerButtonIn(content) {
+  return elements(content).find((node) => hasClass(node, 'batch-offer-open')) || null
+}
+
+function discoveryAgainButtonIn(content) {
+  return elements(content).find((node) => hasClass(node, 'batch-discovery-again')) || null
+}
+
+function leftBehindNoticeFor(panel, issue) {
+  return (
+    elements(panel.dom.notices).find(
+      (node) =>
+        hasClass(node, 'notice-approve-left-behind') &&
+        node.getAttribute('data-approve-left-behind') === issue,
+    ) || null
+  )
+}
+
+async function setupDiscoveryMatrixState(panel, stateName) {
+  const content = panel.dom.content
+  if (stateName === 'closed') return
+  if (stateName === 'settings') {
+    panel.dom.document.getElementById('open-settings').click()
+    await flush(30)
+    assert.ok(elements(content).find((node) => hasClass(node, 'settings-page')))
+    return
+  }
+  if (stateName === 'detailsMain') {
+    const title =
+      focusNodeIn(content, 'title|AA-1') ||
+      elements(content).find(
+        (node) =>
+          node.tagName === 'BUTTON' &&
+          /^(merge-)?title\|AA-1/.test(node.getAttribute('data-focus-id') || ''),
+      )
+    assert.ok(title, 'main list title for AA-1 is present')
+    title.click()
+    await flush(100)
+    assert.ok(elements(content).find((node) => hasClass(node, 'details-view')))
+    return
+  }
+  const entry = elements(content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry, 'batch entry button is present')
+  entry.click()
+  await flush(100)
+  assert.ok(batchViewIn(content))
+  if (stateName === 'selectingEmpty') return
+  toggleRow(content, 'AA-1')
+  await flush(2)
+  if (stateName === 'selectingSelected') return
+  if (stateName === 'confirming') {
+    continueButtonIn(content).click()
+    await flush(2)
+    assert.ok(confirmWrapIn(content))
+    return
+  }
+  if (stateName === 'detailsBatch') {
+    const title = focusNodeIn(content, 'batch-title|AA-2')
+    assert.ok(title)
+    title.click()
+    await flush(100)
+    assert.ok(elements(content).find((node) => hasClass(node, 'details-view')))
+    return
+  }
+  throw new Error('unknown matrix state ' + stateName)
+}
+
+async function triggerDiscoveryMatrixPath(panel, pathName, stateName, resolvePending, answer) {
+  const content = panel.dom.content
+  if (pathName === 'pageLoad') {
+    assert.equal(typeof resolvePending, 'function', 'page load read is still pending')
+    resolvePending(answer)
+    await flush(14)
+    return
+  }
+  if (pathName === 'statusUpdate') {
+    panel.handlers['status.changed'](okPayload(snapshot()))
+    await flush(14)
+    return
+  }
+  if (pathName === 'refresh') {
+    panel.dom.refresh.click()
+    await flush(24)
+    return
+  }
+  if (pathName === 'readAgain') {
+    const again = discoveryAgainButtonIn(content)
+    assert.ok(again, 'Read again for the last group is present in ' + stateName)
+    again.click()
+    await flush(14)
+    return
+  }
+  if (pathName === 'back') {
+    let back = null
+    if (stateName === 'settings') {
+      back = elements(content).find((node) => hasClass(node, 'settings-back'))
+    } else if (stateName === 'detailsMain' || stateName === 'detailsBatch') {
+      back = elements(content).find((node) => hasClass(node, 'back-button'))
+    } else {
+      back = elements(content).find((node) => hasClass(node, 'batch-back'))
+    }
+    assert.ok(back, 'Back is present in ' + stateName)
+    back.click()
+    await flush(14)
+    return
+  }
+  throw new Error('unknown discovery path ' + pathName)
+}
+
+function assertDiscoveryShowing(panel, outcome, message) {
+  const content = panel.dom.content
+  assert.ok(batchViewIn(content), message + ': batch view is shown')
+  if (outcome === 'done') {
+    assert.equal(resultEntriesIn(content).length, 2, message + ': result entries are shown')
+  } else {
+    assert.ok(
+      elements(content).find((node) => hasClass(node, 'batch-sending')),
+      message + ': running progress is shown',
+    )
+    assert.equal(
+      elements(content).filter((node) => hasClass(node, 'batch-sending-entry')).length,
+      2,
+      message + ': every running ticket is shown',
+    )
+  }
+  assert.equal(offerButtonIn(content), null, message + ': no extra offer is needed')
+}
+
+async function runDiscoveryMatrix(paths, outcome, t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const doneRecord = {
+    state: 'done',
+    confirmationId: 'matrix_done_000001',
+    running: false,
+    total: 2,
+    done: 2,
+    entries: [
+      { issue: 'AA-1', word: 'approved' },
+      { issue: 'AA-2', word: 'label-left-behind' },
+    ],
+  }
+  const runningRecord = {
+    state: 'running',
+    confirmationId: 'matrix_running_0001',
+    running: true,
+    total: 2,
+    done: 1,
+    entries: [
+      { issue: 'AA-1', word: 'approved' },
+      { issue: 'AA-2', word: 'label-left-behind' },
+    ],
+  }
+  const record = outcome === 'done' ? doneRecord : runningRecord
+  const answer = outcome === 'unknown' ? { state: 'unknown' } : record
+  for (const pathName of paths) {
+    for (const stateName of DISCOVERY_MATRIX_STATES) {
+      if (pathName === 'back' && stateName === 'closed') continue
+      const label = `${pathName}/${outcome}/${stateName}`
+      let discoveryCalls = 0
+      let resolvePending = null
+      const options = {
+        payload: okPayload(snapshot()),
+        surface: 'panel',
+        approveBatchDiscovery:
+          pathName === 'pageLoad'
+            ? function () {
+                discoveryCalls += 1
+                return new Promise(function (resolve) {
+                  resolvePending = resolve
+                })
+              }
+            : function () {
+                discoveryCalls += 1
+                if (discoveryCalls === 1) return Promise.reject(new Error('first read failed'))
+                return Promise.resolve(answer)
+              },
+      }
+      if (outcome === 'running') {
+        options.approveBatchRead = function (args) {
+          return { ...runningRecord, confirmationId: args && args.confirmationId }
+        }
+      }
+      const panel = await startPanel(options)
+      await flush(10)
+      await setupDiscoveryMatrixState(panel, stateName)
+      await triggerDiscoveryMatrixPath(
+        panel,
+        pathName,
+        stateName,
+        resolvePending,
+        answer,
+      )
+      assert.equal(panel.batchRunRequests.length, 0, label + ': reading never sends')
+      assert.equal(
+        panel.batchDiscoveryRequests.length,
+        pathName === 'pageLoad' ? 1 : 2,
+        label + ': read count',
+      )
+      if (outcome === 'unknown') {
+        assert.equal(leftBehindNoticeFor(panel, 'AA-2'), null, label + ': no label notice')
+        assert.equal(offerButtonIn(panel.dom.content), null, label + ': no offer')
+        assert.equal(
+          elements(panel.dom.content).some((node) => hasClass(node, 'batch-discovery-error')),
+          false,
+          label + ': discovery error is cleared',
+        )
+        if (pathName === 'back') {
+          if (stateName === 'detailsBatch') {
+            assert.ok(batchViewIn(panel.dom.content), label + ': returns to batch view')
+            assert.ok(checkboxFor(panel.dom.content, 'AA-1').checked, label + ': selection kept')
+          } else {
+            assert.equal(batchViewIn(panel.dom.content), null, label + ': stays in the list')
+          }
+        } else if (stateName === 'closed') {
+          assert.equal(batchViewIn(panel.dom.content), null, label + ': no group opens')
+        } else if (stateName === 'selectingEmpty' || stateName === 'selectingSelected') {
+          assert.ok(batchViewIn(panel.dom.content), label + ': selecting view stays')
+          assert.equal(
+            checkboxFor(panel.dom.content, 'AA-1').checked,
+            stateName === 'selectingSelected',
+            label + ': selection state stays',
+          )
+        } else if (stateName === 'confirming') {
+          assert.ok(confirmWrapIn(panel.dom.content), label + ': confirmation stays open')
+          assert.equal(confirmEntriesIn(panel.dom.content).length, 1, label + ': entry stays')
+        } else if (stateName === 'detailsMain' || stateName === 'detailsBatch') {
+          assert.ok(
+            elements(panel.dom.content).some((node) => hasClass(node, 'details-view')),
+            label + ': details stay open',
+          )
+        } else if (stateName === 'settings') {
+          assert.ok(
+            elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+            label + ': settings stay open',
+          )
+        }
+        continue
+      }
+      assert.ok(leftBehindNoticeFor(panel, 'AA-2'), label + ': label notice is raised')
+      const shouldAutoOpen =
+        stateName === 'closed' || (pathName === 'back' && stateName !== 'detailsBatch')
+      if (shouldAutoOpen) {
+        assertDiscoveryShowing(panel, outcome, label)
+        continue
+      }
+      if (pathName === 'back' && stateName === 'detailsBatch') {
+        assert.ok(batchViewIn(panel.dom.content), label + ': returns to selecting view')
+        assert.ok(checkboxFor(panel.dom.content, 'AA-1').checked, label + ': selection kept')
+        const offer = offerButtonIn(panel.dom.content)
+        assert.ok(offer, label + ': group is offered')
+        offer.click()
+        await flush(12)
+        assertDiscoveryShowing(panel, outcome, label + ' after opening offer')
+        assert.equal(panel.batchRunRequests.length, 0, label + ': opening offer sends nothing')
+        continue
+      }
+      const offer = offerButtonIn(panel.dom.content)
+      assert.ok(offer, label + ': group is offered while the view stays open')
+      if (stateName === 'selectingEmpty' || stateName === 'selectingSelected') {
+        assert.ok(batchViewIn(panel.dom.content), label + ': selecting view stays')
+        assert.equal(
+          checkboxFor(panel.dom.content, 'AA-1').checked,
+          stateName === 'selectingSelected',
+          label + ': selection is not thrown away',
+        )
+        assert.equal(
+          continueButtonIn(panel.dom.content).textContent,
+          'Continue with ' + (stateName === 'selectingSelected' ? '1' : '0') + ' selected',
+          label + ': selected count stays',
+        )
+      } else if (stateName === 'confirming') {
+        assert.ok(confirmWrapIn(panel.dom.content), label + ': confirmation stays open')
+        assert.equal(confirmEntriesIn(panel.dom.content).length, 1, label + ': entry stays')
+      } else if (stateName === 'detailsMain' || stateName === 'detailsBatch') {
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'details-view')),
+          label + ': details stay open',
+        )
+      } else if (stateName === 'settings') {
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+          label + ': settings stay open',
+        )
+      }
+      offer.click()
+      await flush(12)
+      assertDiscoveryShowing(panel, outcome, label + ' after opening offer')
+      assert.equal(panel.batchRunRequests.length, 0, label + ': opening offer sends nothing')
+    }
+  }
+}
+
+test('F12 matrix: every path can land on a done group in every open state without losing it or sending', async (t) => {
+  await runDiscoveryMatrix(['pageLoad', 'statusUpdate', 'refresh', 'readAgain', 'back'], 'done', t)
+})
+
+test('F12 matrix: every path can land on a running group in every open state without losing it or sending', async (t) => {
+  await runDiscoveryMatrix(['pageLoad', 'statusUpdate', 'refresh', 'readAgain', 'back'], 'running', t)
+})
+
+test('F12 matrix: every path can land on no group in every open state without disturbing it or sending', async (t) => {
+  await runDiscoveryMatrix(['pageLoad', 'statusUpdate', 'refresh', 'readAgain', 'back'], 'unknown', t)
+})
+
+test('F12: Read again inside an open selecting view keeps the selection and the group after Back with fewer than two waiting tickets', async () => {
+  const claims = [claim({ number: 1 }), claim({ number: 2 })]
+  const doneRecord = {
+    state: 'done',
+    confirmationId: 'reviewer_done_0001',
+    running: false,
+    total: 2,
+    done: 2,
+    entries: [
+      { issue: 'AA-1', word: 'approved' },
+      { issue: 'AA-2', word: 'label-left-behind' },
+    ],
+  }
+  let discoveryCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(snapshot({ claims })),
+    approveBatchDiscovery() {
+      discoveryCalls += 1
+      if (discoveryCalls === 1) return Promise.reject(new Error('first read failed'))
+      return Promise.resolve(doneRecord)
+    },
+  })
+  await flush(10)
+  assert.ok(
+    elements(panel.dom.content).some((node) => hasClass(node, 'batch-discovery-error')),
+  )
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button')).click()
+  await flush(100)
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  assert.ok(batchViewIn(panel.dom.content))
+  const again = discoveryAgainButtonIn(panel.dom.content)
+  assert.ok(again)
+  again.click()
+  await flush(14)
+  assert.equal(panel.batchRunRequests.length, 0)
+  assert.ok(batchViewIn(panel.dom.content), 'the selecting view stays open')
+  assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true, 'selection kept')
+  assert.equal(
+    continueButtonIn(panel.dom.content).textContent,
+    'Continue with 1 selected',
+  )
+  assert.ok(leftBehindNoticeFor(panel, 'AA-2'), 'label notice raised')
+  assert.ok(offerButtonIn(panel.dom.content), 'the group is offered')
+  panel.handlers['status.changed'](
+    okPayload(snapshot({ claims: [claim({ number: 2 })] })),
+  )
+  await flush(20)
+  elements(panel.dom.content).find((node) => hasClass(node, 'batch-back')).click()
+  await flush(14)
+  assert.equal(batchViewIn(panel.dom.content), null)
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry, 'the group stays reachable with fewer than two waiting tickets')
+  assert.equal(entry.textContent, 'View last approval result')
+  entry.click()
+  await flush(14)
+  assert.ok(batchViewIn(panel.dom.content))
+  assert.equal(resultEntriesIn(panel.dom.content).length, 2)
+  assert.ok(leftBehindNoticeFor(panel, 'AA-2'))
+  assert.equal(panel.batchRunRequests.length, 0)
 })
