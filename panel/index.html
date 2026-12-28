@@ -1735,8 +1735,9 @@
         function boardWordForTicket(ticket) {
           var t = ticket && typeof ticket === 'object' ? ticket : null
           if (!t) return 'Unknown'
+          if (vmIsText(t.word)) return t.word
           if (vmIsText(t.claimWord)) return t.claimWord
-          return t.word
+          return 'Unknown'
         }
 
         function columnForTicket(ticket) {
@@ -6781,6 +6782,7 @@
         var selectedKey = null
         var selectedFocusId = null
         var selectedFocusInfo = null
+        var savedOpenGroups = {}
         var savedBoardScrollLeft = null
         var savedBoardScrollTop = null
         var savedListScrollTop = null
@@ -7767,7 +7769,7 @@
           return names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1]
         }
 
-        function renderListInto(target, model, prAllowedHosts, stale) {
+        function renderListInto(target, model, prAllowedHosts, openGroups, stale) {
           if (model.ticketsUnavailable) {
             var unavailable = el('div', 'state-message')
             unavailable.appendChild(el('p', null, 'Tickets unavailable'))
@@ -7837,6 +7839,29 @@
             )
           }
 
+          var doneGroup = null
+          if (Array.isArray(model.groups)) {
+            model.groups.forEach(function (group) {
+              if (group && group.key === 'done' && Array.isArray(group.tickets) && group.tickets.length > 0) {
+                doneGroup = group
+              }
+            })
+          }
+          if (doneGroup) {
+            var doneDetails = document.createElement('details')
+            doneDetails.className = 'group group-' + doneGroup.key
+            doneDetails.setAttribute('data-group', doneGroup.key)
+            if (openGroups && openGroups[doneGroup.key]) doneDetails.open = true
+            var doneSummary = document.createElement('summary')
+            doneSummary.appendChild(el('span', 'group-title', doneGroup.title))
+            doneSummary.appendChild(el('span', 'summary-space', ' '))
+            doneSummary.appendChild(el('span', 'count-badge', String(doneGroup.tickets.length)))
+            doneSummary.setAttribute('data-focus-id', 'summary|' + doneGroup.key)
+            doneDetails.appendChild(doneSummary)
+            doneDetails.appendChild(renderTicketList(doneGroup, prAllowedHosts, stale))
+            target.appendChild(doneDetails)
+          }
+
           renderOwnerQueueHiddenNote(target, model)
           if (model.mergeLine && model.mergeLine.hiddenByFilter > 0) {
             var hiddenLineCount = model.mergeLine.hiddenByFilter
@@ -7888,6 +7913,17 @@
           return currentSurface === 'panel' && panelBoardShown ? 'board' : 'list'
         }
 
+        function openGroupForKey(key) {
+          if (!isText(key) || !currentModel || !Array.isArray(currentModel.groups)) return
+          currentModel.groups.forEach(function (group) {
+            if (!group || !group.collapsed || !Array.isArray(group.tickets)) return
+            var holdsKey = group.tickets.some(function (ticket) {
+              return ticket && ticket.key === key
+            })
+            if (holdsKey) savedOpenGroups[group.key] = true
+          })
+        }
+
         function applyPanelWidth(width) {
           if (currentSurface !== 'panel') return
           if (typeof width !== 'number' || !isFinite(width) || width <= 0) return
@@ -7896,6 +7932,9 @@
           if (panelBoardShown && width < BOARD_DROP_WIDTH_PX) {
             panelBoardShown = false
             changed = true
+            var focused = focusedLinkInfo()
+            var key = selectedKey !== null ? selectedKey : focused ? focused.key : null
+            openGroupForKey(key)
           } else if (!panelBoardShown && width >= BOARD_MIN_WIDTH_PX) {
             panelBoardShown = true
             changed = true
@@ -8583,6 +8622,7 @@
             focusInfo && focusInfo.id === pendingFocus
               ? focusInfo
               : focusInfoFromFocusId(pendingFocus)
+          openGroupForKey(key)
           if (currentSnapshot !== null) renderCurrentSnapshot()
         }
 
@@ -8946,6 +8986,18 @@
           return null
         }
 
+        function collectOpenGroups(node, open) {
+          var children = node && node.childNodes ? node.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            var child = children[index]
+            if (child && child.tagName === 'DETAILS') {
+              var key = child.getAttribute('data-group')
+              if (key) open[key] = child.open === true || child.hasAttribute('open')
+            }
+            collectOpenGroups(child, open)
+          }
+        }
+
         function containsClass(node, name) {
           if (!node) return false
           if (node.nodeType === 1 && typeof node.classList === 'object' && node.classList.contains(name)) {
@@ -8969,6 +9021,12 @@
             if (found) return found
           }
           return null
+        }
+
+        function captureOpenGroups() {
+          var open = {}
+          collectOpenGroups(content, open)
+          return open
         }
 
         function isNodeInside(node, root) {
@@ -9013,7 +9071,10 @@
           if (surface === 'panel' && !detailsViewShown) {
             previousPanelView = findByClass(content, 'panel-board') ? 'board' : 'list'
           }
+          var openGroups = detailsViewShown ? savedOpenGroups : captureOpenGroups()
           if (!detailsViewShown) {
+            savedOpenGroups = Object.assign({}, savedOpenGroups, openGroups)
+            openGroups = savedOpenGroups
             var currentBoard = findByClass(content, 'board')
             var docRoot = document.documentElement
             if (surface === 'editor' || previousPanelView === 'board') {
@@ -9085,7 +9146,7 @@
                 }
               }
             } else {
-              renderListInto(content, model, prAllowedHosts, stale)
+              renderListInto(content, model, prAllowedHosts, openGroups, stale)
               var panelListRoot = document.documentElement
               if (panelListRoot && typeof panelListRoot.scrollTop === 'number') {
                 if (savedListScrollTop !== null) {

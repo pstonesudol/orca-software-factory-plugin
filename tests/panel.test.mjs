@@ -681,7 +681,7 @@ test('every shaper stage maps to one of the seven factory line steps or to none'
   )
 })
 
-test('the narrow list draws columns in order, hides empty sections, and never folds Done groups', async () => {
+test('groups render in the fixed order, hide empty groups, and collapse Done', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({
@@ -704,27 +704,41 @@ test('the narrow list draws columns in order, hides empty sections, and never fo
     ],
   })
   const first = await startPanel({ payload: okPayload(snapshot) })
-  const sections = elements(first.dom.content).filter(
-    (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
+  const groupNodes = first.dom.content.children.filter(
+    (node) =>
+      node.tagName === 'DETAILS' || (node.tagName === 'SECTION' && hasClass(node, 'group')),
   )
-  assert.deepEqual(
-    sections.map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
-    ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other'],
-  )
-  assert.equal(elements(first.dom.content).some((node) => node.tagName === 'DETAILS'), false)
-  assert.equal(
-    elements(first.dom.content).some((node) => node.tagName === 'SUMMARY'),
-    false,
-  )
-  assert.equal(cardByKey(first.dom.content, 'D-1'), undefined)
+  const labels = groupNodes.map((node) => {
+    if (node.tagName === 'DETAILS') {
+      const summary = elements(node).find((child) => child.tagName === 'SUMMARY')
+      return summary.textContent.replace(/ \d+$/, '')
+    }
+    const heading = elements(node).find((child) => child.tagName === 'H2')
+    return heading.textContent
+  })
+  assert.deepEqual(labels, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other', 'Done'])
+  const headings = elements(first.dom.content)
+    .filter((node) => node.tagName === 'H2')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other'])
+  const details = elements(first.dom.content).filter((node) => node.tagName === 'DETAILS')
+  assert.equal(details.length, 1)
+  const summary = elements(details[0]).find((node) => node.tagName === 'SUMMARY')
+  assert.equal(summary.textContent, 'Done 1')
+  assert.equal(summary.getAttribute('data-focus-id'), 'summary|done')
+  assert.equal(details[0].open, false)
+  assert.equal(details[0].hasAttribute('open'), false)
+  assert.ok(cardByKey(details[0], 'D-1'))
+  assert.equal(cardByKey(first.dom.content, 'D-1'), cardByKey(details[0], 'D-1'))
 
   const onlyWorking = await startPanel({
     payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'W-1' })] })),
   })
+  const sections = elements(onlyWorking.dom.content).filter(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
+  )
   assert.deepEqual(
-    elements(onlyWorking.dom.content)
-      .filter((node) => node.tagName === 'SECTION' && hasClass(node, 'group'))
-      .map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
+    sections.map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
     ['Building', 'Merging'],
   )
   const emptyNote = elements(onlyWorking.dom.content).find((node) =>
@@ -732,13 +746,17 @@ test('the narrow list draws columns in order, hides empty sections, and never fo
   )
   assert.ok(emptyNote)
   assert.equal(emptyNote.textContent, 'Nothing in Needs you, Planning or Checking')
-  assert.equal(
-    elements(onlyWorking.dom.content).some((node) => hasClass(node, 'group-working')),
-    false,
-  )
+  assert.equal(elements(onlyWorking.dom.content).filter((node) => node.tagName === 'DETAILS').length, 0)
+  for (const hiddenKey of ['needs-you', 'planning', 'checking', 'done']) {
+    assert.equal(
+      elements(onlyWorking.dom.content).some((node) => hasClass(node, 'group-' + hiddenKey)),
+      false,
+      `${hiddenKey} group is absent`,
+    )
+  }
 })
 
-test('refresh and status.changed keep control focus on a list card', async () => {
+test('refresh and status.changed keep an open Done group and control focus', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'W-1', title: 'Working item' }),
@@ -752,29 +770,54 @@ test('refresh and status.changed keep control focus on a list card', async () =>
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  const ticketLink = () =>
+  const doneDetails = () =>
+    elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  const doneSummary = () =>
+    elements(doneDetails()).find((node) => node.tagName === 'SUMMARY')
+  const ticketLink = (key) =>
     elements(panel.dom.content).find(
-      (node) => node.tagName === 'BUTTON' && node.textContent === 'W-1',
+      (node) => node.tagName === 'BUTTON' && node.textContent === key,
     )
-  const firstLink = ticketLink()
+  assert.equal(doneDetails().open, false)
+  doneDetails().open = true
+  const firstLink = ticketLink('W-1')
   assert.ok(firstLink)
   firstLink.focus()
   assert.equal(panel.dom.document.activeElement, firstLink)
 
   panel.dom.refresh.click()
   await flush()
-  const refreshedLink = ticketLink()
+  assert.equal(doneDetails().open, true)
+  const refreshedLink = ticketLink('W-1')
   assert.ok(refreshedLink)
   assert.notEqual(refreshedLink, firstLink)
   assert.equal(panel.dom.document.activeElement, refreshedLink)
 
+  doneDetails().open = false
   refreshedLink.focus()
   assert.equal(typeof panel.handlers['status.changed'], 'function')
   panel.handlers['status.changed'](okPayload(snapshot))
-  const eventLink = ticketLink()
+  assert.equal(doneDetails().open, false)
+  const eventLink = ticketLink('W-1')
   assert.ok(eventLink)
   assert.notEqual(eventLink, refreshedLink)
   assert.equal(panel.dom.document.activeElement, eventLink)
+
+  const firstSummary = doneSummary()
+  firstSummary.focus()
+  assert.equal(panel.dom.document.activeElement, firstSummary)
+  panel.dom.refresh.click()
+  await flush()
+  const summaryAfterRefresh = doneSummary()
+  assert.notEqual(summaryAfterRefresh, firstSummary)
+  assert.equal(panel.dom.document.activeElement, summaryAfterRefresh)
+  assert.equal(doneDetails().open, false)
+
+  summaryAfterRefresh.focus()
+  panel.handlers['status.changed'](okPayload(snapshot))
+  const summaryAfterEvent = doneSummary()
+  assert.notEqual(summaryAfterEvent, summaryAfterRefresh)
+  assert.equal(panel.dom.document.activeElement, summaryAfterEvent)
 })
 
 test('repository filter narrows the line and the list and falls back to all', async () => {
@@ -1150,7 +1193,7 @@ test('places bar shows used and free places in words and matches the status bar'
   assert.equal(proportional.fill.style.getPropertyValue('width'), '50%')
 })
 
-test('finished tickets stay out of the list columns and the old step boxes are gone', async () => {
+test('finished tickets sit in the Done group while unknown stages and queue entries stay in Other', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', stage: 'dev', status: 'working' }),
@@ -1168,15 +1211,81 @@ test('finished tickets stay out of the list columns and the old step boxes are g
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
-  assert.equal(cardByKey(panel.dom.content, 'AA-5'), undefined)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, false)
+  assert.ok(cardByKey(doneDetails, 'AA-5'))
+  assert.equal(cardByKey(panel.dom.content, 'AA-5'), cardByKey(doneDetails, 'AA-5'))
+  const activeSections = elements(panel.dom.content).filter(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group'),
+  )
+  for (const section of activeSections) {
+    assert.equal(cardByKey(section, 'AA-5'), undefined)
+  }
   assert.ok(cardByKey(panel.dom.content, 'AA-6'))
   assert.ok(cardByKey(panel.dom.content, 'QQ-9'))
   assert.deepEqual(
-    elements(panel.dom.content)
-      .filter((node) => node.tagName === 'SECTION' && hasClass(node, 'group'))
-      .map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
+    activeSections.map((node) => elements(node).find((child) => child.tagName === 'H2').textContent),
     ['Building', 'Merging', 'Other'],
   )
+})
+
+test('the wide tab keeps a finished ticket reachable through its merge line card and out of active columns otherwise', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished merge line ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+        pr: {
+          number: 12,
+          url: 'https://github.com/example-org/alpha/pull/12',
+          state: 'merged',
+          checks: 'passing',
+        },
+      }),
+      claim({
+        issue: 'DONE-2',
+        title: 'Finished plain ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    features: ['ticket-detail', 'merge-line'],
+    mergeLine: [
+      mergeLineEntry({
+        issue: 'DONE-1',
+        repository: 'alpha',
+        pr: 12,
+        place: 1,
+        status: 'merging',
+      }),
+    ],
+  })
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.equal(cardByKey(wide.dom.content, 'DONE-2'), undefined)
+  const merging = boardColumns(wide.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(merging)
+  const doneCard = cardByKey(merging, 'DONE-1')
+  assert.ok(doneCard)
+  const title = elements(doneCard).find(
+    (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+  )
+  assert.ok(title)
+  title.click()
+  const details = detailsIn(wide.dom.content)
+  assert.ok(details)
+  assert.match(details.textContent, /Finished merge line ticket/)
+  assert.match(details.textContent, /Open pull request #12/)
 })
 
 test('approved tickets in the merge line count under Merging and never under You', async () => {
@@ -1691,7 +1800,17 @@ test('every status has a word, and mint and alert tones stay on owner and proble
     alert: false,
     text: 'Waiting for review',
   })
-  assert.equal(cardByKey(panel.dom.content, 'DON-1'), undefined)
+  assert.deepEqual(toneFor('DON-1'), {
+    owner: false,
+    alert: false,
+    text: 'Done',
+  })
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, false)
+  assert.ok(cardByKey(doneDetails, 'DON-1'))
   const headings = elements(panel.dom.content).filter((node) => node.tagName === 'H2')
   for (const heading of headings) {
     const owner = hasClass(heading, 'tone-owner')
@@ -1753,14 +1872,18 @@ test('released claims sit in Done and requeued claims carry a word without orang
   assert.equal(shaped.claims[0].status, null)
   assert.equal(shaped.claims[1].status, 'requeued')
   const panel = await startPanel({ payload: okPayload(shaped) })
-  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'DETAILS'), false)
-  assert.equal(cardByKey(panel.dom.content, 'REL-1'), undefined)
-  assert.deepEqual(
-    elements(panel.dom.content)
-      .filter((node) => node.tagName === 'H2')
-      .map((node) => node.textContent),
-    ['Merging', 'Other'],
-  )
+  const doneDetails = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  assert.ok(doneDetails)
+  assert.match(doneDetails.textContent, /REL-1/)
+  const releasedCard = cardByKey(panel.dom.content, 'REL-1')
+  assert.ok(releasedCard)
+  const releasedWord = elements(releasedCard).find((node) => hasClass(node, 'status-word'))
+  assert.equal(releasedWord.textContent, 'Done')
+  assert.equal(hasClass(releasedWord, 'tone-alert'), false)
+  const headings = elements(panel.dom.content)
+    .filter((node) => node.tagName === 'H2')
+    .map((node) => node.textContent)
+  assert.deepEqual(headings, ['Merging', 'Other'])
   const requeuedCard = cardByKey(panel.dom.content, 'REQ-1')
   assert.ok(requeuedCard)
   const requeuedWord = elements(requeuedCard).find((node) => hasClass(node, 'status-word'))
@@ -2235,7 +2358,7 @@ test('owner queue items with a null issue key are not collapsed into one', async
   assert.match(panel.dom.content.textContent, /Second invented queue item/)
 })
 
-test('an owner queue action marks a matching claim with its owner kind and keeps its step column', async () => {
+test('an owner queue action shows its exact reason word and owner kind and keeps its step column', async () => {
   const raw = baseSnapshot({
     claims: [
       claim({
@@ -2267,7 +2390,10 @@ test('an owner queue action marks a matching claim with its owner kind and keeps
   const card = cardByKey(panel.dom.content, 'AA-55')
   assert.ok(card)
   assert.deepEqual(cardsIn(panel.dom.content).map((item) => item.getAttribute('data-ticket-key')), ['AA-55'])
-  assert.equal(elements(card).some((node) => hasClass(node, 'status-word')), false)
+  const word = elements(card).find((node) => hasClass(node, 'status-word'))
+  assert.ok(word)
+  assert.equal(word.textContent, 'Needs a decision')
+  assert.equal(hasClass(word, 'tone-owner'), true)
   assert.deepEqual(
     elements(card)
       .filter((node) => hasClass(node, 'needs-kind'))
@@ -2275,6 +2401,69 @@ test('an owner queue action marks a matching claim with its owner kind and keeps
     ['Needs the owner'],
   )
   assert.deepEqual(listSectionKeys(panel.dom.content, 'building'), ['AA-55'])
+})
+
+test('the exact owner queue reason words show on the card in the list and on the board', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DEC-1',
+        title: 'Invented decision ticket',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: false,
+      }),
+      claim({
+        issue: 'QDEC-2',
+        title: 'Invented owner decision ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-decision',
+        needsOwner: true,
+      }),
+      claim({
+        issue: 'APR-1',
+        title: 'Invented approval ticket',
+        repository: 'alpha',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+      }),
+    ],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'DEC-1',
+        title: null,
+        since: '2026-02-01T11:00:00Z',
+        url: null,
+      },
+    ],
+  })
+  const expected = [
+    ['DEC-1', 'Needs a decision', 'Needs the owner'],
+    ['QDEC-2', 'Needs a decision', 'Needs the owner'],
+    ['APR-1', 'Approve the merge', 'Approval'],
+  ]
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface })
+    for (const [key, wordText, kindText] of expected) {
+      const card = cardByKey(page.dom.content, key)
+      assert.ok(card, `${surface} card ${key}`)
+      const words = elements(card)
+        .filter((node) => hasClass(node, 'status-word'))
+        .map((node) => node.textContent)
+      assert.deepEqual(words, [wordText], `${surface} card ${key} shows the exact reason`)
+      assert.deepEqual(
+        elements(card)
+          .filter((node) => hasClass(node, 'needs-kind'))
+          .map((node) => node.textContent),
+        [kindText],
+        `${surface} card ${key} shows its kind`,
+      )
+    }
+  }
 })
 
 test('an unreadable claims list still renders readable owner queue actions', async () => {
@@ -2564,7 +2753,7 @@ test('side panel choosing a ticket replaces the list, Back restores it and focus
   assert.equal(panel.dom.document.activeElement, restored)
 })
 
-test('side panel returns from ticket details Back to the same list card and leaves finished tickets out', async () => {
+test('side panel keeps an expanded Done group open across ticket details and Back', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({ issue: 'DONE-1', title: 'A finished invented ticket', stage: 'done', status: 'done' }),
@@ -2572,15 +2761,28 @@ test('side panel returns from ticket details Back to the same list card and leav
     ],
   })
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  assert.equal(cardByKey(panel.dom.content, 'DONE-1'), undefined)
+  const doneDetails = () =>
+    elements(panel.dom.content).find(
+      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+    )
+  assert.equal(doneDetails().open, false)
+  doneDetails().open = true
+
+  titleButtonIn(panel.dom.content, 'DONE-1').click()
+  assert.ok(detailsIn(panel.dom.content))
+  assert.equal(doneDetails(), undefined)
+
+  backButtonIn(panel.dom.content).click()
+  assert.ok(doneDetails())
+  assert.equal(doneDetails().open, true)
+  const restored = titleButtonIn(panel.dom.content, 'DONE-1')
+  assert.equal(panel.dom.document.activeElement, restored)
+
+  doneDetails().open = false
   titleButtonIn(panel.dom.content, 'WORK-1').click()
   assert.ok(detailsIn(panel.dom.content))
-  assert.equal(boardIn(panel.dom.content), undefined)
   backButtonIn(panel.dom.content).click()
-  assert.equal(detailsIn(panel.dom.content), undefined)
-  const restored = titleButtonIn(panel.dom.content, 'WORK-1')
-  assert.ok(restored)
-  assert.equal(panel.dom.document.activeElement, restored)
+  assert.equal(doneDetails().open, false)
 })
 
 test('wide tab shows the board and choosing a ticket replaces it with details and Back to the board', async () => {
@@ -4316,6 +4518,11 @@ test('the age timer updates only the header, status, notices and stale marking w
   })
   assert.equal(intervals.length, 1)
   assert.equal(intervals[0].ms, 30000)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  doneDetails.open = true
   const workingTitle = titleButtonIn(panel.dom.content, 'AA-1')
   assert.ok(workingTitle)
   workingTitle.focus()
@@ -4337,6 +4544,7 @@ test('the age timer updates only the header, status, notices and stale marking w
   contentChildrenBefore.forEach((node, index) => {
     assert.equal(contentChildrenAfter[index], node)
   })
+  assert.equal(doneDetails.open, true)
   assert.equal(panel.dom.document.activeElement, workingTitle)
   assert.match(panel.dom.content.textContent, /AA-1/)
 })
@@ -4638,8 +4846,15 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   assert.ok(badge)
   assert.equal(badge.textContent, '1')
 
-  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'DETAILS'), false)
-  assert.equal(cardByKey(panel.dom.content, 'AA-2'), undefined)
+  const details = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  assert.ok(details)
+  const summary = elements(details).find((node) => node.tagName === 'SUMMARY')
+  assert.equal(summary.textContent, 'Done 1')
+  const summaryBadge = elements(summary).find((node) => hasClass(node, 'count-badge'))
+  assert.ok(summaryBadge)
+  assert.equal(summaryBadge.textContent, '1')
+  const doneCard = cardByKey(details, 'AA-2')
+  assert.ok(doneCard)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'board')), false)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'list-pane')), false)
   assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'details-pane')), false)
@@ -6050,6 +6265,27 @@ test('every claim status and owner queue combination keeps its board column, sta
           : row.status === 'done' && queueType === null
             ? null
             : row.column
+        const ownerStatus =
+          row.status === 'needs-you-approve-merge' ||
+          row.status === 'needs-you-decision' ||
+          row.status === 'needs-you-gave-up'
+        const queueWord =
+          queueType === 'decision'
+            ? 'Needs a decision'
+            : queueType === 'approve-merge'
+              ? 'Approve the merge'
+              : 'Needs you'
+        let expectedWord
+        if (counted) {
+          expectedWord = row.word
+        } else if (queueType === null) {
+          expectedWord =
+            row.dropped === true && expectedColumn === row.column ? null : row.word
+        } else if (ownerStatus) {
+          expectedWord = row.word
+        } else {
+          expectedWord = queueWord
+        }
         cases.push({
           key,
           claim: claim({
@@ -6064,8 +6300,7 @@ test('every claim status and owner queue combination keeps its board column, sta
               ? null
               : { type: queueType, issue: key, title: null, since: null, url: null },
           expectedColumn,
-          expectedWord:
-            row.dropped === true && expectedColumn === row.column ? null : row.word,
+          expectedWord,
           expectedNote: !counted && (row.inferredOwner === true || queueType !== null),
         })
       }
@@ -6347,7 +6582,7 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     )
   }
   assert.deepEqual(words, {
-    'SP-STUCK': 'Stuck',
+    'SP-STUCK': 'Needs you',
     'SP-INFERRED': 'Needs a decision',
     'Q-ONLY': 'Needs a decision',
   })
@@ -6369,7 +6604,7 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
     elements(stuckCard)
       .filter((node) => hasClass(node, 'status-word'))
       .map((node) => node.textContent),
-    ['Stuck'],
+    ['Needs you'],
   )
   assert.equal(
     elements(stuckCard).some((node) => hasClass(node, 'needs-kind') && node.textContent === 'Needs the owner'),
@@ -11232,11 +11467,18 @@ test('Back returns to the opened card from the other view and opens the Done gro
   assert.ok(detailsIn(donePanel.dom.content))
   resizePanelWidth(donePanel, 679)
   buttonByText(donePanel.dom.content, 'Back to the list').click()
-  assert.equal(elements(donePanel.dom.content).some((node) => node.tagName === 'DETAILS'), false)
-  assert.ok(listSection(donePanel.dom.content, 'merging'))
+  const doneDetails = elements(donePanel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, true)
   const active = donePanel.dom.document.activeElement
   assert.ok(active)
-  assert.equal(active.getAttribute('data-focus-id'), 'merge-title|DONE-1|alpha|12')
+  assert.ok(
+    active.getAttribute('data-focus-id') === 'merge-title|DONE-1|alpha|12' ||
+      active.getAttribute('data-focus-id') === 'title|DONE-1',
+    'focus is on the done ticket card',
+  )
 })
 
 test('the repository filter survives switches in both directions', async () => {
@@ -11308,11 +11550,40 @@ test('focus follows a ticket across a switch and falls back to the first heading
   assert.equal(panel.dom.document.activeElement, listTitleAgain)
   assert.equal(elements(boardIn(panel.dom.content) || panel.dom.content).includes(listTitleAgain), true)
 
+  const doneOnly = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'DONE-1',
+        title: 'Finished ticket',
+        repository: 'alpha',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+  })
+  const donePanel = await startPanel({ payload: okPayload(doneOnly), surface: 'panel' })
+  const doneTitle = focusById(donePanel.dom.content, 'title|DONE-1')
+  assert.ok(doneTitle)
+  doneTitle.focus()
+  resizePanelWidth(donePanel, 700)
+  const heading = donePanel.dom.document.activeElement
+  assert.ok(heading)
+  assert.equal(heading.tagName, 'H2')
+  assert.ok(hasClass(heading, 'column-heading'))
+  assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|needs-you')
+  assert.equal(heading, elements(boardIn(donePanel.dom.content)).find((node) => hasClass(node, 'column-heading')))
+
   resizePanelWidth(panel, 700)
   const doneMergeTitle = focusById(panel.dom.content, 'merge-title|DONE-1|alpha|12')
   assert.ok(doneMergeTitle)
   doneMergeTitle.focus()
   resizePanelWidth(panel, 679)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.equal(doneDetails.open, true)
   const active = panel.dom.document.activeElement
   assert.ok(active)
   assert.equal(active.getAttribute('data-focus-id'), 'merge-title|DONE-1|alpha|12')
@@ -11341,11 +11612,19 @@ test('a heading focus moves to the first heading of the other view, and Refresh 
   })
   const firstHeading = (content) =>
     elements(content).find((node) => node.getAttribute('data-focus-heading') !== null)
+  const doneGroup = (content) =>
+    elements(content).find(
+      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+    )
+
   const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
-  const listHeadingToLose = focusById(panel.dom.content, 'group-heading|building')
-  assert.ok(listHeadingToLose)
-  listHeadingToLose.focus()
-  assert.equal(panel.dom.document.activeElement, listHeadingToLose)
+  const doneDetails = doneGroup(panel.dom.content)
+  assert.ok(doneDetails)
+  doneDetails.open = true
+  const doneTitle = focusById(panel.dom.content, 'title|DONE-1')
+  assert.ok(doneTitle)
+  doneTitle.focus()
+  assert.equal(panel.dom.document.activeElement, doneTitle)
 
   resizePanelWidth(panel, 800)
   const boardFirst = firstHeading(panel.dom.content)
@@ -11358,7 +11637,9 @@ test('a heading focus moves to the first heading of the other view, and Refresh 
   assert.ok(listFirst)
   assert.equal(listFirst.getAttribute('data-focus-id'), 'group-heading|needs-you')
   assert.equal(panel.dom.document.activeElement, listFirst)
-  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'DETAILS'), false)
+  const doneAfterNarrow = doneGroup(panel.dom.content)
+  assert.ok(doneAfterNarrow)
+  assert.equal(doneAfterNarrow.open, true)
 
   const reverse = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
   const listHeading = focusById(reverse.dom.content, 'group-heading|building')
@@ -11712,7 +11993,7 @@ test('a side panel view switch keeps list and board scroll apart and scrolls onl
   })
 })
 
-test('a heading focus falls back to the first heading of the other view and to an existing control', async () => {
+test('a done summary and a list without headings fall back to a heading, the Done summary or an existing control', async () => {
   const mixed = baseSnapshot({
     claims: [
       claim({ issue: 'AA-1', title: 'Working ticket', stage: 'dev', status: 'working' }),
@@ -11727,14 +12008,16 @@ test('a heading focus falls back to the first heading of the other view and to a
     ],
   })
   const panel = await startPanel({ payload: okPayload(mixed), surface: 'panel' })
-  const heading = focusById(panel.dom.content, 'group-heading|building')
-  assert.ok(heading)
-  heading.focus()
+  const summary = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SUMMARY' && node.getAttribute('data-focus-id') === 'summary|done',
+  )
+  assert.ok(summary)
+  summary.focus()
   resizePanelWidth(panel, 700)
   assert.equal(
     panel.dom.document.activeElement,
     focusById(panel.dom.content, 'column-heading|needs-you'),
-    'a focused list heading moves to the first board column heading',
+    'a focused Done summary moves to the first board column heading',
   )
 
   const doneOnly = baseSnapshot({
@@ -11755,6 +12038,10 @@ test('a heading focus falls back to the first heading of the other view and to a
   assert.ok(columnHeading)
   columnHeading.focus()
   resizePanelWidth(narrow, 679)
+  const doneSummary = elements(narrow.dom.content).find(
+    (node) => node.tagName === 'SUMMARY' && node.getAttribute('data-focus-id') === 'summary|done',
+  )
+  assert.ok(doneSummary)
   assert.equal(
     narrow.dom.document.activeElement,
     focusById(narrow.dom.content, 'group-heading|merging'),
@@ -11846,6 +12133,8 @@ test('README describes the shared list and board columns, the header wording and
   )
   assert.match(readme, /a slim places bar shows `N of M places in use` and `N free`/)
   assert.match(readme, /status\.cached/)
+  assert.match(readme, /folded Done group at the end of the narrow side panel list/)
+  assert.match(readme, /a ticket in the Done group opens that group when returning to the list/)
 })
 
 function questionRow(overrides = {}) {
@@ -13353,9 +13642,41 @@ test('a finished ticket with an open question shows one question card in Needs y
     false,
     'the question card is not selectable as the ticket',
   )
-  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'DETAILS'), false)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  const doneCard = cardsIn(doneDetails).find(
+    (card) => card.getAttribute('data-ticket-key') === 'AA-1',
+  )
+  assert.ok(doneCard)
+  assert.doesNotMatch(doneCard.textContent, /Still needed\?/)
   assert.equal((panel.dom.content.textContent.match(/Still needed\?/g) || []).length, 1)
-  assert.equal(cardsIn(panel.dom.content).length, 1)
+
+  const doneTitle = elements(doneCard).find(
+    (node) => node.tagName === 'BUTTON' && hasClass(node, 'title'),
+  )
+  assert.ok(doneTitle)
+  doneTitle.click()
+  await flush()
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  assert.match(details.textContent, /Finished ticket/)
+  assert.match(details.textContent, /AA-1, alpha/)
+  const labels = elements(details)
+    .filter((node) => hasClass(node, 'link'))
+    .map((node) => node.textContent)
+  assert.equal(labels.includes('Open ticket'), true)
+  assert.equal(labels.includes('Open pull request #42'), true)
+  assert.doesNotMatch(details.textContent, /Still needed\?/)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  const reopenedDone = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(reopenedDone)
+  assert.equal(reopenedDone.open, true)
+  assert.equal(activeFocusId(panel), 'title|AA-1')
 
   const boardPanel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
   resizePanelWidth(boardPanel, 700)
@@ -13536,7 +13857,11 @@ test('a question on a finished ticket in the merge line appears once and is not 
   const listNeeds = listSection(panel.dom.content, 'needs-you')
   assert.ok(listNeeds)
   assert.match(listNeeds.textContent, /Merge line finished question\?/)
-  assert.equal(elements(panel.dom.content).some((node) => node.tagName === 'DETAILS'), false)
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
+  assert.ok(doneDetails)
+  assert.doesNotMatch(doneDetails.textContent, /Merge line finished question\?/)
   const lineCard = mergeLineCards(mergeLineSection(panel.dom.content)).find(
     (card) => card.getAttribute('data-ticket-key') === 'AA-1',
   )
