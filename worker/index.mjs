@@ -872,15 +872,18 @@ export default function activate(orca, deps = {}) {
 
   function findSettingsRow(rows, key, repository) {
     if (!Array.isArray(rows)) return null
+    let match = null
     for (const row of rows) {
       if (!row || row.key !== key) continue
-      if (repository === null) {
-        if (row.repository === null) return row
-      } else if (row.repository && row.repository.slug === repository) {
-        return row
-      }
+      const found =
+        repository === null
+          ? row.repository === null
+          : Boolean(row.repository && row.repository.slug === repository)
+      if (!found) continue
+      if (match !== null) return null
+      match = row
     }
-    return null
+    return match
   }
 
   function validateSettingsSetInput(input) {
@@ -1127,32 +1130,53 @@ export default function activate(orca, deps = {}) {
     return result
   }
 
+  function pauseIsLive(pause, currentNow) {
+    if (!isPlainObject(pause)) return true
+    if (typeof pause.expiresAt !== 'string') return true
+    const expiresMs = Date.parse(pause.expiresAt)
+    if (!Number.isFinite(expiresMs)) return true
+    const nowValue =
+      typeof currentNow === 'number' && Number.isFinite(currentNow) ? currentNow : Date.now()
+    return expiresMs > nowValue
+  }
+
   async function pauseRun(input) {
     const startedAt = Date.now()
     if (!validatePauseInput(input)) {
       logSessions('pause.run', 'bad-input', startedAt)
-      return { state: 'bad-input', pauseStateRead: false }
+      return { state: 'bad-input', pauseStateRead: true }
     }
     const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
-    const factory =
-      snapshot && isPlainObject(snapshot.factory) ? snapshot.factory : null
-    if (!factory || factory.intakePauseSupported !== true) {
+    const fallback =
+      !snapshot && state.lastGood && state.lastGood.shaped ? state.lastGood.shaped : null
+    const known = snapshot || fallback
+    const knownFactory = known && isPlainObject(known.factory) ? known.factory : null
+    if (knownFactory && knownFactory.intakePauseSupported !== true) {
       logSessions('pause.run', 'unsupported', startedAt)
-      return { state: 'unsupported', pauseStateRead: false }
+      return { state: 'unsupported', pauseStateRead: true }
     }
+    if (!snapshot || !knownFactory || knownFactory.intakePauseSupported !== true) {
+      logSessions('pause.run', 'unclear', startedAt)
+      return { state: 'unclear', pauseStateRead: false }
+    }
+    const factory = knownFactory
     if (factory.intakePause !== null && factory.intakePause !== undefined) {
-      const owner =
-        isPlainObject(factory.intakePause) && typeof factory.intakePause.owner === 'string'
-          ? factory.intakePause.owner
-          : null
-      if (owner !== 'owner') {
-        logSessions('pause.run', 'other-pause', startedAt)
-        return { state: 'other-pause', pauseStateRead: false }
+      const pause = factory.intakePause
+      const nowValue = now()
+      const currentNow =
+        typeof nowValue === 'number' && Number.isFinite(nowValue) ? nowValue : Date.now()
+      if (pauseIsLive(pause, currentNow)) {
+        const owner =
+          isPlainObject(pause) && typeof pause.owner === 'string' ? pause.owner : null
+        if (owner !== 'owner') {
+          logSessions('pause.run', 'other-pause', startedAt)
+          return { state: 'other-pause', pauseStateRead: true }
+        }
       }
     }
     if (changeRunning) {
       logSessions('pause.run', 'busy', startedAt)
-      return { state: 'busy', pauseStateRead: false }
+      return { state: 'busy', pauseStateRead: true }
     }
     changeRunning = true
     const controller = typeof AbortController === 'function' ? new AbortController() : null

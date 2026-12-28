@@ -51,13 +51,21 @@ function validLimitToken(value, min, max) {
   return Number.isSafeInteger(number) && number >= min && number <= max
 }
 
+// The factory reports the stored value as --old, which can be above the
+// offered maximum; only --new is kept inside min and max.
+function validOldLimitToken(value) {
+  if (typeof value !== 'string' || !INT_PATTERN.test(value) || value.length > 3) return false
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number >= 0
+}
+
 function validInputs(key, repo, oldValue, newValue) {
   if (typeof key !== 'string' || !KEY_SET.has(key)) return 'invalid-key'
   const isLimit = Object.prototype.hasOwnProperty.call(LIMIT_BOUNDS, key)
   if (isLimit) {
     if (repo !== null && repo !== undefined && repo !== '') return 'invalid-repository'
     const bounds = LIMIT_BOUNDS[key]
-    if (!validLimitToken(oldValue, 0, bounds.max)) return 'invalid-old'
+    if (!validOldLimitToken(oldValue)) return 'invalid-old'
     if (!validLimitToken(newValue, bounds.min, bounds.max)) return 'invalid-new'
     return null
   }

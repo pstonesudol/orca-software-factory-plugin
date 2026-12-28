@@ -497,6 +497,7 @@ test('the shared changing gate answers busy for settings and pause and is not qu
   assert.equal(second.state, 'busy')
   const pause = await h.call('pause.run', { action: 'start', hours: 1 })
   assert.equal(pause.state, 'busy')
+  assert.equal(pause.pauseStateRead, true)
   assert.equal(h.calls.pause.length, 0)
   pendingSet.resolve({
     state: 'ok',
@@ -546,7 +547,7 @@ test('pause.run checks the snapshot, refuses other owners and bad durations and 
   for (const action of [{ action: 'start', hours: 1 }, { action: 'stop' }]) {
     const answer = await otherOwner.call('pause.run', action)
     assert.equal(answer.state, 'other-pause')
-    assert.equal(answer.pauseStateRead, false)
+    assert.equal(answer.pauseStateRead, true)
   }
   assert.equal(otherOwner.calls.pause.length, 0)
   deactivate()
@@ -601,6 +602,65 @@ test('pause.run starts a fresh status read instead of joining one already runnin
   for (const leaked of ['owner', 'stop', 'intakePause', 'example-app']) {
     assert.equal(line.includes(leaked), false, `leaked ${leaked}`)
   }
+})
+
+test('pause.run does not report unsupported when the latest status read failed', async (t) => {
+  t.after(() => deactivate())
+  const h = await readyHarness({
+    runStatus(call, count) {
+      if (count === 1) {
+        return { state: 'ok', reason: null, shaped: shapeStatus(rawStatus()), schemaVersion: 1 }
+      }
+      return { state: 'timed-out', reason: 'timeout', shaped: null, schemaVersion: 1 }
+    },
+  })
+  await h.call('status.read', null)
+  const answer = await h.call('pause.run', { action: 'start', hours: 1 })
+  assert.equal(answer.state, 'unclear')
+  assert.equal(answer.pauseStateRead, false)
+  assert.equal(h.calls.pause.length, 0)
+})
+
+test('pause.run allows a start when another owners pause has expired', async (t) => {
+  t.after(() => deactivate())
+  const h = await readyHarness({
+    factory: {
+      enabled: true,
+      templateCommit: 'abc123',
+      intakePause: {
+        owner: 'orca-factory-update:example',
+        reason: 'expired reason',
+        setAt: '2026-01-15T08:00:00Z',
+        expiresAt: '2026-01-15T09:00:00Z',
+      },
+    },
+  })
+  const answer = await h.call('pause.run', { action: 'start', hours: 1 })
+  assert.equal(answer.state, 'done')
+  assert.equal(answer.pauseStateRead, true)
+  assert.equal(h.calls.pause.length, 1)
+  assert.equal(h.calls.pause[0].action, 'start')
+  assert.equal(h.calls.pause[0].hours, 1)
+})
+
+test('settings.set refuses a repository slug shared by two project rows', async (t) => {
+  t.after(() => deactivate())
+  const rows = defaultRows()
+  rows.push({
+    ...rows[2],
+    repository: { slug: 'example-app', name: 'Second App' },
+    value: false,
+    effective: false,
+  })
+  const h = await readyHarness({ rows })
+  const answer = await h.call('settings.set', {
+    key: 'allowBotMerge',
+    repository: 'example-app',
+    next: 'true',
+    shown: 'false',
+  })
+  assert.equal(answer.state, 'value-changed')
+  assert.equal(h.calls.set.length, 0)
 })
 
 test('pause.run maps missing commands, failures and other owners from the command', async (t) => {

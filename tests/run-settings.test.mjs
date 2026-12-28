@@ -255,6 +255,54 @@ test('refused inputs spawn nothing', async () => {
   }
 })
 
+test('a stored limit above the maximum is accepted as --old while --new stays inside min and max', async () => {
+  const { deps, spawning } = baseDeps((child) => {
+    child.stdout.emit('data', JSON.stringify({
+      schemaVersion: 1,
+      ok: true,
+      changed: true,
+      key: 'limits.maxRemediationAttempts',
+      repository: null,
+      old: 10,
+      new: 5,
+      effective: 5,
+    }))
+    child.emit('close', 0)
+  })
+  const result = await runSettingsSet({
+    ...deps,
+    key: 'limits.maxRemediationAttempts',
+    repo: null,
+    old: '10',
+    new: '5',
+  })
+  assert.equal(result.state, 'ok')
+  assert.equal(spawning.calls.length, 1)
+  assert.deepEqual(spawning.calls[0].args, [
+    'set',
+    '--json',
+    '--key',
+    'limits.maxRemediationAttempts',
+    '--old',
+    '10',
+    '--new',
+    '5',
+  ])
+
+  for (const old of ['01', '-1', '1000', 'ten', '']) {
+    const refused = baseDeps(() => {})
+    const answer = await runSettingsSet({
+      ...refused.deps,
+      key: 'limits.maxConcurrentImplementations',
+      repo: null,
+      old,
+      new: '5',
+    })
+    assert.equal(answer.state, 'bad-input', old)
+    assert.equal(refused.spawning.calls.length, 0, old)
+  }
+})
+
 test('every settings exit code maps and a missing command or timeout is reported', async () => {
   for (const [code, errorCode] of [
     [1, 'switch-off'],
