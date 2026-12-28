@@ -10737,6 +10737,11 @@ test('the Review section shows every GitHub state word and never claims no comme
   assert.match(reviewSectionText(pending.dom.content), /Reading from GitHub/)
   assert.match(reviewSectionText(pending.dom.content), /Verdict: Approved/)
   assert.match(checksSectionText(pending.dom.content), /Reading from GitHub/)
+  assert.match(changesSectionText(pending.dom.content), /Reading from GitHub/)
+  assert.doesNotMatch(
+    changesSectionText(pending.dom.content),
+    /could not read|No pull request yet|Update the factory to use this/,
+  )
 
   const unsupported = await renderWith({ reviewRemoteRead: { state: 'unsupported' } })
   const unsupportedText = reviewSectionText(unsupported.dom.content)
@@ -10745,7 +10750,11 @@ test('the Review section shows every GitHub state word and never claims no comme
   assert.match(unsupportedText, /Findings/)
   assert.doesNotMatch(unsupportedText, /Open comments|Checks:/)
   assert.match(checksSectionText(unsupported.dom.content), /Update the factory to use this/)
-  assert.match(changesSectionText(unsupported.dom.content), /Size of the change: could not read/)
+  assert.match(changesSectionText(unsupported.dom.content), /Update the factory to use this/)
+  assert.doesNotMatch(
+    changesSectionText(unsupported.dom.content),
+    /could not read|Reading from GitHub|No pull request yet/,
+  )
 
   const noPr = await renderWith({
     reviewRemoteRead: { state: 'no-pull-request', issue: 'AA-1', remote: null, forgeOk: false },
@@ -10753,7 +10762,13 @@ test('the Review section shows every GitHub state word and never claims no comme
   const noPrText = reviewSectionText(noPr.dom.content)
   assert.match(noPrText, /No pull request yet/)
   assert.doesNotMatch(noPrText, /Open comments|Checks:/)
-  assert.match(changesSectionText(noPr.dom.content), /No pull request yet/)
+  const noPrChanges = changesSectionText(noPr.dom.content)
+  assert.match(noPrChanges, /No pull request yet/)
+  assert.equal(noPrChanges.split('No pull request yet').length - 1, 1)
+  assert.doesNotMatch(
+    noPrChanges,
+    /could not read|Reading from GitHub|Update the factory to use this/,
+  )
   assert.match(checksSectionText(noPr.dom.content), /No pull request yet/)
 
   for (const state of ['read-failed', 'timed-out', 'busy', 'unavailable']) {
@@ -10766,6 +10781,10 @@ test('the Review section shows every GitHub state word and never claims no comme
     assert.match(checksSectionText(failed.dom.content), /Checks: could not read/)
     assert.match(checksSectionText(failed.dom.content), /Overall checks result: could not read/)
     assert.match(changesSectionText(failed.dom.content), /Size of the change: could not read/)
+    assert.doesNotMatch(
+      changesSectionText(failed.dom.content),
+      /Reading from GitHub|Update the factory to use this/,
+    )
     assert.doesNotMatch(text + checksSectionText(failed.dom.content), /No open comments|No checks/)
     assert.doesNotMatch(text, /no comments/i)
   }
@@ -10853,6 +10872,74 @@ test('the Review section shows every GitHub state word and never claims no comme
   assert.match(listedText, /4 open comments are not shown/)
   assert.match(checksSectionText(listed.dom.content), /2 checks are not shown/)
   assert.match(listedText, /Some replies could not be read/)
+})
+
+test('What it changes follows every GitHub read state and never reports a false failure', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        title: 'State ticket',
+        pr: {
+          number: 42,
+          url: 'https://github.com/example-org/alpha/pull/42',
+          state: 'open',
+          checks: 'passing',
+        },
+      }),
+    ],
+  })
+  async function renderWith(options) {
+    const panel = await startPanel({
+      payload: okPayload(snapshot),
+      reviewRead: sampleReviewAnswer('AA-1'),
+      ...options,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    return panel
+  }
+
+  const pending = await renderWith({ reviewRemoteRead: 'PENDING' })
+  const pendingChanges = changesSectionText(pending.dom.content)
+  assert.match(pendingChanges, /Reading from GitHub/)
+  assert.doesNotMatch(
+    pendingChanges,
+    /could not read|Update the factory to use this|No pull request yet/,
+  )
+  assert.match(checksSectionText(pending.dom.content), /Reading from GitHub/)
+
+  const unsupported = await renderWith({ reviewRemoteRead: { state: 'unsupported' } })
+  const unsupportedChanges = changesSectionText(unsupported.dom.content)
+  assert.match(unsupportedChanges, /Update the factory to use this/)
+  assert.doesNotMatch(
+    unsupportedChanges,
+    /could not read|Reading from GitHub|No pull request yet/,
+  )
+  assert.match(checksSectionText(unsupported.dom.content), /Update the factory to use this/)
+
+  const noPr = await renderWith({
+    reviewRemoteRead: { state: 'no-pull-request', issue: 'AA-1', remote: null, forgeOk: false },
+  })
+  const noPrChanges = changesSectionText(noPr.dom.content)
+  assert.match(noPrChanges, /No pull request yet/)
+  assert.equal(noPrChanges.split('No pull request yet').length - 1, 1)
+  assert.doesNotMatch(
+    noPrChanges,
+    /could not read|Reading from GitHub|Update the factory to use this/,
+  )
+  assert.match(checksSectionText(noPr.dom.content), /No pull request yet/)
+
+  const failed = await renderWith({
+    reviewRemoteRead: { state: 'read-failed', issue: 'AA-1', remote: null, forgeOk: false },
+  })
+  const failedChanges = changesSectionText(failed.dom.content)
+  assert.match(failedChanges, /Size of the change: could not read/)
+  assert.doesNotMatch(
+    failedChanges,
+    /Reading from GitHub|Update the factory to use this|No pull request yet/,
+  )
+  assert.match(checksSectionText(failed.dom.content), /Checks: could not read/)
 })
 
 test('the Review section shows review text that looks like a file path in full as text nodes', async () => {

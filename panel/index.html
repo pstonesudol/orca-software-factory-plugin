@@ -4294,8 +4294,23 @@
           }
         }
 
-        function renderReviewSize(section, remote) {
+        function renderReviewSize(section, answer) {
           section.appendChild(el('h4', 'review-subtitle', 'Size of the change'))
+          var item = reviewIsObject(answer) ? answer : {}
+          var state = item.state
+          if (state === 'reading' || state === 'idle') {
+            section.appendChild(el('p', 'review-message', 'Reading from GitHub'))
+            return
+          }
+          if (state === 'unsupported') {
+            section.appendChild(el('p', 'review-message', 'Update the factory to use this'))
+            return
+          }
+          if (state === 'no-pull-request') {
+            section.appendChild(el('p', 'review-message', 'No pull request yet'))
+            return
+          }
+          var remote = state === 'ok' && reviewIsObject(item.remote) ? item.remote : null
           if (!reviewIsObject(remote) || !reviewIsObject(remote.diff)) {
             section.appendChild(el('p', 'review-message', 'Size of the change: could not read'))
             return
@@ -11123,12 +11138,6 @@
           var answers = currentReviewAnswers(ticket)
           var stale = currentFreshness !== null && currentFreshness.stale === true
           var remoteAnswer = answers && answers.remote ? answers.remote : null
-          var remoteRead =
-            reviewIsObject(remoteAnswer) &&
-            remoteAnswer.state === 'ok' &&
-            reviewIsObject(remoteAnswer.remote)
-              ? remoteAnswer.remote
-              : null
 
           var nowSection = el('section', 'ticket-section ticket-now')
           nowSection.setAttribute('data-section', 'now')
@@ -11228,18 +11237,23 @@
           changesSection.setAttribute('data-section', 'changes')
           changesSection.appendChild(el('h3', 'ticket-section-title', 'What it changes'))
           changesSection.appendChild(el('p', 'summary-empty', 'No summary is available yet.'))
-          renderReviewSize(changesSection, remoteRead)
+          renderReviewSize(changesSection, remoteAnswer)
 
           var info = el('div', 'workspace-info')
           info.appendChild(el('p', null, 'Workspace ' + textOr(ticket.workspaceName, 'Not recorded')))
           info.appendChild(el('p', null, 'Branch ' + textOr(ticket.branch, 'Not recorded')))
           changesSection.appendChild(info)
 
+          var remoteState = remoteAnswer && isText(remoteAnswer.state) ? remoteAnswer.state : null
+          var remoteStateHidesNoPullRequest =
+            remoteState === 'no-pull-request' ||
+            remoteState === 'reading' ||
+            remoteState === 'idle' ||
+            remoteState === 'unsupported'
           var noPullRequest =
-            (remoteAnswer && remoteAnswer.state === 'no-pull-request') ||
             (ticket.prNumber === null || ticket.prNumber === undefined) &&
-              !isText(ticket.prUrl)
-          if (noPullRequest) {
+            !isText(ticket.prUrl)
+          if (noPullRequest && !remoteStateHidesNoPullRequest) {
             changesSection.appendChild(el('p', 'muted small', 'No pull request yet'))
           }
           container.appendChild(changesSection)
