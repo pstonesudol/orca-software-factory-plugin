@@ -4988,9 +4988,9 @@
         function approveCancelOrEscape(event) {
           if (!event) return
           if (event.defaultPrevented === true) return
-          if (event.key === 'Escape') {
+          if (event.key === 'Escape' && approveFlow === 'confirming') {
             if (event.preventDefault) event.preventDefault()
-            if (approveFlow === 'confirming') closeApproveConfirm(true)
+            closeApproveConfirm(true)
           }
         }
 

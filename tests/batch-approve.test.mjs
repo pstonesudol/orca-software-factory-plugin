@@ -2853,6 +2853,45 @@ test('table: a late read for another id never changes what is shown for the grou
   early.expect('started while the first read is in flight', 'sending', [], null, [])
   await early.answerRead(zzLabel)
   early.expect('late first read for another group', 'sending', [], null, [])
+
+  const empty = await tableWorld(t)
+  await empty.press('batch-entry-button')
+  await empty.select('AA-1')
+  await empty.toConfirm()
+  await empty.confirm()
+  empty.expectedRuns = 1
+  const started = await empty.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  await empty.answerRead({ state: 'unknown' })
+  empty.expect('late first read that found no group', 'sending', [], null, [])
+  await empty.tick()
+  assert.deepEqual(
+    await empty.answerRead(groupRecord(started.confirmationId, { 'AA-1': 'approved' })),
+    { confirmationId: started.confirmationId },
+    'the started group is still followed',
+  )
+  empty.expect('done', 'result', [], null, [])
+})
+
+test('Escape that travels through a node and then the window closes the selecting and the result view', async (t) => {
+  const done = groupRecord('table_escape_done_01', { 'AA-1': 'approved' })
+  const world = await tableWorld(t)
+  await world.answerRead(done)
+  world.expect('first read ok', 'result', [], null, [])
+  passEventThroughNodeThenWindow(
+    focusNodeIn(world.panel.dom.content, 'batch-result-heading'),
+    world.panel.windowListeners,
+    { key: 'Escape' },
+  )
+  await flush(4)
+  world.expect('Escape in the result view', 'list', [], DONE_TEXT, [])
+  await world.press('batch-entry-button')
+  await world.press('batch-again')
+  await world.select('AA-1')
+  passEventThroughNodeThenWindow(checkboxFor(world.panel.dom.content, 'AA-1'), world.panel.windowListeners, {
+    key: 'Escape',
+  })
+  await flush(4)
+  world.expect('Escape from a selected checkbox', 'list', [], DONE_TEXT, [])
 })
 
 test('table: a lost start answer is read by its own id, also while another read is in flight', async (t) => {
