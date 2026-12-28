@@ -5571,6 +5571,8 @@
         function approveCancelOrEscape(event) {
           if (!event) return
           if (event.defaultPrevented === true) return
+          if (event.repeat === true) return
+          if (settingsOpen) return
           if (event.key === 'Escape' && approveFlow === 'confirming') {
             if (event.preventDefault) event.preventDefault()
             closeApproveConfirm(true)
@@ -5843,6 +5845,7 @@
         function ticketPanelEscape(event) {
           if (!event) return
           if (event.defaultPrevented === true) return
+          if (event.repeat === true) return
           if (settingsOpen) return
           if (selectedKey === null) return
           if (event.key !== 'Escape') return
@@ -6882,6 +6885,7 @@
         function batchKeydown(event) {
           if (!event) return
           if (event.defaultPrevented === true) return
+          if (event.repeat === true) return
           if (!batchOpen || settingsOpen) return
           if (selectedKey !== null) return
           if (event.key === 'Escape') {
@@ -8090,6 +8094,7 @@
           if (!event) return
           if (event.repeat === true) {
             if (event.preventDefault) event.preventDefault()
+            if (event.stopPropagation) event.stopPropagation()
             return
           }
           if (event.key !== 'Escape') return

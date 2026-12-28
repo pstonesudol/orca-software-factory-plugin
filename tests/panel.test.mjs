@@ -19075,6 +19075,134 @@ test('Escape with the settings page open never closes the ticket and takes only 
   assert.ok(detailsIn(panel.dom.content))
 })
 
+test('held Escape cancels only the approve confirmation and a new press closes the ticket', async () => {
+  const snapshot = approveSnapshot()
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+  })
+  resizePanelWidth(panel, 700)
+  boardIn(panel.dom.content).scrollLeft = 120
+  panel.dom.document.documentElement.scrollTop = 80
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.ok(approveConfirmIn(panel.dom.content))
+  const heading = focusById(panel.dom.content, 'approve-confirm-heading|AA-1')
+  assert.ok(heading)
+  bubbleEventThroughAncestorsThenWindow(heading, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.ok(detailsIn(panel.dom.content))
+  for (let index = 0; index < 3; index += 1) {
+    bubbleEventThroughAncestorsThenWindow(panel.dom.document.body, panel.windowListeners, {
+      key: 'Escape',
+      repeat: true,
+    })
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content), 'held Escape keeps the ticket open')
+    assert.equal(approveConfirmIn(panel.dom.content), null)
+  }
+  assert.equal(panel.dom.document.activeElement, approveButtonIn(panel.dom.content))
+  bubbleEventThroughAncestorsThenWindow(approveButtonIn(panel.dom.content), panel.windowListeners, {
+    key: 'Escape',
+  })
+  await flush(3)
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.equal(cardsIn(panel.dom.content).length > 0, true)
+  assert.equal(panel.dom.document.activeElement, titleButtonIn(panel.dom.content, 'AA-1'))
+  assert.equal(boardIn(panel.dom.content).scrollLeft, 120)
+  assert.equal(panel.dom.document.documentElement.scrollTop, 80)
+})
+
+test('held Escape in a settings confirmation cancels only the confirmation and keeps the settings page and ticket open', async () => {
+  const snapshot = approveSnapshot({
+    factory: {
+      enabled: true,
+      templateCommit: 'abc123def456',
+      intakePauseSupported: true,
+      intakePause: null,
+    },
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    reviewRead: sampleReviewAnswer('AA-1'),
+    reviewRemoteRead: approveRemoteAnswer('AA-1'),
+    settingsRead: { state: 'ok', actionsEnabled: true, settings: settingsRows() },
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  panel.dom.openSettings.click()
+  await flush(3)
+  const settingsPage = () =>
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-page'))
+  const confirmOpen = () =>
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm'))
+  const pauseSection = () =>
+    elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  assert.ok(settingsPage())
+  elements(pauseSection())
+    .find((node) => hasClass(node, 'settings-pause-start'))
+    .click()
+  await flush()
+  assert.ok(confirmOpen())
+  let cancel = elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-cancel'))
+  assert.ok(cancel)
+  bubbleEventThroughAncestorsThenWindow(cancel, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(confirmOpen(), false)
+  for (let index = 0; index < 3; index += 1) {
+    assert.ok(
+      elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')),
+    )
+    bubbleEventThroughAncestorsThenWindow(panel.dom.document.body, panel.windowListeners, {
+      key: 'Escape',
+      repeat: true,
+    })
+    await flush(3)
+    assert.ok(settingsPage(), 'held Escape keeps the settings page open')
+    assert.equal(confirmOpen(), false)
+  }
+  assert.equal(panel.pauseRequests.length, 0)
+
+  elements(settingsSectionByKey(panel, 'limits.maxConcurrentImplementations'))
+    .find((node) => hasClass(node, 'settings-step-plus'))
+    .click()
+  await flush()
+  elements(settingsSectionByKey(panel, 'limits.maxConcurrentImplementations'))
+    .find((node) => hasClass(node, 'settings-save'))
+    .click()
+  await flush()
+  assert.ok(confirmOpen())
+  cancel = elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-cancel'))
+  assert.ok(cancel)
+  bubbleEventThroughAncestorsThenWindow(cancel, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(confirmOpen(), false)
+  for (let index = 0; index < 3; index += 1) {
+    assert.ok(
+      elements(settingsSectionByKey(panel, 'limits.maxConcurrentImplementations')).find((node) =>
+        hasClass(node, 'settings-save'),
+      ),
+    )
+    bubbleEventThroughAncestorsThenWindow(panel.dom.document.body, panel.windowListeners, {
+      key: 'Escape',
+      repeat: true,
+    })
+    await flush(3)
+    assert.ok(settingsPage(), 'held Escape keeps the settings page open after a row confirmation')
+    assert.equal(confirmOpen(), false)
+  }
+  assert.equal(panel.settingsSetRequests.length, 0)
+  buttonByText(panel.dom.content, 'Back').click()
+  await flush(3)
+  assert.ok(detailsIn(panel.dom.content))
+})
+
 test('closing a ticket restores the board scroll and focus in both surfaces, and a gone card falls back to a heading', async () => {
   const snapshot = baseSnapshot({
     claims: [

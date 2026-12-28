@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { createPanelDocument, walk, passEventThroughNodeThenWindow } from './fake-dom.mjs'
+import {
+  bubbleEventThroughAncestorsThenWindow,
+  createPanelDocument,
+  passEventThroughNodeThenWindow,
+  walk,
+} from './fake-dom.mjs'
 
 const html = readFileSync(new URL('../panel/index.html', import.meta.url), 'utf8')
 const scriptSource = html.match(/<script>([\s\S]*?)<\/script>/)[1]
@@ -1433,6 +1438,69 @@ test('F5: Escape in ticket details opened from the batch view keeps the selectio
   assert.ok(batchViewIn(panel.dom.content))
   assert.equal(continueButtonIn(panel.dom.content).textContent, 'Continue with 1 selected')
   assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true)
+})
+
+test('held Escape cancels only the batch confirmation and a new press closes the batch view', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await openBatch({
+    snapshot: snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] }),
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  continueButtonIn(panel.dom.content).click()
+  await flush(2)
+  const heading = focusNodeIn(panel.dom.content, 'batch-confirm-heading')
+  assert.ok(heading)
+  bubbleEventThroughAncestorsThenWindow(heading, panel.windowListeners, { key: 'Escape' })
+  await flush(3)
+  assert.equal(confirmWrapIn(panel.dom.content), null)
+  assert.ok(batchViewIn(panel.dom.content))
+  for (let index = 0; index < 3; index += 1) {
+    bubbleEventThroughAncestorsThenWindow(panel.dom.document.body, panel.windowListeners, {
+      key: 'Escape',
+      repeat: true,
+    })
+    await flush(3)
+    assert.ok(batchViewIn(panel.dom.content), 'held Escape keeps the batch view')
+  }
+  assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true)
+  assert.equal(continueButtonIn(panel.dom.content).textContent, 'Continue with 1 selected')
+  bubbleEventThroughAncestorsThenWindow(continueButtonIn(panel.dom.content), panel.windowListeners, {
+    key: 'Escape',
+  })
+  await flush(3)
+  assert.equal(batchViewIn(panel.dom.content), null)
+})
+
+test('held Escape after closing a ticket opened from Approve several keeps the batch view', async () => {
+  const panel = await openBatch({
+    snapshot: snapshot({ claims: [claim({ number: 1 }), claim({ number: 2 })] }),
+  })
+  toggleRow(panel.dom.content, 'AA-1')
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'batch-title|AA-2').click()
+  await flush(80)
+  assert.ok(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')))
+  const closeButton = elements(panel.dom.content).find((node) => hasClass(node, 'back-button'))
+  assert.ok(closeButton)
+  bubbleEventThroughAncestorsThenWindow(closeButton, panel.windowListeners, { key: 'Escape' })
+  await flush(5)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'details-view')), false)
+  assert.ok(batchViewIn(panel.dom.content))
+  for (let index = 0; index < 3; index += 1) {
+    bubbleEventThroughAncestorsThenWindow(panel.dom.document.body, panel.windowListeners, {
+      key: 'Escape',
+      repeat: true,
+    })
+    await flush(5)
+    assert.ok(batchViewIn(panel.dom.content), 'held Escape keeps the batch view')
+  }
+  assert.equal(checkboxFor(panel.dom.content, 'AA-1').checked, true)
+  bubbleEventThroughAncestorsThenWindow(continueButtonIn(panel.dom.content), panel.windowListeners, {
+    key: 'Escape',
+  })
+  await flush(5)
+  assert.equal(batchViewIn(panel.dom.content), null)
 })
 
 test('F6: a ticket that starts waiting while the batch view is open is read and selectable', async () => {
