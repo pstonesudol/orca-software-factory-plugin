@@ -2472,3 +2472,535 @@ test('F16: an offered running group is polled by id until it finishes and raises
   assert.equal(batchViewIn(panel.dom.content), null, 'the batch view never opens by itself')
   assert.equal(panel.batchRunRequests.length, 0, 'reading never sends')
 })
+
+// STATE TABLE TESTS. Every batch read and start is answered by hand, so each event lands in a
+// known state. After each event four things are checked: the open view, the selection, the offer
+// text and the label notices. Reading never sends and nothing is sent twice.
+
+const LOST_TEXT =
+  'The result of the last approval group could not be read. Check the pull requests before you approve them again.'
+const RUNNING_TEXT = 'An approval group is running in the factory.'
+const DONE_TEXT = 'The last approval result is still available.'
+
+function groupRecord(id, words) {
+  const entries = Object.keys(words).map((issue) => ({ issue, word: words[issue] }))
+  const running = entries.some((entry) => entry.word === null)
+  return {
+    state: running ? 'running' : 'done',
+    confirmationId: id,
+    running,
+    total: entries.length,
+    done: entries.filter((entry) => entry.word !== null).length,
+    entries,
+  }
+}
+
+const ZZ_ID = 'table_group_zz_0001'
+const zzRunning = groupRecord(ZZ_ID, { 'ZZ-1': null })
+const zzLabel = groupRecord(ZZ_ID, { 'ZZ-1': 'label-left-behind' })
+
+async function tableWorld(t, options = {}) {
+  if (!t.batchTimersOn) t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.batchTimersOn = true
+  const world = { reads: [], runs: [], nowValue: Date.parse('2026-02-01T12:00:00Z') }
+  world.snapshot = options.snapshot || snapshot()
+  function ask(list) {
+    return function (args) {
+      const item = deferred()
+      item.args = args
+      list.push(item)
+      return item.promise
+    }
+  }
+  world.panel = await startPanel({
+    payload: okPayload(world.snapshot),
+    now: () => world.nowValue,
+    approveBatchDiscovery: ask(world.reads),
+    approveBatchRead: ask(world.reads),
+    approveBatchRun: ask(world.runs),
+  })
+  const panel = world.panel
+  const content = panel.dom.content
+  world.readCount = () => panel.batchDiscoveryRequests.length + panel.batchReadRequests.length
+  world.answerRead = async function (answer) {
+    assert.equal(world.reads.length, 1, 'exactly one read is waiting for its answer')
+    const item = world.reads.shift()
+    const value = typeof answer === 'function' ? answer(item.args) : answer
+    if (value instanceof Error) item.reject(value)
+    else item.resolve(value)
+    await flush(14)
+    return item.args
+  }
+  world.answerRun = async function (answer) {
+    assert.equal(world.runs.length, 1, 'exactly one start is waiting for its answer')
+    const item = world.runs.shift()
+    const value = typeof answer === 'function' ? answer(item.args) : answer
+    if (value instanceof Error) item.reject(value)
+    else item.resolve(value)
+    await flush(14)
+    return item.args
+  }
+  world.tick = async function () {
+    t.mock.timers.tick(2000)
+    await flush(14)
+  }
+  world.statusUpdate = async function (snap) {
+    if (snap) world.snapshot = snap
+    panel.handlers['status.changed'](okPayload(world.snapshot))
+    await flush(14)
+  }
+  world.press = async function (className, root) {
+    const node = elements(root || content).find((item) => hasClass(item, className))
+    assert.ok(node, className + ' is present')
+    node.click()
+    await flush(100)
+  }
+  world.select = async function (issue) {
+    toggleRow(content, issue)
+    await flush(2)
+  }
+  world.toConfirm = async function () {
+    await world.press('batch-continue')
+  }
+  world.confirm = async function () {
+    world.nowValue += 1000
+    t.mock.timers.tick(1000)
+    await flush(4)
+    const button = confirmButtonIn(content)
+    assert.ok(button && button.disabled !== true, 'Confirm can be pressed')
+    button.click()
+    button.click()
+    await flush(14)
+  }
+  world.look = function () {
+    const nodes = elements(content)
+    const has = (name) => nodes.some((node) => hasClass(node, name))
+    let view = 'list'
+    let selection = []
+    if (has('settings-page')) view = 'settings'
+    else if (has('details-view')) view = 'details'
+    else if (has('batch-page')) {
+      if (has('batch-result-entries')) {
+        view = 'result'
+      } else if (has('batch-sending')) {
+        view = 'sending'
+      } else if (has('batch-confirm')) {
+        view = 'confirming'
+        selection = confirmEntriesIn(content).map((node) => node.getAttribute('data-batch-entry'))
+      } else {
+        view = 'selecting'
+        selection = batchRowsIn(content)
+          .map((row) => row.getAttribute('data-batch-issue'))
+          .filter((issue) => {
+            const box = checkboxFor(content, issue)
+            return box !== null && box.checked === true
+          })
+      }
+    }
+    const offerNode = nodes.find((node) => hasClass(node, 'batch-offer-text'))
+    return {
+      view,
+      selection,
+      offer: offerNode ? offerNode.textContent : null,
+      notices: elements(panel.dom.notices)
+        .filter((node) => hasClass(node, 'notice-approve-left-behind'))
+        .map((node) => node.getAttribute('data-approve-left-behind')),
+    }
+  }
+  world.expect = function (label, view, selection, offer, notices) {
+    assert.deepEqual(world.look(), { view, selection, offer, notices }, label)
+    const ids = panel.batchRunRequests.map((request) => request.args.confirmationId)
+    assert.equal(new Set(ids).size, ids.length, label + ': no confirmation id is sent twice')
+    assert.equal(ids.length, world.expectedRuns || 0, label + ': only a Confirm press sends')
+  }
+  await flush(10)
+  assert.equal(world.reads.length, 1, 'the page load read is waiting')
+  assert.deepEqual(world.reads[0].args, {}, 'the page load read names no id')
+  return world
+}
+
+// First read failed, then Approve several with AA-1 selected, then a status update that brings
+// a running group ZZ-1: it is only offered, and the one loop follows it.
+async function offeredRunningWorld(t) {
+  const world = await tableWorld(t)
+  await world.answerRead(new Error('first read failed'))
+  world.expect('first read failed', 'list', [], null, [])
+  assert.ok(discoveryAgainButtonIn(world.panel.dom.content), 'Read again is offered')
+  await world.press('batch-entry-button')
+  await world.select('AA-1')
+  await world.statusUpdate()
+  await world.answerRead(zzRunning)
+  world.expect('status update brings a running group', 'selecting', ['AA-1'], RUNNING_TEXT, [])
+  return world
+}
+
+test('table: the first read opens the group only when it succeeds and nothing was pressed', async (t) => {
+  const done = groupRecord('table_first_done_01', { 'AA-1': 'approved', 'AA-2': 'label-left-behind' })
+  const opened = await tableWorld(t)
+  await opened.answerRead(done)
+  opened.expect('first read ok', 'result', [], null, ['AA-2'])
+  assert.equal(opened.readCount(), 1, 'a finished group is not read again')
+  await opened.press('approve-left-behind-dismiss', opened.panel.dom.notices)
+  opened.expect('dismiss', 'result', [], null, [])
+  await opened.press('batch-back')
+  opened.expect('Back', 'list', [], DONE_TEXT, [])
+  await opened.statusUpdate()
+  opened.expect('status update', 'list', [], DONE_TEXT, [])
+  assert.equal(opened.readCount(), 1)
+
+  const pressed = await tableWorld(t)
+  pressed.panel.dom.refresh.click()
+  await flush(24)
+  await pressed.answerRead(done)
+  pressed.expect('first read ok after a press', 'list', [], DONE_TEXT, ['AA-2'])
+
+  const keyed = await tableWorld(t)
+  const capture = keyed.panel.windowListeners.pointerdown
+  assert.ok(capture && capture.length === 1, 'any press on the page is noticed')
+  capture[0]({ type: 'pointerdown' })
+  await keyed.answerRead(done)
+  keyed.expect('first read ok after any press', 'list', [], DONE_TEXT, ['AA-2'])
+
+  const failed = await tableWorld(t)
+  await failed.answerRead(new Error('first read failed'))
+  failed.expect('first read failed', 'list', [], null, [])
+  await failed.statusUpdate()
+  await failed.answerRead(done)
+  failed.expect('status update after a failed first read only offers', 'list', [], DONE_TEXT, ['AA-2'])
+  await failed.press('batch-offer-open')
+  failed.expect('opening the offer', 'result', [], null, ['AA-2'])
+
+  const none = await tableWorld(t)
+  await none.answerRead({ state: 'unknown' })
+  none.expect('first read finds no group', 'list', [], null, [])
+  await none.statusUpdate()
+  await none.tick()
+  assert.equal(none.readCount(), 1, 'no group means no further read')
+})
+
+test('table: Read again may show in place for one answer only, success or failure', async (t) => {
+  const done = groupRecord('table_again_done_01', { 'AA-1': 'approved', 'AA-2': 'label-left-behind' })
+  const world = await tableWorld(t)
+  await world.answerRead(new Error('first read failed'))
+  await world.press('batch-entry-button')
+  world.expect('empty selecting view', 'selecting', [], null, [])
+  await world.press('batch-discovery-again')
+  await world.answerRead(new Error('read again failed'))
+  world.expect('Read again failed', 'selecting', [], null, [])
+  await world.statusUpdate()
+  await world.answerRead(done)
+  world.expect('a later status update only offers', 'selecting', [], DONE_TEXT, ['AA-2'])
+
+  const inPlace = await tableWorld(t)
+  await inPlace.answerRead(new Error('first read failed'))
+  await inPlace.press('batch-entry-button')
+  await inPlace.press('batch-discovery-again')
+  await inPlace.answerRead(done)
+  inPlace.expect('Read again ok with nothing selected', 'result', [], null, ['AA-2'])
+
+  const selected = await tableWorld(t)
+  await selected.answerRead(new Error('first read failed'))
+  await selected.press('batch-entry-button')
+  await selected.select('AA-1')
+  await selected.press('batch-discovery-again')
+  await selected.answerRead(done)
+  selected.expect('Read again ok with a selection', 'selecting', ['AA-1'], DONE_TEXT, ['AA-2'])
+
+  const onList = await tableWorld(t)
+  await onList.answerRead(new Error('first read failed'))
+  await onList.press('batch-discovery-again')
+  await onList.answerRead(done)
+  onList.expect('Read again ok on the list', 'list', [], DONE_TEXT, ['AA-2'])
+})
+
+test('table: an offered running group is followed to its end in every state it can be in', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.tick()
+  assert.deepEqual(await world.answerRead(zzRunning), { confirmationId: ZZ_ID })
+  world.expect('poll: still running', 'selecting', ['AA-1'], RUNNING_TEXT, [])
+  await world.toConfirm()
+  world.expect('Continue', 'confirming', ['AA-1'], RUNNING_TEXT, [])
+  await world.tick()
+  await world.answerRead(zzLabel)
+  world.expect('poll: done while confirming', 'confirming', ['AA-1'], DONE_TEXT, ['ZZ-1'])
+  await world.tick()
+  assert.equal(world.reads.length, 0, 'a finished group is not read again')
+  await world.press('approve-left-behind-dismiss', world.panel.dom.notices)
+  world.expect('dismiss', 'confirming', ['AA-1'], DONE_TEXT, [])
+  await world.statusUpdate()
+  world.expect('status update', 'confirming', ['AA-1'], DONE_TEXT, [])
+
+  for (const place of ['details', 'settings']) {
+    const other = await tableWorld(t)
+    await other.answerRead(new Error('first read failed'))
+    if (place === 'settings') {
+      other.panel.dom.document.getElementById('open-settings').click()
+      await flush(30)
+    } else {
+      const title = elements(other.panel.dom.content).find(
+        (node) =>
+          node.tagName === 'BUTTON' &&
+          /^(merge-)?title\|AA-1/.test(node.getAttribute('data-focus-id') || ''),
+      )
+      title.click()
+      await flush(100)
+    }
+    await other.statusUpdate()
+    await other.answerRead(zzRunning)
+    other.expect(place + ': status update brings a running group', place, [], RUNNING_TEXT, [])
+    await other.tick()
+    await other.answerRead(zzLabel)
+    other.expect(place + ': poll: done', place, [], DONE_TEXT, ['ZZ-1'])
+  }
+})
+
+test('table: a refused start never erases the last known group or stops its loop', async (t) => {
+  for (const refusal of ['busy', 'bad-input', 'already-used']) {
+    const world = await offeredRunningWorld(t)
+    await world.toConfirm()
+    await world.confirm()
+    world.expectedRuns = 1
+    world.expect(refusal + ': Confirm', 'sending', [], null, [])
+    await world.answerRun({ state: refusal })
+    world.expect(refusal + ': refused', 'confirming', ['AA-1'], RUNNING_TEXT, [])
+    assert.ok(
+      elements(world.panel.dom.content).some((node) => hasClass(node, 'batch-refusal')),
+      refusal + ': the reason is shown',
+    )
+    await world.tick()
+    assert.deepEqual(
+      await world.answerRead(zzLabel),
+      { confirmationId: ZZ_ID },
+      refusal + ': the loop still reads the offered group by its id',
+    )
+    world.expect(refusal + ': poll: done', 'confirming', ['AA-1'], DONE_TEXT, ['ZZ-1'])
+    await world.press('batch-cancel')
+    world.expect(refusal + ': Cancel', 'selecting', ['AA-1'], DONE_TEXT, ['ZZ-1'])
+    await world.press('batch-back')
+    world.expect(refusal + ': Back', 'list', [], DONE_TEXT, ['ZZ-1'])
+    await world.press('batch-offer-open')
+    world.expect(refusal + ': opening the offer', 'result', [], null, ['ZZ-1'])
+  }
+})
+
+test('table: a finished own group stays offered after Approve more changes, a busy Confirm, Cancel and Back', async (t) => {
+  const world = await tableWorld(t)
+  await world.answerRead({ state: 'unknown' })
+  await world.press('batch-entry-button')
+  await world.select('AA-1')
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  const first = await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('started', 'sending', [], null, [])
+  await world.tick()
+  assert.deepEqual(
+    await world.answerRead(groupRecord(first.confirmationId, { 'AA-1': 'approved' })),
+    { confirmationId: first.confirmationId },
+  )
+  world.expect('done', 'result', [], null, [])
+  await world.press('batch-again')
+  world.expect('Approve more changes', 'selecting', [], DONE_TEXT, [])
+  await world.select('AA-2')
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 2
+  world.expect('second Confirm', 'sending', [], null, [])
+  await world.answerRun({ state: 'busy' })
+  world.expect('busy', 'confirming', ['AA-2'], DONE_TEXT, [])
+  await world.press('batch-cancel')
+  await world.press('batch-back')
+  world.expect('Cancel then Back', 'list', [], DONE_TEXT, [])
+  await world.press('batch-offer-open')
+  world.expect('opening the offer', 'result', [], null, [])
+  assert.equal(
+    resultEntriesIn(world.panel.dom.content)[0].getAttribute('data-batch-result-issue'),
+    'AA-1',
+    'the offer still shows the first group',
+  )
+})
+
+test('table: a late read for another id never changes what is shown for the group being started', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.toConfirm()
+  await world.tick()
+  assert.equal(world.reads.length, 1, 'a poll for the offered group is in flight')
+  await world.confirm()
+  world.expectedRuns = 1
+  await world.answerRead(zzLabel)
+  world.expect('late read for the old group', 'sending', [], null, ['ZZ-1'])
+  const lines = elements(world.panel.dom.content)
+    .filter((node) => hasClass(node, 'batch-sending-entry'))
+    .map((node) => node.textContent)
+  assert.deepEqual(lines, ['AA-1: Waiting'], 'the starting group shows no result of the old one')
+  const sent = await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('started', 'sending', [], null, ['ZZ-1'])
+  await world.tick()
+  assert.deepEqual(
+    await world.answerRead(groupRecord(sent.confirmationId, { 'AA-1': 'approved' })),
+    { confirmationId: sent.confirmationId },
+    'the loop now follows the started group',
+  )
+  world.expect('done', 'result', [], null, ['ZZ-1'])
+
+  const early = await tableWorld(t)
+  await early.press('batch-entry-button')
+  await early.select('AA-1')
+  await early.toConfirm()
+  await early.confirm()
+  early.expectedRuns = 1
+  await early.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  early.expect('started while the first read is in flight', 'sending', [], null, [])
+  await early.answerRead(zzLabel)
+  early.expect('late first read for another group', 'sending', [], null, [])
+})
+
+test('table: a lost start answer is read by its own id, also while another read is in flight', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.toConfirm()
+  await world.tick()
+  await world.confirm()
+  world.expectedRuns = 1
+  const sentId = world.panel.batchRunRequests[0].args.confirmationId
+  await world.answerRun(new Error('start answer lost'))
+  world.expect('lost start answer', 'sending', [], null, [])
+  await world.answerRead(zzLabel)
+  world.expect('old read answered', 'sending', [], null, ['ZZ-1'])
+  await world.tick()
+  assert.deepEqual(
+    await world.answerRead(groupRecord(sentId, { 'AA-1': null })),
+    { confirmationId: sentId },
+    'the pending group is read by its own id',
+  )
+  world.expect('read proves it started', 'sending', [], null, ['ZZ-1'])
+  await world.tick()
+  await world.answerRead(groupRecord(sentId, { 'AA-1': 'approved' }))
+  world.expect('done', 'result', [], null, ['ZZ-1'])
+
+  const never = await offeredRunningWorld(t)
+  await never.toConfirm()
+  await never.confirm()
+  never.expectedRuns = 1
+  await never.answerRun('not an answer')
+  assert.equal(never.reads.length, 1, 'the pending group is read at once')
+  await never.answerRead({ state: 'unknown' })
+  never.expect('unknown for the pending group', 'result', [], RUNNING_TEXT, [])
+  assert.match(never.panel.dom.content.textContent, /AA-1[\s\S]*No clear answer/)
+  await never.tick()
+  assert.deepEqual(await never.answerRead(zzLabel), { confirmationId: ZZ_ID })
+  never.expect('the known group is still followed', 'result', [], DONE_TEXT, ['ZZ-1'])
+  await never.press('batch-back')
+  never.expect('Back', 'list', [], DONE_TEXT, ['ZZ-1'])
+})
+
+test('table: an unknown answer for a running group ends the loop and says the result could not be read', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.tick()
+  await world.answerRead({ state: 'unknown' })
+  world.expect('unknown for the offered group', 'selecting', ['AA-1'], LOST_TEXT, [])
+  const again = elements(world.panel.dom.content).find((node) => hasClass(node, 'batch-offer-again'))
+  assert.ok(again, 'Read again is next to the text')
+  await world.tick()
+  await world.statusUpdate()
+  assert.equal(world.reads.length, 0, 'the loop has ended')
+  again.click()
+  await flush(14)
+  assert.deepEqual(await world.answerRead({ state: 'unknown' }), { confirmationId: ZZ_ID })
+  world.expect('Read again: still unknown', 'selecting', ['AA-1'], LOST_TEXT, [])
+  await world.press('batch-offer-again')
+  await world.answerRead(zzLabel)
+  world.expect('Read again: done', 'selecting', ['AA-1'], DONE_TEXT, ['ZZ-1'])
+
+  const shown = await tableWorld(t)
+  await shown.answerRead({ state: 'unknown' })
+  await shown.press('batch-entry-button')
+  await shown.select('AA-1')
+  await shown.select('AA-2')
+  await shown.toConfirm()
+  await shown.confirm()
+  shown.expectedRuns = 1
+  const sent = await shown.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  await shown.tick()
+  await shown.answerRead(groupRecord(sent.confirmationId, { 'AA-1': 'label-left-behind', 'AA-2': null }))
+  shown.expect('running', 'sending', [], null, ['AA-1'])
+  await shown.tick()
+  await shown.answerRead({ state: 'unknown' })
+  shown.expect('unknown for the shown group', 'result', [], LOST_TEXT, ['AA-1'])
+  assert.equal(offerButtonIn(shown.panel.dom.content), null, 'the shown group needs no open button')
+  const groups = resultEntriesIn(shown.panel.dom.content).map(
+    (node) => node.getAttribute('data-batch-result-issue') + ':' + node.textContent.includes('No clear answer'),
+  )
+  assert.deepEqual(groups, ['AA-1:false', 'AA-2:true'], 'known results stay, the rest has no clear answer')
+  await shown.tick()
+  assert.equal(shown.reads.length, 0, 'the loop has ended')
+  await shown.press('batch-back')
+  shown.expect('Back', 'list', [], LOST_TEXT, ['AA-1'])
+  await shown.press('batch-entry-button')
+  await shown.press('batch-again')
+  shown.expect('Approve more changes', 'selecting', [], LOST_TEXT, ['AA-1'])
+})
+
+test('table: Back while starting or sending keeps the group and never reopens it', async (t) => {
+  const world = await tableWorld(t)
+  await world.answerRead({ state: 'unknown' })
+  await world.press('batch-entry-button')
+  await world.select('AA-1')
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  await world.press('batch-back')
+  world.expect('Back while starting', 'list', [], 'Sending your approval. This can take a few minutes.', [])
+  const sent = await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('started', 'list', [], RUNNING_TEXT, [])
+  await world.tick()
+  await world.answerRead(groupRecord(sent.confirmationId, { 'AA-1': 'label-left-behind' }))
+  world.expect('done', 'list', [], DONE_TEXT, ['AA-1'])
+  await world.press('batch-offer-open')
+  world.expect('opening the offer', 'result', [], null, ['AA-1'])
+
+  const refused = await tableWorld(t)
+  await refused.answerRead({ state: 'unknown' })
+  await refused.press('batch-entry-button')
+  await refused.select('AA-1')
+  await refused.toConfirm()
+  await refused.confirm()
+  refused.expectedRuns = 1
+  await refused.press('batch-back')
+  await refused.answerRun({ state: 'busy' })
+  refused.expect('busy after Back', 'list', [], null, [])
+  await refused.press('batch-entry-button')
+  refused.expect('Approve several again', 'selecting', [], null, [])
+
+  const lost = await tableWorld(t)
+  await lost.answerRead({ state: 'unknown' })
+  await lost.press('batch-entry-button')
+  await lost.select('AA-1')
+  await lost.toConfirm()
+  await lost.confirm()
+  lost.expectedRuns = 1
+  await lost.press('batch-back')
+  await lost.answerRun(new Error('start answer lost'))
+  await lost.answerRead({ state: 'unknown' })
+  lost.expect('no clear answer after Back', 'list', [], DONE_TEXT, [])
+  await lost.press('batch-offer-open')
+  lost.expect('opening the offer', 'result', [], null, [])
+  assert.match(lost.panel.dom.content.textContent, /No clear answer/)
+})
+
+test('table: with the approve switch off the fixed reason replaces the button and the saved result keeps its own offer', async (t) => {
+  const done = groupRecord('table_switch_off_01', { 'AA-1': 'approved', 'AA-2': 'changed' })
+  const world = await tableWorld(t, { snapshot: snapshot({ actions: { approve: false } }) })
+  world.panel.dom.refresh.click()
+  await flush(24)
+  await world.answerRead(done)
+  world.expect('saved group with the switch off', 'list', [], DONE_TEXT, [])
+  assert.equal(
+    elements(world.panel.dom.content).some((node) => hasClass(node, 'batch-entry-button')),
+    false,
+    'no Approve several button',
+  )
+  assert.match(world.panel.dom.content.textContent, /Approving from the dashboard is off/)
+  await world.press('batch-offer-open')
+  world.expect('opening the offer', 'result', [], null, [])
+  assert.equal(resultEntriesIn(world.panel.dom.content).length, 2)
+})
