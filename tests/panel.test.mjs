@@ -7836,7 +7836,7 @@ test('board Merging column shows the merge line message and hides entries under 
   let merging = boardColumns(unsupported.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  let note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  let note = elements(merging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.ok(note)
   assert.equal(note.textContent, 'Update the factory to use this')
   assert.equal(hasClass(note, 'muted'), true)
@@ -7849,7 +7849,7 @@ test('board Merging column shows the merge line message and hides entries under 
   merging = boardColumns(unreadable.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  note = elements(merging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.equal(note.textContent, 'The merge line could not be read')
   assert.equal(hasClass(note, 'merge-line-unknown'), true)
   assert.equal(hasClass(note, 'muted'), false)
@@ -7861,7 +7861,7 @@ test('board Merging column shows the merge line message and hides entries under 
   merging = boardColumns(empty.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  note = elements(merging).find((node) => hasClass(node, 'column-note'))
+  note = elements(merging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.equal(note.textContent, 'Nothing is merging')
   assert.equal(hasClass(note, 'muted'), true)
 
@@ -7877,7 +7877,7 @@ test('board Merging column shows the merge line message and hides entries under 
   merging = boardColumns(filtered.dom.content).find(
     (column) => column.getAttribute('data-column') === 'merging',
   )
-  assert.equal(elements(merging).some((node) => hasClass(node, 'column-note')), false)
+  assert.equal(elements(merging).some((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')), false)
   assert.equal(
     elements(merging).find((node) => hasClass(node, 'count-badge')).textContent,
     '2',
@@ -7960,7 +7960,7 @@ test('board keeps old column placement and its message when mergeLine is null or
   )
   assert.match(unreadableMerging.textContent, /Merging claim/)
   assert.equal(
-    elements(unreadableMerging).find((node) => hasClass(node, 'column-note')).textContent,
+    elements(unreadableMerging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
     'The merge line could not be read',
   )
 
@@ -7976,7 +7976,7 @@ test('board keeps old column placement and its message when mergeLine is null or
   )
   assert.match(missingMerging.textContent, /Merging claim/)
   assert.equal(
-    elements(missingMerging).find((node) => hasClass(node, 'column-note')).textContent,
+    elements(missingMerging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
     'Update the factory to use this',
   )
   const missingNeedsYou = missingColumns.find(
@@ -9614,7 +9614,7 @@ test('board renders readable merge line cards when claims are unavailable and ke
     ['merging'],
   )
   const emptyMerging = emptyColumns[0]
-  const emptyNote = elements(emptyMerging).find((node) => hasClass(node, 'column-note'))
+  const emptyNote = elements(emptyMerging).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'))
   assert.equal(emptyNote.textContent, 'Nothing is merging')
   assert.equal(
     elements(emptyPage.dom.content).some(
@@ -9703,7 +9703,7 @@ test('claims unavailable keeps the side panel to readable data without zero coun
         ['merging'],
       )
       assert.equal(
-        elements(columns[0]).find((node) => hasClass(node, 'column-note')).textContent,
+        elements(columns[0]).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
         'Nothing is merging',
       )
     }
@@ -9912,7 +9912,7 @@ test('unreadable claims and owner queue show both warnings on both surfaces with
           )
           if (mergeLine.length === 0) {
             assert.equal(
-              elements(columns[0]).find((node) => hasClass(node, 'column-note')).textContent,
+              elements(columns[0]).find((node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note')).textContent,
               'Nothing is merging',
             )
           }
@@ -18339,4 +18339,35 @@ test('project filter wording says project in its notice and hidden notes', async
   )
   assert.doesNotMatch(panel.dom.notices.textContent, /hidden by the repository filter/)
   assert.doesNotMatch(panel.dom.content.textContent, /hidden by the repository filter/)
+})
+
+test('the waiting time sentence appears once under the Merging heading in the side panel and wide tab', async () => {
+  const sentence = 'Waiting time is counted from when the change was ready for approval.'
+  const snapshot = mergeLineSnapshot({ claims: [], ownerQueue: [] })
+  const views = [
+    { name: 'side panel list', surface: 'panel', board: false },
+    { name: 'side panel board', surface: 'panel', board: true },
+    { name: 'wide tab', surface: 'editor', board: false },
+  ]
+  for (const view of views) {
+    const page = await startPanel({ payload: okPayload(snapshot), surface: view.surface })
+    if (view.board) resizePanelWidth(page, 700)
+    const section =
+      view.surface === 'panel' && !view.board
+        ? listSection(page.dom.content, 'merging')
+        : boardColumns(page.dom.content).find(
+            (column) => column.getAttribute('data-column') === 'merging',
+          )
+    assert.ok(section, `${view.name} Merging section`)
+    const headings = elements(section).filter((node) => node.tagName === 'H2')
+    assert.deepEqual(headings.map((node) => node.textContent), ['Merging'], `${view.name} heading`)
+    const notes = elements(section).filter((node) => hasClass(node, 'merge-line-note'))
+    assert.equal(notes.length, 1, `${view.name} has one waiting time sentence`)
+    assert.equal(notes[0].textContent, sentence, `${view.name} sentence text`)
+    assert.equal(
+      page.dom.content.textContent.split(sentence).length - 1,
+      1,
+      `${view.name} shows the sentence once`,
+    )
+  }
 })

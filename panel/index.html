@@ -7761,6 +7761,15 @@
             if (isNeedsYou) {
               renderQuestionNotes(section, model, model.mergeLineNeedsCount)
             }
+            if (isMerging) {
+              section.appendChild(
+                el(
+                  'p',
+                  'muted small merge-line-note',
+                  'Waiting time is counted from when the change was ready for approval.',
+                ),
+              )
+            }
             if (isMerging && hasMergeMessage) {
               var messageClass =
                 mergeColumnMessage.tone === 'unknown'
@@ -7994,6 +8003,15 @@
             headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
+            if (column.key === 'merging') {
+              section.appendChild(
+                el(
+                  'p',
+                  'column-note muted small merge-line-note',
+                  'Waiting time is counted from when the change was ready for approval.',
+                ),
+              )
+            }
             if (column.key === 'needs-you') {
               if (isEmptyColumn) {
                 if (model.ownerNeedsPresent === true) {
