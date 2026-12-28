@@ -74,7 +74,7 @@ function loadApprove() {
   const region = scriptSource.match(/\/\/ BEGIN APPROVE([\s\S]*?)\/\/ END APPROVE/)
   assert.ok(region, 'approve markers are present')
   const factory = new Function(
-    `${region[1]}\nreturn { APPROVE_MAX_AGE_MS, APPROVE_REASON_TEXT, APPROVE_RESULT_TEXT, approveReasonText, approveReasonReadAgain, approveAvailability, approveResultMessage, approveConfirmFacts, renderApprove }`,
+    `${region[1]}\nreturn { APPROVE_MAX_AGE_MS, APPROVE_REASON_TEXT, APPROVE_RESULT_TEXT, approveReasonText, approveReasonReadAgain, approveAvailability, approveResultMessage, approveConfirmFacts, approvePendingRecord, approvePendingMatches, renderApprove }`,
   )
   return factory()
 }
@@ -420,7 +420,13 @@ async function startPanel(options = {}) {
       return observer
     }
   }
-  const run = new Function('window', 'document', scriptSource)
+  let source = scriptSource
+  if (typeof options.appendScript === 'string') {
+    const closeIndex = source.lastIndexOf('})()')
+    assert.notEqual(closeIndex, -1, 'the panel script closes its scope')
+    source = source.slice(0, closeIndex) + options.appendScript + '\n' + source.slice(closeIndex)
+  }
+  const run = new Function('window', 'document', source)
   run(windowObject, dom.document)
   await flush()
   return {
@@ -13744,6 +13750,7 @@ async function openApproveDetails(options = {}) {
     reviewRemoteRead: options.reviewRemoteRead || approveRemoteAnswer('AA-1'),
     approveRun: options.approveRun,
   }
+  if (typeof options.appendScript === 'string') panelOptions.appendScript = options.appendScript
   if (typeof options.now === 'number' || typeof options.now === 'function') {
     panelOptions.now = options.now
   }
@@ -14984,6 +14991,10 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     'not-ready',
     'unclear',
     'anything-else',
+    'switch-off',
+    'unsupported',
+    'bot-merge-off',
+    'wrong-stage',
   ]
   for (const word of shortLived) {
     let wordNow = Date.parse('2026-02-01T12:00:00Z')
@@ -15010,6 +15021,242 @@ test('a kept approval answer is tied to its commit and short-lived answers are s
     assert.ok(approveButtonIn(shortPanel.dom.content), `${word} button remains`)
     assert.equal(shortPanel.approveRequests.length, 1, `${word} never sends again`)
   }
+})
+
+test('a switch-off answer is dropped after reopening and turning the switch on shows the Approve button', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: (args) => ({ state: 'switch-off', issue: args.issue }),
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approving from the dashboard is off',
+  )
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveMessageIn(panel.dom.content), null)
+  assert.equal(
+    approveSectionIn(panel.dom.content).textContent.includes('Approving from the dashboard is off'),
+    false,
+  )
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.ok(approveButton)
+  assert.equal(approveButton.hidden, false)
+  assert.equal(panel.approveRequests.length, 1)
+})
+
+test('reopening details during a pending approval shows the sending line and shows the answer when it arrives', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  assert.ok(approveConfirmIn(panel.dom.content))
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(approveSendingIn(panel.dom.content).textContent, 'Sending your approval. This can take a few minutes.')
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  const sending = approveSendingIn(panel.dom.content)
+  assert.ok(sending)
+  assert.equal(sending.textContent, 'Sending your approval. This can take a few minutes.')
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.equal(approveButton === null || approveButton.hidden === true, true)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 1)
+  pending.resolve({ state: 'approved', issue: 'AA-1' })
+  await flush(4)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'Approved. The factory merges it when its checks pass',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+})
+
+test('a rejected pending approval clears the mark and shows the answer in reopened details', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(
+    approveSendingIn(panel.dom.content).textContent,
+    'Sending your approval. This can take a few minutes.',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  pending.reject(new Error('invented failure'))
+  await flush(4)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'No clear answer. Check the pull request before you try again',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+})
+
+test('reopening details during a pending approval keeps sending when the commit moved', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  const HEAD_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let head = HEAD_A
+  const pending = deferred()
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: head,
+          headShaShort: head.slice(0, 12),
+        },
+        approval: { ready: true, reason: null, headMatches: true },
+      }),
+    approveRun: () => pending.promise,
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 1)
+  head = HEAD_B
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  const sending = approveSendingIn(panel.dom.content)
+  assert.ok(sending)
+  assert.equal(sending.textContent, 'Sending your approval. This can take a few minutes.')
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.equal(approveButton === null || approveButton.hidden === true, true)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 1)
+  pending.resolve({ state: 'changed', issue: 'AA-1' })
+  await flush(5)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'This change was updated. Look at it again before you approve.',
+  )
+  assert.equal(panel.approveRequests.length, 1)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+})
+
+test('a busy answer to a second press keeps the pending mark of the running approval', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  const HEAD_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let head = HEAD_A
+  const first = deferred()
+  let calls = 0
+  const panel = await openApproveDetails({
+    now: () => nowValue,
+    appendScript:
+      '\nwindow.__approveInternals = { sendApprove: sendApprove, approvePending: approvePending };\n',
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: head,
+          headShaShort: head.slice(0, 12),
+        },
+        approval: { ready: true, reason: null, headMatches: true },
+      }),
+    approveRun: (args) => {
+      calls += 1
+      if (calls === 1) return first.promise
+      return { state: 'busy', issue: args.issue }
+    },
+  })
+  approveButtonIn(panel.dom.content).click()
+  await flush()
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 1)
+  head = HEAD_B
+  panel.window.__approveInternals.sendApprove('AA-1', HEAD_B)
+  await flush(5)
+  assert.equal(panel.approveRequests.length, 2)
+  assert.deepEqual(panel.window.__approveInternals.approvePending['AA-1'], {
+    head: HEAD_A,
+    seq: 1,
+  })
+  assert.equal(
+    approveSendingIn(panel.dom.content).textContent,
+    'Sending your approval. This can take a few minutes.',
+  )
+  const approveButton = approveButtonIn(panel.dom.content)
+  assert.equal(approveButton === null || approveButton.hidden === true, true)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  buttonByText(panel.dom.content, 'Back to the list').click()
+  await flush()
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  assert.equal(
+    approveSendingIn(panel.dom.content).textContent,
+    'Sending your approval. This can take a few minutes.',
+  )
+  const reopenedButton = approveButtonIn(panel.dom.content)
+  assert.equal(reopenedButton === null || reopenedButton.hidden === true, true)
+  assert.equal(panel.approveRequests.length, 2)
+  first.resolve({ state: 'changed', issue: 'AA-1' })
+  await flush(5)
+  assert.equal(approveSendingIn(panel.dom.content), null)
+  assert.equal(
+    approveMessageIn(panel.dom.content).textContent,
+    'This change was updated. Look at it again before you approve.',
+  )
+  assert.equal(panel.window.__approveInternals.approvePending['AA-1'], undefined)
+  assert.equal(panel.approveRequests.length, 2)
 })
 
 test('the pressable Approve the merge target is at least 24 pixels and never overlaps the title button', () => {
