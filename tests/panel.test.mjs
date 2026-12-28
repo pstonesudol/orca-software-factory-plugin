@@ -16439,3 +16439,49 @@ test('an open stop confirmation is discarded when the pause expires and other co
   assert.equal(panel.pauseRequests.length, 0)
   assert.equal(panel.settingsSetRequests.length, 0)
 })
+
+test('reopening Settings resets a missing pause command so the owner can retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openSettingsPanel({
+    now: () => nowValue,
+    pauseRun: [
+      { state: 'missing-command', pauseStateRead: true },
+      { state: 'done', pauseStateRead: true },
+    ],
+  })
+  const pauseSection = () =>
+    elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')).click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush(4)
+  assert.equal(panel.pauseRequests.length, 1)
+  assert.match(pauseSection().textContent, /Update the factory to use this/)
+  assert.equal(
+    elements(pauseSection()).some((node) => hasClass(node, 'settings-pause-start')),
+    false,
+  )
+  buttonByTextIn(panel.dom.content, 'Back').click()
+  await flush(2)
+  panel.dom.openSettings.click()
+  await flush(3)
+  assert.equal(
+    pauseSection().textContent.includes('Update the factory to use this'),
+    false,
+  )
+  const starts = elements(pauseSection()).filter((node) => hasClass(node, 'settings-pause-start'))
+  assert.equal(starts.length, 3)
+  starts[0].click()
+  await flush()
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush()
+  elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm-button')).click()
+  await flush(4)
+  assert.equal(panel.pauseRequests.length, 2)
+  assert.deepEqual(panel.pauseRequests[1].args, { action: 'start', hours: 1 })
+})
