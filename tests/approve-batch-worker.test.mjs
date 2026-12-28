@@ -383,7 +383,7 @@ test('a second batch run or single approval while a group runs answers busy, and
   assert.equal(h.approveCalls.length, 2)
 })
 
-test('approve.batch.run refuses the whole group for never, null, unknown or unmatched repositories and sends nothing', async (t) => {
+test('approve.batch.run gives a repository problem to its own ticket and still sends the others', async (t) => {
   t.after(() => deactivate())
   const repositories = [
     {
@@ -407,6 +407,13 @@ test('approve.batch.run refuses the whole group for never, null, unknown or unma
       url: 'https://github.com/example-org/example-null',
       mergeMode: null,
     },
+    {
+      name: 'Example Unknown',
+      slug: 'example-unknown',
+      forge: 'github',
+      url: 'https://github.com/example-org/example-unknown',
+      mergeMode: 'mystery',
+    },
   ]
   const cases = [
     ['never', 'ZZ-101', 'example-hand', 'bot-merge-off'],
@@ -420,18 +427,9 @@ test('approve.batch.run refuses the whole group for never, null, unknown or unma
       claimFor(issue, { repository }),
       claimFor('ZZ-102', { repository: 'example-app' }),
     ]
-    const optionsRepositories = repositories.concat([
-      {
-        name: 'Example Unknown',
-        slug: 'example-unknown',
-        forge: 'github',
-        url: 'https://github.com/example-org/example-unknown',
-        mergeMode: 'mystery',
-      },
-    ])
     const h = makeHarness({
       claims,
-      repositories: optionsRepositories,
+      repositories,
       detail: { headByIssue: { 'ZZ-102': HEAD_B } },
     })
     await flush()
@@ -446,10 +444,85 @@ test('approve.batch.run refuses the whole group for never, null, unknown or unma
         { issue: 'ZZ-102', head: HEAD_B },
       ],
     })
-    assert.equal(answer.state, expected, label)
-    await flush(6)
-    assert.equal(h.approveCalls.length, 0, `${label} sends nothing`)
+    assert.equal(answer.state, 'started', label)
+    await flush(8)
+    assert.deepEqual(
+      h.approveCalls.map((call) => call.issue),
+      ['ZZ-102'],
+      `${label} sends only the other ticket`,
+    )
+    const progress = h.call('approve.batch.read', { confirmationId: BATCH_ID })
+    assert.equal(progress.state, 'done', label)
+    assert.deepEqual(progress.entries, [
+      { issue, word: expected },
+      { issue: 'ZZ-102', word: 'approved' },
+    ], label)
   }
+})
+
+test('F1: one ticket with a problem gets its own result word and the others are still sent', async (t) => {
+  t.after(() => deactivate())
+  const repositories = [
+    {
+      name: 'Example App',
+      slug: 'example-app',
+      forge: 'github',
+      url: 'https://github.com/example-org/example-app',
+      mergeMode: 'onApproval',
+    },
+    {
+      name: 'Example Hand',
+      slug: 'example-hand',
+      forge: 'github',
+      url: 'https://github.com/example-org/example-hand',
+      mergeMode: 'never',
+    },
+  ]
+  const claims = [
+    claimFor('ZZ-101', { repository: 'example-app' }),
+    claimFor('ZZ-102', { repository: 'example-hand' }),
+    claimFor('ZZ-103', { repository: 'example-app' }),
+    claimFor('ZZ-104', { repository: 'example-app' }),
+    claimFor('ZZ-106', { repository: 'missing-repo' }),
+  ]
+  const h = await readyHarness({
+    claims,
+    repositories,
+    detail: {
+      headByIssue: { 'ZZ-101': HEAD, 'ZZ-102': HEAD_B, 'ZZ-103': HEAD_C, 'ZZ-104': HEAD_C, 'ZZ-106': HEAD_C },
+      approvalByIssue: {
+        'ZZ-103': { ready: false, reason: 'checks are failing', headMatches: true },
+      },
+      prByIssue: { 'ZZ-101': 41, 'ZZ-102': 42, 'ZZ-103': 43, 'ZZ-104': 44, 'ZZ-106': 45 },
+    },
+    runOwnerApprove(call) {
+      return shapedResult('approved', call)
+    },
+  })
+  const answer = h.call('approve.batch.run', {
+    confirmationId: BATCH_ID,
+    entries: [
+      { issue: 'ZZ-101', head: HEAD_B },
+      { issue: 'ZZ-102', head: HEAD_B },
+      { issue: 'ZZ-103', head: HEAD_C },
+      { issue: 'ZZ-104', head: HEAD_C },
+      { issue: 'ZZ-105', head: HEAD_C },
+      { issue: 'ZZ-106', head: HEAD_C },
+    ],
+  })
+  assert.equal(answer.state, 'started')
+  await flush(8)
+  assert.deepEqual(h.approveCalls.map((call) => call.issue), ['ZZ-104'])
+  const progress = h.call('approve.batch.read', { confirmationId: BATCH_ID })
+  assert.equal(progress.state, 'done')
+  assert.deepEqual(progress.entries, [
+    { issue: 'ZZ-101', word: 'head-mismatch' },
+    { issue: 'ZZ-102', word: 'bot-merge-off' },
+    { issue: 'ZZ-103', word: 'not-ready' },
+    { issue: 'ZZ-104', word: 'approved' },
+    { issue: 'ZZ-105', word: 'no-claim' },
+    { issue: 'ZZ-106', word: 'unavailable' },
+  ])
 })
 
 test('remembered approval reads keep one record per ticket and drop tickets that leave the snapshot', async (t) => {
@@ -547,6 +620,7 @@ test('approve.batch.read after the group finishes returns the same result and st
       return shapedResult('approved', call)
     },
   })
+  assert.deepEqual(h.call('approve.batch.read', {}), { state: 'unknown' })
   assert.equal(
     h.call('approve.batch.run', {
       confirmationId: BATCH_ID,
@@ -559,7 +633,57 @@ test('approve.batch.read after the group finishes returns the same result and st
   const second = h.call('approve.batch.read', { confirmationId: BATCH_ID })
   assert.deepEqual(second, first)
   assert.equal(second.state, 'done')
+  assert.deepEqual(h.call('approve.batch.read', {}), first)
   assert.equal(h.approveCalls.length, 1)
+})
+
+test('F2: a fresh page can read a running or finished group without a confirmation id', async (t) => {
+  t.after(() => deactivate())
+  const pending = deferred()
+  const claims = [claimFor('ZZ-101'), claimFor('ZZ-102')]
+  const h = await readyHarness({
+    claims,
+    detail: {
+      headByIssue: { 'ZZ-101': HEAD, 'ZZ-102': HEAD_B },
+      prByIssue: { 'ZZ-101': 42, 'ZZ-102': 43 },
+    },
+    runOwnerApprove(call) {
+      if (call.issue === 'ZZ-101') return pending.promise
+      return shapedResult('approved', call)
+    },
+  })
+  assert.equal(
+    h.call('approve.batch.run', {
+      confirmationId: BATCH_ID,
+      entries: [
+        { issue: 'ZZ-101', head: HEAD },
+        { issue: 'ZZ-102', head: HEAD_B },
+      ],
+    }).state,
+    'started',
+  )
+  await flush()
+  const running = h.call('approve.batch.read', {})
+  assert.equal(running.state, 'running')
+  assert.equal(running.confirmationId, BATCH_ID)
+  assert.equal(running.running, true)
+  assert.equal(running.total, 2)
+  assert.equal(running.done, 0)
+  assert.equal(h.approveCalls.length, 1)
+  pending.resolve(shapedResult('approved', h.approveCalls[0]))
+  await flush(8)
+  const done = h.call('approve.batch.read', {})
+  assert.equal(done.state, 'done')
+  assert.equal(done.confirmationId, BATCH_ID)
+  assert.deepEqual(done.entries, [
+    { issue: 'ZZ-101', word: 'approved' },
+    { issue: 'ZZ-102', word: 'approved' },
+  ])
+  assert.equal(h.approveCalls.length, 2)
+  const again = h.call('approve.batch.read', {})
+  assert.deepEqual(again, done)
+  assert.equal(h.approveCalls.length, 2)
+  assert.deepEqual(h.call('approve.batch.read', { extra: true }), { state: 'unknown' })
 })
 
 test('deactivate aborts a running group and never sends the remaining tickets', async (t) => {
@@ -601,7 +725,7 @@ test('deactivate aborts a running group and never sends the remaining tickets', 
   ])
 })
 
-test('a group entry whose remembered read is too old or unready answers one fixed word and sends nothing', async (t) => {
+test('a group entry whose remembered read is too old or unready gets its own fixed word and sends nothing for it', async (t) => {
   t.after(() => deactivate())
   const h = await readyHarness()
   h.setNow(Date.parse('2026-01-15T10:11:00Z'))
@@ -613,7 +737,12 @@ test('a group entry whose remembered read is too old or unready answers one fixe
       confirmationId: BATCH_ID,
       entries: [{ issue: 'ZZ-101', head: HEAD }],
     }).state,
-    'stale',
+    'started',
+  )
+  await flush(6)
+  assert.deepEqual(
+    h.call('approve.batch.read', { confirmationId: BATCH_ID }).entries,
+    [{ issue: 'ZZ-101', word: 'stale' }],
   )
   assert.equal(h.approveCalls.length, 0)
 
@@ -626,7 +755,12 @@ test('a group entry whose remembered read is too old or unready answers one fixe
       confirmationId: BATCH_ID,
       entries: [{ issue: 'ZZ-101', head: HEAD }],
     }).state,
-    'not-ready',
+    'started',
+  )
+  await flush(6)
+  assert.deepEqual(
+    unready.call('approve.batch.read', { confirmationId: BATCH_ID }).entries,
+    [{ issue: 'ZZ-101', word: 'not-ready' }],
   )
   assert.equal(unready.approveCalls.length, 0)
 
@@ -637,7 +771,12 @@ test('a group entry whose remembered read is too old or unready answers one fixe
       confirmationId: BATCH_ID,
       entries: [{ issue: 'ZZ-101', head: HEAD_B }],
     }).state,
-    'head-mismatch',
+    'started',
+  )
+  await flush(6)
+  assert.deepEqual(
+    ready.call('approve.batch.read', { confirmationId: BATCH_ID }).entries,
+    [{ issue: 'ZZ-101', word: 'head-mismatch' }],
   )
   assert.equal(ready.approveCalls.length, 0)
 })

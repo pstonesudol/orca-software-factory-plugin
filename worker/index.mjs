@@ -819,30 +819,33 @@ export default function activate(orca, deps = {}) {
   }
 
   function batchGate(input, snapshot) {
-    for (const entry of input.entries) {
+    const items = []
+    for (let index = 0; index < input.entries.length; index += 1) {
+      const entry = input.entries[index]
       const remembered = rememberedApprovalRead.get(entry.issue)
       const gate = approvalGateFor(entry.issue, entry.head, remembered, snapshot)
-      if (gate.word !== null) return { word: gate.word, details: null }
+      let word = gate.word
+      let detail = null
+      if (word === null) {
+        const claim = findClaims(snapshot, entry.issue)[0]
+        const repository = typeof claim.repository === 'string' ? slug(claim.repository) : null
+        const mode = batchMergeModeFor(snapshot, repository)
+        if (mode === 'never') {
+          word = 'bot-merge-off'
+        } else if (mode !== 'auto' && mode !== 'onApproval') {
+          word = 'unavailable'
+        } else {
+          detail = {
+            issue: entry.issue,
+            head: entry.head,
+            pullRequest: remembered.pullRequest,
+            repository: remembered.repository,
+          }
+        }
+      }
+      items.push({ index, issue: entry.issue, word, detail })
     }
-    if (!snapshot) {
-      return { word: snapshotForClaims() ? 'stale' : 'unavailable', details: null }
-    }
-    const details = []
-    for (const entry of input.entries) {
-      const claim = findClaims(snapshot, entry.issue)[0]
-      const repository = typeof claim.repository === 'string' ? slug(claim.repository) : null
-      const mode = batchMergeModeFor(snapshot, repository)
-      if (mode === 'never') return { word: 'bot-merge-off', details: null }
-      if (mode !== 'auto' && mode !== 'onApproval') return { word: 'unavailable', details: null }
-      const remembered = rememberedApprovalRead.get(entry.issue)
-      details.push({
-        issue: entry.issue,
-        head: entry.head,
-        pullRequest: remembered.pullRequest,
-        repository: remembered.repository,
-      })
-    }
-    return { word: null, details }
+    return { items, details: items.filter((item) => item.detail !== null) }
   }
 
   function rememberBatchId(confirmationId) {
@@ -854,13 +857,13 @@ export default function activate(orca, deps = {}) {
     }
   }
 
-  function startBatchGroup(record, details, run, controller) {
+  function startBatchGroup(record, sendable, run, controller) {
     Promise.resolve().then(async () => {
       try {
-        for (let index = 0; index < details.length; index += 1) {
+        for (let position = 0; position < sendable.length; position += 1) {
           if (shutDown) break
           if (controller && controller.signal.aborted) break
-          const item = details[index]
+          const item = sendable[position].detail
           let result
           try {
             const callDeps = {
@@ -881,8 +884,8 @@ export default function activate(orca, deps = {}) {
             }
           }
           const word = approveWordFor(result)
-          record.entries[index].word = word
-          record.done = index + 1
+          record.entries[sendable[position].index].word = word
+          record.done += 1
         }
       } finally {
         record.running = false
@@ -909,7 +912,6 @@ export default function activate(orca, deps = {}) {
     }
     const snapshot = state.state === 'ok' && state.shaped ? state.shaped : null
     const gate = batchGate(checked, snapshot)
-    if (gate.word !== null) return finish({ state: gate.word })
     approvalRunning = true
     const controller = typeof AbortController === 'function' ? new AbortController() : null
     if (controller) approvalAbortController = controller
@@ -917,9 +919,9 @@ export default function activate(orca, deps = {}) {
     const record = {
       confirmationId,
       running: true,
-      total: gate.details.length,
-      done: 0,
-      entries: gate.details.map((item) => ({ issue: item.issue, word: null })),
+      total: gate.items.length,
+      done: gate.items.filter((item) => item.word !== null).length,
+      entries: gate.items.map((item) => ({ issue: item.issue, word: item.word })),
     }
     lastBatchRecord = record
     const run = deps.runOwnerApprove ?? runOwnerApprove
@@ -929,22 +931,21 @@ export default function activate(orca, deps = {}) {
 
   function approveBatchRead(input) {
     const startedAt = Date.now()
-    let answer
-    if (
-      !isPlainObject(input) ||
-      Object.keys(input).length !== 1 ||
-      !Object.prototype.hasOwnProperty.call(input, 'confirmationId') ||
-      typeof input.confirmationId !== 'string' ||
-      !/^[A-Za-z0-9_-]{16,64}$/.test(input.confirmationId)
-    ) {
-      answer = { state: 'unknown' }
-    } else if (
-      lastBatchRecord &&
-      lastBatchRecord.confirmationId === input.confirmationId
-    ) {
-      answer = batchProgressAnswer(lastBatchRecord)
-    } else {
-      answer = { state: 'unknown' }
+    let answer = { state: 'unknown' }
+    if (isPlainObject(input)) {
+      const keys = Object.keys(input)
+      if (keys.length === 0) {
+        if (lastBatchRecord) answer = batchProgressAnswer(lastBatchRecord)
+      } else if (
+        keys.length === 1 &&
+        keys[0] === 'confirmationId' &&
+        typeof input.confirmationId === 'string' &&
+        /^[A-Za-z0-9_-]{16,64}$/.test(input.confirmationId) &&
+        lastBatchRecord &&
+        lastBatchRecord.confirmationId === input.confirmationId
+      ) {
+        answer = batchProgressAnswer(lastBatchRecord)
+      }
     }
     logSessions('approve.batch.read', answer.state, startedAt)
     return answer
