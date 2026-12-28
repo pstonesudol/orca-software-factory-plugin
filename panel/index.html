@@ -2609,8 +2609,8 @@
               return stepEntry(label, word)
             })
           }
-          if (stage === null || stage === 'released') return all('Not known')
-          if (stage === 'done') {
+          if (stage === null) return all('Not known')
+          if (stage === 'done' || stage === 'released') {
             var merged = ticketMergedEvidence(snapshot, t)
             return labels.map(function (label, index) {
               if (index === labels.length - 1) {

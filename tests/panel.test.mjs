@@ -18691,7 +18691,73 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
   )
   assert.deepEqual(
     released.map((step) => step.state),
-    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
+    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
+  )
+
+  const releasedRecentMerged = stepSummary(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-1', stage: 'released', status: null })],
+      recent: [{ time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'merged' }],
+    }),
+  )
+  assert.deepEqual(
+    releasedRecentMerged.map((step) => step.state),
+    ['Done', 'Done', 'Done', 'Done', 'Done', 'Done'],
+  )
+
+  const releasedStateMerged = stepSummary(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          stage: 'released',
+          status: null,
+          pr: {
+            number: 4,
+            url: 'https://github.com/example-org/alpha/pull/4',
+            state: 'merged',
+            checks: 'passing',
+          },
+        }),
+      ],
+    }),
+  )
+  assert.equal(releasedStateMerged[5].state, 'Done')
+
+  const releasedOldMergeEntry = stepSummary(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-1', stage: 'released', status: null })],
+      recent: [
+        { time: '2026-01-20T09:00:00Z', issue: 'OTHER-9', type: 'merged' },
+        { time: '2026-02-01T11:00:00Z', issue: 'AA-1', type: 'worker_start', stage: 'dev' },
+      ],
+    }),
+  )
+  assert.deepEqual(
+    releasedOldMergeEntry.map((step) => step.state),
+    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
+  )
+
+  const releasedMissingRecent = stepSummary(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-1', stage: 'released', status: null })],
+      recent: undefined,
+    }),
+  )
+  assert.deepEqual(
+    releasedMissingRecent.map((step) => step.state),
+    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
+  )
+
+  const doneOldMergeEntry = stepSummary(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-1', stage: 'done', status: 'done' })],
+      recent: [{ time: '2026-01-20T09:00:00Z', issue: 'OTHER-9', type: 'merged' }],
+    }),
+  )
+  assert.deepEqual(
+    doneOldMergeEntry.map((step) => step.state),
+    ['Done', 'Done', 'Done', 'Done', 'Done', 'Not known'],
   )
 
   const unknown = stepSummary(
