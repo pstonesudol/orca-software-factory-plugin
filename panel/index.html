@@ -8238,6 +8238,25 @@
           return choiceToken !== settingsStoredToken(row)
         }
 
+        function settingsStepTarget(current, min, max, direction) {
+          if (typeof current !== 'number' || !isFinite(current)) return null
+          if (direction === 'dec') {
+            if (min !== null && current <= min) return null
+            if (max !== null && current > max) return max
+            var down = current - 1
+            if (min !== null && down < min) down = min
+            return down
+          }
+          if (direction === 'inc') {
+            if (max !== null && current >= max) return null
+            if (min !== null && current < min) return min
+            var up = current + 1
+            if (max !== null && up > max) up = max
+            return up
+          }
+          return null
+        }
+
         function settingsPauseState(snapshot, freshness, now, flags) {
           var opts = settingsIsObject(flags) ? flags : {}
           if (opts.missingCommand === true) return { kind: 'unsupported' }
@@ -8607,6 +8626,7 @@
 
         function settingsRenderRow(section, row, actionsEnabled, choices) {
           if (!settingsIsObject(row)) return
+          var changeSending = settingsFlow !== 'idle'
           var rowId = settingsRowId(row)
           var node = el('div', 'settings-row')
           node.setAttribute('data-setting-key', row.key)
@@ -8659,10 +8679,15 @@
               minus.setAttribute('data-focus-id', 'settings-dec|' + rowId)
               minus.setAttribute('aria-label', 'Decrease ' + rowTitle)
               if (min !== null && currentNumber <= min) minus.disabled = true
+              if (changeSending) {
+                minus.disabled = true
+                minus.setAttribute('disabled', 'disabled')
+              }
               var minusAction = function () {
                 if (settingsFlow !== 'idle') return
                 if (min !== null && currentNumber <= min) return
-                var nextNumber = Math.max(min !== null ? min : currentNumber - 1, currentNumber - 1)
+                var nextNumber = settingsStepTarget(currentNumber, min, max, 'dec')
+                if (nextNumber === null) return
                 settingsChoices[rowId] = String(nextNumber)
                 pendingFocus = stepFocus('dec', nextNumber)
                 pendingFocusInfo = null
@@ -8686,10 +8711,15 @@
               plus.setAttribute('data-focus-id', 'settings-inc|' + rowId)
               plus.setAttribute('aria-label', 'Increase ' + rowTitle)
               if (max !== null && currentNumber >= max) plus.disabled = true
+              if (changeSending) {
+                plus.disabled = true
+                plus.setAttribute('disabled', 'disabled')
+              }
               var plusAction = function () {
                 if (settingsFlow !== 'idle') return
                 if (max !== null && currentNumber >= max) return
-                var nextNumber = Math.min(max !== null ? max : currentNumber + 1, currentNumber + 1)
+                var nextNumber = settingsStepTarget(currentNumber, min, max, 'inc')
+                if (nextNumber === null) return
                 settingsChoices[rowId] = String(nextNumber)
                 pendingFocus = stepFocus('inc', nextNumber)
                 pendingFocusInfo = null
@@ -8735,6 +8765,10 @@
                   'settings-option|' + rowId + '|' + item.token,
                 )
                 button.setAttribute('aria-pressed', choice === item.token ? 'true' : 'false')
+                if (changeSending) {
+                  button.disabled = true
+                  button.setAttribute('disabled', 'disabled')
+                }
                 markFocusControl(button, 'button')
                 var optionAction = function () {
                   if (settingsFlow !== 'idle') return
@@ -8758,6 +8792,10 @@
               var save = el('button', 'settings-save', 'Save')
               save.type = 'button'
               save.setAttribute('data-focus-id', 'settings-save|' + rowId)
+              if (changeSending) {
+                save.disabled = true
+                save.setAttribute('disabled', 'disabled')
+              }
               markFocusControl(save, 'button')
               var saveAction = function () {
                 if (settingsFlow !== 'idle') return
@@ -8780,6 +8818,7 @@
         }
 
         function renderSettingsPage(target, snapshot, freshness) {
+          var changeSending = settingsFlow !== 'idle'
           var now = nowMs()
           var pauseFlags = {
             missingCommand: settingsPauseMissingCommand === true,
@@ -8903,6 +8942,10 @@
               startButton.type = 'button'
               startButton.setAttribute('data-hours', String(hours))
               startButton.setAttribute('data-focus-id', 'settings-pause-start|' + String(hours))
+              if (changeSending) {
+                startButton.disabled = true
+                startButton.setAttribute('disabled', 'disabled')
+              }
               markFocusControl(startButton, 'button')
               var startAction = function () {
                 settingsOpenPauseConfirm('start', hours)
@@ -8935,6 +8978,10 @@
               var endButton = el('button', 'settings-pause-end', 'End the pause')
               endButton.type = 'button'
               endButton.setAttribute('data-focus-id', 'settings-pause-end')
+              if (changeSending) {
+                endButton.disabled = true
+                endButton.setAttribute('disabled', 'disabled')
+              }
               markFocusControl(endButton, 'button')
               var endAction = function () {
                 settingsOpenPauseConfirm('stop')
@@ -15829,8 +15876,10 @@
 
         function tickFreshness() {
           if (!currentPayload) return
+          var wasStale = currentFreshness !== null && currentFreshness.stale === true
           var freshness = freshnessFor(currentPayload, nowMs(), currentOptions)
           applyFreshnessView(freshness, currentModel)
+          if (settingsOpen && (freshness.stale === true) !== wasStale) renderSettingsView()
         }
 
         if (typeof window.setInterval === 'function') {
