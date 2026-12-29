@@ -19482,13 +19482,34 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
   assert.equal(missingKindTicket.kind, null)
   const missingKindSteps = viewModel.ticketSteps(missingKindModel, missingKindTicket)
   assert.deepEqual(stepPairs(missingKindSteps), [
-    ['Planned', 'Done'],
-    ['Built', 'Now'],
-    ['Checked', 'To come'],
-    ['Reviewed', 'To come'],
-    ['Your OK', 'To come'],
-    ['Merged', 'To come'],
+    ['Planned', 'Not known'],
+    ['Built', 'Not known'],
+    ['Checked', 'Not known'],
+    ['Reviewed', 'Not known'],
+    ['Your OK', 'Not known'],
+    ['Merged', 'Not known'],
   ])
+
+  const missingKindReleased = viewModel.buildViewModel(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-3', kind: null, stage: 'released', status: 'done' })],
+      recent: [{ time: '2026-02-01T11:00:00Z', issue: 'AA-3', type: 'merged' }],
+    }),
+    '',
+  )
+  const missingKindReleasedTicket = ticketFromModel(missingKindReleased, 'AA-3')
+  assert.ok(missingKindReleasedTicket)
+  assert.deepEqual(
+    stepPairs(viewModel.ticketSteps(missingKindReleased, missingKindReleasedTicket)),
+    [
+      ['Planned', 'Not known'],
+      ['Built', 'Not known'],
+      ['Checked', 'Not known'],
+      ['Reviewed', 'Not known'],
+      ['Your OK', 'Not known'],
+      ['Merged', 'Not known'],
+    ],
+  )
 })
 
 test('ticketSteps shows all six steps as Not known for a ticket without a claim', () => {
@@ -21825,15 +21846,38 @@ test('every card names its progress step and unknown or non implementation ticke
   )
 })
 
-test('a claimless ticket card shows no progress line and no invented step', async () => {
-  const panel = await startBoardPanel({ snapshot: queueOnlySnapshot() })
-  const card = cardByKey(panel.dom.content, 'QQ-1')
-  assert.ok(card)
-  assert.equal(elements(card).some((node) => hasClass(node, 'card-progress-track')), false)
-  const progress = elements(card).find((node) => hasClass(node, 'card-progress'))
-  assert.ok(progress)
-  assert.equal(progress.getAttribute('aria-label'), 'Progress not known')
-  assert.match(progress.textContent, /Progress not known/)
+test('a claimless or kindless ticket card shows no progress line and no invented step', async () => {
+  const panel = await startBoardPanel({
+    snapshot: baseSnapshot({
+      claims: [
+        claim({
+          issue: 'NK-1',
+          title: 'Missing kind',
+          kind: null,
+          stage: 'dev',
+          status: 'working',
+        }),
+      ],
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: 'QQ-1',
+          title: 'Choose the date',
+          since: '2026-02-01T11:00:00Z',
+          url: 'https://linear.app/example/issue/QQ-1',
+        },
+      ],
+    }),
+  })
+  for (const key of ['QQ-1', 'NK-1']) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card)
+    assert.equal(elements(card).some((node) => hasClass(node, 'card-progress-track')), false)
+    const progress = elements(card).find((node) => hasClass(node, 'card-progress'))
+    assert.ok(progress)
+    assert.equal(progress.getAttribute('aria-label'), 'Progress not known')
+    assert.match(progress.textContent, /Progress not known/)
+  }
 })
 
 test('the card progress segments use theme tokens and no invented progress', () => {
