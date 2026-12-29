@@ -1743,7 +1743,8 @@
         line-height: 1.3;
       }
       .question-readonly,
-      .question-gone {
+      .question-gone,
+      .question-unreadable {
         font-size: 11px;
         line-height: 1.3;
         color: var(--sf-muted);
@@ -12629,9 +12630,25 @@
               }
             }
             if (questionTarget && matchedQuestion === null) {
-              questionSection.appendChild(
-                el('p', 'question-gone muted small', 'This question is no longer waiting.'),
-              )
+              var questionSourceState =
+                approveIsObject(snapshot) && approveIsObject(snapshot.ownerNeeds)
+                  ? approveIsText(snapshot.ownerNeeds.state)
+                    ? snapshot.ownerNeeds.state
+                    : 'unsupported'
+                  : 'unsupported'
+              if (questionSourceState === 'ok') {
+                questionSection.appendChild(
+                  el('p', 'question-gone muted small', 'This question is no longer waiting.'),
+                )
+              } else {
+                questionSection.appendChild(
+                  el(
+                    'p',
+                    'question-unreadable muted small',
+                    'Questions could not be read',
+                  ),
+                )
+              }
             } else {
               var questionList = el('div', 'question-list')
               var shownQuestions = matchedQuestion !== null ? [matchedQuestion] : ticket.questions

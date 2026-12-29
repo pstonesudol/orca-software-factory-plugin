@@ -21522,6 +21522,47 @@ test('a waiting question opens read only in the panel and stays tied to its card
   assert.doesNotMatch(afterQuestionSection.textContent, /What should come next\?/)
 })
 
+test('an open question says it could not be read when the question list is unreadable or unsupported', async () => {
+  const panel = await startBoardPanel({
+    snapshot: questionSnapshot(THREE_QUESTIONS),
+  })
+  const openQuestionButton = elements(cardByKey(panel.dom.content, 'N-1')).find((node) =>
+    hasClass(node, 'question-open-panel'),
+  )
+  assert.ok(openQuestionButton)
+  openQuestionButton.click()
+  await flush(4)
+
+  const unreadable = questionSnapshot(THREE_QUESTIONS)
+  unreadable.questions = null
+  unreadable.ownerNeeds = ownerNeedsFor(unreadable)
+  panel.handlers['status.changed'](okPayload(unreadable))
+  await flush(4)
+  let questionSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /could not be read/)
+  assert.doesNotMatch(questionSection.textContent, /no longer waiting/)
+  assert.doesNotMatch(questionSection.textContent, /What should the first answer be\?/)
+
+  panel.handlers['status.changed'](okPayload(questionSnapshot(THREE_QUESTIONS)))
+  await flush(4)
+  questionSection = elements(panel.dom.content).find((node) => hasClass(node, 'details-questions'))
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /What should the first answer be\?/)
+
+  const unsupported = questionSnapshot(THREE_QUESTIONS)
+  unsupported.features = []
+  unsupported.ownerNeeds = ownerNeedsFor(unsupported)
+  panel.handlers['status.changed'](okPayload(unsupported))
+  await flush(4)
+  questionSection = elements(panel.dom.content).find((node) => hasClass(node, 'details-questions'))
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /could not be read/)
+  assert.doesNotMatch(questionSection.textContent, /no longer waiting/)
+})
+
 test('the five new demo states draw their finished picture on load without a worker', async () => {
   async function demo(state, extra = '') {
     const panel = await startPanel({
