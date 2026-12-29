@@ -653,13 +653,17 @@ test('batch view starts empty, skips reads for blocked repositories, retries bus
   const panel = await startPanel({
     payload: okPayload(snap),
     reviewRemoteRead(args) {
-      if (args.issue === 'AA-5' && busyCount === 0) {
+      if (args.issue === 'AA-5') {
         busyCount += 1
-        return { state: 'busy' }
+        if (busyCount === 1 || busyCount === 3) return { state: 'busy' }
       }
       return remoteAnswer(args.issue)
     },
   })
+  const boardRemoteReadsBeforeBatch = panel.reviewRemoteRequests.filter(
+    (request) => request.args.issue === 'AA-5',
+  ).length
+  assert.equal(boardRemoteReadsBeforeBatch, 2, 'the narrow list made its own busy retry')
   elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button')).click()
   await flush(400)
   assert.ok(batchViewIn(panel.dom.content))
@@ -692,7 +696,8 @@ test('batch view starts empty, skips reads for blocked repositories, retries bus
     false,
   )
   assert.equal(
-    panel.reviewRemoteRequests.filter((request) => request.args.issue === 'AA-5').length,
+    panel.reviewRemoteRequests.filter((request) => request.args.issue === 'AA-5').length -
+      boardRemoteReadsBeforeBatch,
     2,
     'busy is asked again once'
   )
