@@ -128,6 +128,7 @@ export function shapeSettingsShow(raw) {
     schemaVersion: 1,
     ok: raw.ok === true,
     actionsEnabled: raw.actionsEnabled === true,
+    code: typeof raw.code === 'string' && CODE_SET.has(raw.code) ? raw.code : null,
     settings,
   }
 }

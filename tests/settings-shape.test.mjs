@@ -15,9 +15,10 @@ const sample = JSON.parse(
 test('shapeSettingsShow rebuilds rows and drops command text, unknown fields and unreadable rows', () => {
   const shaped = shapeSettingsShow(sample)
   assert.ok(shaped)
-  assert.deepEqual(Object.keys(shaped).sort(), ['actionsEnabled', 'ok', 'schemaVersion', 'settings'])
+  assert.deepEqual(Object.keys(shaped).sort(), ['actionsEnabled', 'code', 'ok', 'schemaVersion', 'settings'])
   assert.equal(shaped.ok, true)
   assert.equal(shaped.actionsEnabled, true)
+  assert.equal(shaped.code, null)
   assert.equal(shaped.settings.length, 4)
 
   const serialized = JSON.stringify(shaped)
@@ -66,6 +67,25 @@ test('shapeSettingsShow rebuilds rows and drops command text, unknown fields and
   assert.equal(zeroStored.value, 0)
   assert.equal(zeroStored.effective, 3)
   assert.equal(zeroStored.source, 'default')
+})
+
+test('shapeSettingsShow keeps only allow-listed codes and drops unknown codes and command text', () => {
+  for (const code of SETTINGS_CODES) {
+    const shaped = shapeSettingsShow({
+      ...sample,
+      ok: false,
+      code,
+      message: 'invented command message',
+    })
+    assert.equal(shaped.code, code)
+    assert.equal(JSON.stringify(shaped).includes('invented command message'), false)
+  }
+  assert.equal(shapeSettingsShow({ ...sample, code: 'mystery-code' }).code, null)
+  assert.equal(shapeSettingsShow({ ...sample, code: 7 }).code, null)
+  assert.equal(shapeSettingsShow({ ...sample, code: undefined }).code, null)
+  const withoutCode = { ...sample }
+  delete withoutCode.code
+  assert.equal(shapeSettingsShow(withoutCode).code, null)
 })
 
 test('shapeSettingsShow caps rows and options and requires a parsed object with schemaVersion 1', () => {
