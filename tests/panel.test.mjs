@@ -14804,6 +14804,244 @@ test('a mix of a claimed and an unclaimed merge line question is counted once pe
   assert.match(unclaimedLineCard.textContent, /Unclaimed merge question\?/)
 })
 
+test('a claim without a question and an unclaimed question in the merge line count as 2 in the note', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Claimed owner without a question',
+          stage: 'checking',
+          status: 'needs-you-fix',
+          needsOwner: true,
+          repository: 'alpha',
+        }),
+      ],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+        mergeLineEntry({
+          issue: 'BB-1',
+          repository: 'alpha',
+          pr: 11,
+          place: 2,
+          status: 'waiting',
+        }),
+      ],
+    }),
+    [questionRow({ number: 2, issue: 'BB-1', text: 'Unclaimed merge question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsCount, 2)
+  assert.equal(model.mergeLineNeedsCount, 2)
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const surface of surfaces) {
+    const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+    if (surface.board) resizePanelWidth(panel, 700)
+    const content = panel.dom.content
+    const label = surface.name
+    const countNote = elements(content).find((node) => hasClass(node, 'owner-needs-count'))
+    assert.ok(countNote, `${label} count note`)
+    assert.equal(countNote.textContent, '2 tickets and questions need you', label)
+    const mergeNote = elements(content).find((node) =>
+      hasClass(node, 'merge-line-question-note'),
+    )
+    assert.ok(mergeNote, `${label} merge line question note`)
+    assert.equal(mergeNote.textContent, '2 of these are shown in the merge line.', label)
+  }
+})
+
+test('an owner queue entry with a question that is in the merge line counts once and keeps one card in Merging', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: 'CC-1',
+          title: 'Queue merge decision',
+          since: '2026-02-01T09:00:00Z',
+          url: 'https://linear.app/example/issue/CC-1',
+        },
+      ],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'CC-1',
+          repository: 'alpha',
+          pr: 12,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [questionRow({ number: 5, issue: 'CC-1', text: 'Queue merge question?' })],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.mergeLineNeedsCount, 1)
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const surface of surfaces) {
+    const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+    if (surface.board) resizePanelWidth(panel, 700)
+    const content = panel.dom.content
+    const label = surface.name
+    const cards = cardsIn(content).filter(
+      (card) => card.getAttribute('data-ticket-key') === 'CC-1',
+    )
+    assert.equal(cards.length, 1, `${label} one card`)
+    const mergingContainer =
+      surface.name === 'list'
+        ? listSection(content, 'merging')
+        : boardColumns(content).find(
+            (column) => column.getAttribute('data-column') === 'merging',
+          )
+    assert.ok(mergingContainer, `${label} Merging place`)
+    assert.equal(
+      cardsIn(mergingContainer).filter((card) => card.getAttribute('data-ticket-key') === 'CC-1')
+        .length,
+      1,
+      `${label} card in Merging`,
+    )
+    const mergeNote = elements(content).find((node) =>
+      hasClass(node, 'merge-line-question-note'),
+    )
+    assert.ok(mergeNote, `${label} merge line question note`)
+    assert.equal(mergeNote.textContent, '1 of these is shown in the merge line.', label)
+  }
+})
+
+test('an owner queue entry without a question that is in the merge line is not counted in the merge line note', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: 'CC-1',
+          title: 'Queue merge decision',
+          since: null,
+          url: null,
+        },
+      ],
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'CC-1',
+          repository: 'alpha',
+          pr: 12,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+    }),
+    [],
+  )
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.mergeLineNeedsCount, 0)
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const surface of surfaces) {
+    const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+    if (surface.board) resizePanelWidth(panel, 700)
+    const content = panel.dom.content
+    const label = surface.name
+    const mergeNote = elements(content).find((node) =>
+      hasClass(node, 'merge-line-question-note'),
+    )
+    assert.equal(mergeNote, undefined, `${label} no merge line question note`)
+  }
+})
+
+test('when claims could not be read the merge line note uses the full wording without a count line', async () => {
+  const cases = [
+    {
+      name: 'singular',
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+      ],
+      questions: [
+        questionRow({ number: 2, issue: 'AA-1', text: 'Merge line question?' }),
+        questionRow({ number: 3, issue: null, text: 'Question without a ticket?' }),
+      ],
+      expectedCount: 1,
+      expectedNote: '1 ticket or question that needs you is shown in the merge line.',
+    },
+    {
+      name: 'plural',
+      mergeLine: [
+        mergeLineEntry({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: 10,
+          place: 1,
+          status: 'merging',
+        }),
+        mergeLineEntry({
+          issue: 'BB-1',
+          repository: 'alpha',
+          pr: 11,
+          place: 2,
+          status: 'waiting',
+        }),
+      ],
+      questions: [
+        questionRow({ number: 2, issue: 'AA-1', text: 'First merge line question?' }),
+        questionRow({ number: 3, issue: 'BB-1', text: 'Second merge line question?' }),
+        questionRow({ number: 4, issue: null, text: 'Question without a ticket?' }),
+      ],
+      expectedCount: 2,
+      expectedNote: '2 tickets and questions that need you are shown in the merge line.',
+    },
+  ]
+  const surfaces = [
+    { name: 'list', options: { surface: 'panel' } },
+    { name: 'board', options: { surface: 'panel' }, board: true },
+    { name: 'wide', options: { surface: 'editor' } },
+  ]
+  for (const item of cases) {
+    const snapshot = withOwnerQuestions(
+      baseSnapshot({ claims: null, ownerQueue: [], mergeLine: item.mergeLine }),
+      item.questions,
+    )
+    const model = viewModel.buildViewModel(snapshot, '')
+    assert.equal(model.ownerNeedsKnown, false, `${item.name} count is not known`)
+    assert.equal(model.mergeLineNeedsCount, item.expectedCount, `${item.name} count`)
+    for (const surface of surfaces) {
+      const panel = await startPanel({ payload: okPayload(snapshot), ...surface.options })
+      if (surface.board) resizePanelWidth(panel, 700)
+      const content = panel.dom.content
+      const label = `${item.name} ${surface.name}`
+      const countNote = elements(content).find((node) => hasClass(node, 'owner-needs-count'))
+      assert.equal(countNote, undefined, `${label} no count line`)
+      const mergeNote = elements(content).find((node) =>
+        hasClass(node, 'merge-line-question-note'),
+      )
+      assert.ok(mergeNote, `${label} merge line question note`)
+      assert.equal(mergeNote.textContent, item.expectedNote, label)
+    }
+  }
+})
+
 function finishedQuestionSnapshot(overrides = {}, questions = []) {
   return withOwnerQuestions(
     baseSnapshot({

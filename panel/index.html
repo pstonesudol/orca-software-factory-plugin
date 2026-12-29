@@ -3485,11 +3485,11 @@
           mergeEntries.forEach(function (entry, entryIndex) {
             var matchedClaim = shownEntryClaims[entryIndex]
             if (matchedClaim) {
-              if (matchedClaim.questionCount > 0) mergeLineNeedsCount += 1
+              if (matchedClaim.ownerCounted === true) mergeLineNeedsCount += 1
               return
             }
             var matchedQueue = queueEntryMatches[entryIndex] || null
-            if (matchedQueue && matchedQueue.questionCount > 0) mergeLineNeedsCount += 1
+            if (matchedQueue && matchedQueue.ownerCounted === true) mergeLineNeedsCount += 1
           })
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
@@ -6927,34 +6927,43 @@
             : BATCH_OFFER_DONE_TEXT
         }
 
-        function batchFollowKnown() {
+        function batchFollowKnown(unreadText) {
           if (batchGroupIsRunning(batchLastRecord)) {
             batchFlow = 'sending'
-            return
+            return false
           }
           var finished = batchFlow === 'sending'
           batchFlow = 'result'
           batchResultEntries = batchSetResultEntries(batchLastRecord)
-          if (!finished) return
+          if (!finished) return false
           batchRefusal = null
           batchNotes = []
           batchSelection = []
-          if (!batchGroupShown()) return
-          announceSession(batchSummaryText(batchResultCounts(batchResultEntries)))
+          if (!batchGroupShown()) return false
+          var summary = batchSummaryText(batchResultCounts(batchResultEntries))
+          announceSession(
+            approveIsText(unreadText) ? summary + '. ' + unreadText : summary,
+          )
           pendingFocus = 'batch-result-heading'
           pendingFocusInfo = null
+          return true
         }
 
         function batchKnownChanged(mayOpen) {
+          var unreadText = batchUnreadAnnouncement
+          batchUnreadAnnouncement = null
           batchRaiseLeftBehindNoticesFromRecord(batchLastRecord)
+          var announced = false
           if (batchShowsKnown()) {
-            batchFollowKnown()
+            announced = batchFollowKnown(unreadText) === true
           } else if (mayOpen === true) {
             batchOpen = true
             batchLastSeenSnapshot = currentSnapshot
+            if (approveIsText(unreadText)) announceSession(unreadText)
             batchAdoptGroup()
             return
           }
+          if (approveIsText(unreadText) && !announced) announceSession(unreadText)
           batchRerenderAfterDiscovery()
         }
 
@@ -7851,6 +7860,8 @@
           })
           if (issues.length === 0) return
           batchUnreadGroups[previousId] = { issues: issues }
+          var text = batchUnreadGroupText(issues)
+          batchUnreadAnnouncement = text.title + '. ' + text.body
         }
 
         function renderBatchUnreadGroupNotices() {
@@ -7860,7 +7871,6 @@
             var text = batchUnreadGroupText(entry.issues)
             var box = el('div', 'notice notice-batch-unread')
             box.setAttribute('data-batch-unread', key)
-            box.setAttribute('role', 'status')
             box.appendChild(el('p', 'notice-title', text.title))
             box.appendChild(el('p', null, text.body))
             var dismiss = el('button', 'batch-unread-dismiss', 'Dismiss')
@@ -9760,6 +9770,7 @@
         var batchLastRecord = null
         var batchLastLost = false
         var batchUnreadGroups = {}
+        var batchUnreadAnnouncement = null
         var batchUnreadDismissed = {}
         var batchListRefusal = null
         var batchPendingId = null
@@ -9996,14 +10007,14 @@
           if (!model || model.ownerNeedsPresent !== true) return null
           var hideZeroCount = !!(options && options.hideZeroCount)
           var box = el('div', 'question-notes')
-          if (
+          var showCount =
             model.ownerNeedsKnown !== false &&
             !(
               hideZeroCount &&
               model.ownerNeedsCount === 0 &&
               model.questionsState === 'ok'
             )
-          ) {
+          if (showCount) {
             var countText =
               (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
               String(model.ownerNeedsCount) +
@@ -10017,11 +10028,20 @@
               ? mergeLineNeedsCount
               : model.mergeLineNeedsCount
           if (mergeLineCount > 0) {
-            var mergeLineQuestionText =
-              String(mergeLineCount) +
-              (mergeLineCount === 1
-                ? ' of these is shown in the merge line.'
-                : ' of these are shown in the merge line.')
+            var mergeLineQuestionText
+            if (showCount) {
+              mergeLineQuestionText =
+                String(mergeLineCount) +
+                (mergeLineCount === 1
+                  ? ' of these is shown in the merge line.'
+                  : ' of these are shown in the merge line.')
+            } else {
+              mergeLineQuestionText =
+                mergeLineCount === 1
+                  ? '1 ticket or question that needs you is shown in the merge line.'
+                  : String(mergeLineCount) +
+                    ' tickets and questions that need you are shown in the merge line.'
+            }
             box.appendChild(
               el('p', 'muted small merge-line-question-note', mergeLineQuestionText),
             )
