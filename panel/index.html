@@ -528,6 +528,7 @@
       .card.card-dragging {
         position: relative;
         z-index: 1;
+        pointer-events: none;
         border-style: dashed;
         border-color: var(--sf-hover-text);
         background: var(--sf-hover);
@@ -11027,6 +11028,33 @@
           return { state: 'open' }
         }
 
+        function boardNodeInDraggedCard(node) {
+          var dragged = approveIsObject(boardDrag) ? boardDrag : null
+          var draggedKey = dragged && approveIsText(dragged.key) ? dragged.key : null
+          var current = node
+          while (current) {
+            if (current.nodeType === 1) {
+              if (dragged && current === dragged.card) return true
+              if (
+                current.classList &&
+                typeof current.classList.contains === 'function'
+              ) {
+                if (current.classList.contains('card-dragging')) return true
+                if (
+                  draggedKey !== null &&
+                  current.classList.contains('card') &&
+                  typeof current.getAttribute === 'function' &&
+                  current.getAttribute('data-ticket-key') === draggedKey
+                ) {
+                  return true
+                }
+              }
+            }
+            current = current.parentNode
+          }
+          return false
+        }
+
         function boardDropColumnAt(x, y) {
           var node = null
           try {
@@ -11036,6 +11064,7 @@
           } catch (error) {
             node = null
           }
+          if (boardNodeInDraggedCard(node)) node = null
           while (node) {
             if (node.nodeType === 1 && typeof node.getAttribute === 'function') {
               var fromPoint = node.getAttribute('data-column')
@@ -11269,8 +11298,8 @@
             pending.active = true
             pending.dx = dx
             pending.dy = dy
-            pending.targetColumn = boardDropColumnAt(point.x, point.y)
             boardDrag = pending
+            pending.targetColumn = boardDropColumnAt(point.x, point.y)
             announceSession('Picked up ' + pending.key)
           } else {
             boardDrag.dx = point.x - boardDrag.startX

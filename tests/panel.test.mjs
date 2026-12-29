@@ -21722,6 +21722,85 @@ test('Escape cancels a drag and suppresses the click the browser sends on releas
   assert.ok(approveConfirmIn(panel.dom.content), 'only the next click is suppressed')
 })
 
+test('the real board drop ignores the dragged card and its handle returned by elementFromPoint', async () => {
+  function placeColumnRect(column, rect) {
+    column.getBoundingClientRect = () => ({
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.right - rect.left,
+      height: rect.bottom - rect.top,
+    })
+  }
+
+  for (const source of ['card', 'handle']) {
+    const panel = await startBoardPanel()
+    const card = cardByKey(panel.dom.content, 'AA-1')
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(card)
+    assert.ok(handle)
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'needs-you'), {
+      left: 0,
+      right: 100,
+      top: 0,
+      bottom: 200,
+    })
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'merging'), {
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 200,
+    })
+    panel.dom.document.elementFromPoint = () => (source === 'card' ? card : handle)
+
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 210, clientY: 50 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 250, clientY: 100 }))
+    const marked = boardColumns(panel.dom.content).filter((column) =>
+      hasClass(column, 'board-column-drop-ready'),
+    )
+    assert.equal(marked.length, 1, `${source}: one column is marked`)
+    assert.equal(marked[0].getAttribute('data-column'), 'merging', `${source}: Merging is marked`)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 250, clientY: 100 }))
+    await flush(4)
+    assert.ok(
+      approveConfirmIn(panel.dom.content),
+      `${source}: releasing over Merging opens the confirmation`,
+    )
+    assert.equal(panel.approveRequests.length, 0)
+  }
+
+  for (const source of ['card', 'handle']) {
+    const panel = await startBoardPanel()
+    const card = cardByKey(panel.dom.content, 'AA-1')
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(card)
+    assert.ok(handle)
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'merging'), {
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 200,
+    })
+    panel.dom.document.elementFromPoint = () => (source === 'card' ? card : handle)
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 500, clientY: 500 }))
+    const marked = boardColumns(panel.dom.content).filter((column) =>
+      hasClass(column, 'board-column-drop-ready'),
+    )
+    assert.equal(marked.length, 0, `${source}: no column is marked over no column`)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 500, clientY: 500 }))
+    await flush(4)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${source}: nothing opens over no column`)
+    assert.equal(detailsIn(panel.dom.content), undefined)
+    assert.equal(panel.approveRequests.length, 0)
+  }
+
+  const draggingRule = styleSource.match(/\.card\.card-dragging\s*\{([^}]*)\}/s)
+  assert.ok(draggingRule)
+  assert.match(draggingRule[1], /pointer-events:\s*none/)
+})
+
 test('a narrow side panel opened at 320 pixels shows the move button and refreshes it before ten minutes', async () => {
   let nowValue = Date.parse('2026-02-01T12:00:00Z')
   const panel = await startBoardPanel({ surface: 'panel', now: () => nowValue })
