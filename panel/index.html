@@ -15998,7 +15998,23 @@
           var wasStale = currentFreshness !== null && currentFreshness.stale === true
           var freshness = freshnessFor(currentPayload, nowMs(), currentOptions)
           applyFreshnessView(freshness, currentModel)
-          if (settingsOpen && (freshness.stale === true) !== wasStale) renderSettingsView()
+          if (!settingsOpen || (freshness.stale === true) === wasStale) return
+          var hadConfirm = settingsFlow === 'confirming'
+          var focusBefore = focusedLinkInfo()
+          var focusInConfirm =
+            focusBefore !== null && focusBefore.id.indexOf('settings-confirm-') === 0
+          renderSettingsView()
+          if (!hadConfirm || settingsFlow === 'confirming') return
+          if (focusInConfirm) {
+            var pauseTitle = findFocusTarget(content, 'settings-pause-title')
+            if (pauseTitle && typeof pauseTitle.focus === 'function') {
+              pauseTitle.focus()
+              bringFocusIntoView(pauseTitle)
+            }
+          }
+          announceSession(
+            'The question was closed and nothing was changed. The pause state is unknown.',
+          )
         }
 
         if (typeof window.setInterval === 'function') {

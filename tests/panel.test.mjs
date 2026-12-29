@@ -17416,6 +17416,7 @@ async function openSettingsPanel(options = {}) {
     },
     settingsSet: options.settingsSet,
     pauseRun: options.pauseRun,
+    ...(options.setInterval ? { setInterval: options.setInterval } : {}),
     ...(typeof options.now === 'number' || typeof options.now === 'function' ? { now: options.now } : {}),
   })
   panel.dom.openSettings.click()
@@ -17898,6 +17899,73 @@ test('an open Settings page redraws when the status turns stale and keeps focus'
   assert.ok(focusedAfter)
   assert.equal(focusedAfter.getAttribute('data-focus-id'), 'settings-back')
   assert.notEqual(focusedAfter, focusedBefore)
+})
+
+test('a pause confirmation closed by a stale status moves lost focus to the pause title and says why', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const message = 'The question was closed and nothing was changed. The pause state is unknown.'
+  async function run({ surface, owner, opener, focusId }) {
+    let now = Date.parse('2026-02-01T12:00:00Z')
+    const intervals = []
+    const panel = await openSettingsPanel({
+      surface,
+      ...(owner ? { snapshot: pauseSnapshot('owner') } : {}),
+      now: () => now,
+      setInterval: function (fn, ms) {
+        intervals.push({ fn, ms })
+        return 1
+      },
+    })
+    if (opener === 'settings-save') {
+      elements(panel.dom.content).find((node) => hasClass(node, 'settings-step-plus')).click()
+      await flush()
+    }
+    elements(panel.dom.content).find((node) => hasClass(node, opener)).click()
+    await flush()
+    assert.equal(
+      panel.dom.document.activeElement.getAttribute('data-focus-id'),
+      'settings-confirm-heading',
+    )
+    focusNodeInContent(panel, focusId).focus()
+    now += 11 * 60 * 1000
+    intervals[0].fn()
+    await flush()
+    return {
+      panel,
+      open: elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+      focused: panel.dom.document.activeElement.getAttribute('data-focus-id'),
+      said: panel.dom.sessionStatus.textContent,
+    }
+  }
+  for (const surface of ['panel', 'editor']) {
+    for (const focusId of ['settings-confirm-heading', 'settings-confirm-cancel']) {
+      for (const owner of [false, true]) {
+        const opener = owner ? 'settings-pause-end' : 'settings-pause-start'
+        const result = await run({ surface, owner, opener, focusId })
+        const label = [surface, focusId, opener].join(' ')
+        assert.equal(result.open, false, label)
+        assert.equal(result.focused, 'settings-pause-title', label)
+        assert.equal(result.said, message, label)
+        assert.equal(result.panel.pauseRequests.length, 0, label)
+      }
+    }
+    const elsewhere = await run({
+      surface,
+      opener: 'settings-pause-start',
+      focusId: 'settings-back',
+    })
+    assert.equal(elsewhere.open, false)
+    assert.equal(elsewhere.focused, 'settings-back')
+    assert.equal(elsewhere.said, message)
+    const setting = await run({
+      surface,
+      opener: 'settings-save',
+      focusId: 'settings-confirm-heading',
+    })
+    assert.equal(setting.open, true)
+    assert.equal(setting.focused, 'settings-confirm-heading')
+    assert.notEqual(setting.said, message)
+  }
 })
 
 test('settings off shows one line and plain values, unsupported shows update and hide actions', async () => {
