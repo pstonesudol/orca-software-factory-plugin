@@ -5879,7 +5879,12 @@
             )
             if (boardIntentCheck.state === 'drop') {
               boardMoveIntent = null
-              approveNotice = { text: boardIntentCheck.reason, state: 'warn' }
+              if (approveFlow === 'confirming') closeApproveConfirm(false)
+              approveNotice = {
+                text: boardIntentCheck.reason,
+                state: 'warn',
+                boardDrop: true,
+              }
               pendingFocus = 'approve-message|' + key
               pendingFocusInfo = null
               announceSession(boardIntentCheck.reason)
@@ -5939,6 +5944,27 @@
           section.appendChild(title)
 
           var actions = el('div', 'approve-actions')
+          var boardDropNotice =
+            !!(approveNotice && approveNotice.boardDrop === true && approveIsText(approveNotice.text))
+          var readAgainShown = false
+          var addReadAgain = function (target) {
+            var readAgain = el('button', 'approve-read-again', 'Read again')
+            readAgain.type = 'button'
+            readAgain.setAttribute('data-focus-id', 'approve-read-again|' + key)
+            markFocusControl(readAgain, 'button')
+            var readAgainAction = function () {
+              if (approveFlow === 'sending') return
+              if (approveNotice && approveNotice.boardDrop === true) approveNotice = null
+              approveFocusAfterRead = key
+              reloadTicketDetails(key)
+            }
+            readAgain.addEventListener('click', readAgainAction)
+            readAgain.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, readAgainAction)
+            })
+            target.appendChild(readAgain)
+            readAgainShown = true
+          }
           if (availability.available === true) {
             var approveButton = el('button', 'approve-button', 'Approve')
             approveButton.type = 'button'
@@ -5957,27 +5983,12 @@
               approveButtonKeydown(event, openConfirm)
             })
             actions.appendChild(approveButton)
-          } else if (approveFlow === 'idle') {
+          } else if (approveFlow === 'idle' && !boardDropNotice) {
             var reasonNode = el('p', 'approve-reason', availability.reason)
             reasonNode.setAttribute('tabindex', '-1')
             reasonNode.setAttribute('data-focus-id', 'approve-reason|' + key)
             actions.appendChild(reasonNode)
-            if (availability.readAgain === true) {
-              var readAgain = el('button', 'approve-read-again', 'Read again')
-              readAgain.type = 'button'
-              readAgain.setAttribute('data-focus-id', 'approve-read-again|' + key)
-              markFocusControl(readAgain, 'button')
-              var readAgainAction = function () {
-                if (approveFlow === 'sending') return
-                approveFocusAfterRead = key
-                reloadTicketDetails(key)
-              }
-              readAgain.addEventListener('click', readAgainAction)
-              readAgain.addEventListener('keydown', function (event) {
-                approveButtonKeydown(event, readAgainAction)
-              })
-              actions.appendChild(readAgain)
-            }
+            if (availability.readAgain === true) addReadAgain(actions)
           }
           section.appendChild(actions)
 
@@ -6074,6 +6085,9 @@
             notice.setAttribute('tabindex', '-1')
             notice.setAttribute('data-focus-id', 'approve-message|' + key)
             section.appendChild(notice)
+            if (boardDropNotice && !readAgainShown && approveFlow !== 'sending') {
+              addReadAgain(section)
+            }
           }
           return section
         }
@@ -11025,6 +11039,7 @@
 
         function boardMoveStartApprove(key) {
           if (!approveIsText(key)) return
+          if (settingsOpen || batchOpen) return
           var snapshot = currentSnapshot
           var ticket = boardFindBoardTicketInColumn(key, 'needs-you')
           if (!snapshot || !ticket) {
@@ -11043,10 +11058,26 @@
             if (currentSnapshot !== null) renderCurrentSnapshot()
             return
           }
+          var approvalPending =
+            (approveKey === key && approveFlow === 'sending') ||
+            approveIsObject(approvePending[key])
+          if (approvalPending) {
+            if (selectedKey !== key) {
+              chooseTicket(
+                key,
+                'title|' + key,
+                focusInfoFromFocusId('title|' + key),
+                'approve|' + key,
+                null,
+              )
+            }
+            return
+          }
           approveNotice = null
           if (Object.prototype.hasOwnProperty.call(approveLastAnswers, key)) {
             delete approveLastAnswers[key]
           }
+          var alreadyOpen = selectedKey === key && reviewKey === key
           boardMoveIntent = {
             key: key,
             repository: ticket.repository,
@@ -11054,6 +11085,7 @@
             headSha: availability.headSha,
             at: nowMs(),
           }
+          if (alreadyOpen) reloadTicketDetails(key)
           chooseTicket(
             key,
             'title|' + key,
