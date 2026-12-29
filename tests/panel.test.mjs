@@ -2370,7 +2370,9 @@ test('narrow layout rules prevent sideways scrolling at 320 pixels and only the 
   const boardBlock = tokenBlock(styleSource, '.board {')
   assert.match(boardBlock, /overflow-x:\s*auto/)
   assert.match(boardBlock, /grid-auto-columns:\s*minmax\(220px,\s*1fr\)/)
-  assert.match(boardBlock, /align-items:\s*start/)
+  assert.match(boardBlock, /align-items:\s*stretch/)
+  assert.doesNotMatch(styleSource, /\.board-column-empty/)
+  assert.doesNotMatch(styleSource, /writing-mode:\s*vertical-rl/)
   const withoutBoard = styleSource.replace(/\.board\s*\{[^}]*\}/s, '')
   assert.doesNotMatch(withoutBoard, /overflow-x:\s*auto/i)
   assert.doesNotMatch(styleSource, /overflow-x:\s*hidden/i)
@@ -6371,9 +6373,13 @@ test('a queue entry without a claim that the status bar does not count stays in 
     elements(needsYou).find((node) => hasClass(node, 'count-badge')).textContent,
     '0',
   )
-  assert.equal(hasClass(needsYou, 'board-column-empty'), true)
+  assert.equal(hasClass(needsYou, 'board-column-empty'), false)
   assert.equal(elements(needsYou).some((node) => node.textContent === 'No tickets'), false)
   assert.equal(elements(needsYou).some((node) => node.textContent === 'Needs you'), true)
+  assert.equal(
+    elements(needsYou).some((node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now'),
+    true,
+  )
   const other = columns.find((column) => column.getAttribute('data-column') === 'other')
   assert.ok(other)
   assert.match(other.textContent, /Choose an invented option/)
@@ -6636,6 +6642,7 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   assert.equal(building.tickets[0].word, 'Stopped, needs you')
   const needsYou = model.columns.find((column) => column.key === 'needs-you')
   assert.equal(needsYou.count, 0)
+  assert.equal(model.ownerNeedsKnown, false)
   const panelNeedsYou = model.groups.find((group) => group.key === 'needs-you')
   assert.equal(panelNeedsYou.tickets.some((ticket) => ticket.key === 'NO-OWNER'), true)
   assert.equal(viewModel.stepForClaim(snapshot.claims[0]), 'You')
@@ -6676,10 +6683,22 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
     elements(renderedNeedsYou).find((node) => hasClass(node, 'count-badge')).textContent,
     '0',
   )
-  assert.equal(hasClass(renderedNeedsYou, 'board-column-empty'), true)
+  assert.equal(hasClass(renderedNeedsYou, 'board-column-empty'), false)
   assert.equal(
     elements(renderedNeedsYou).some((node) => node.textContent === 'No tickets'),
     false,
+  )
+  assert.equal(
+    elements(renderedNeedsYou).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  assert.equal(
+    elements(renderedNeedsYou).some(
+      (node) =>
+        hasClass(node, 'owner-needs-unknown') &&
+        node.textContent === 'The Needs you count is not known',
+    ),
+    true,
   )
   assert.equal(
     columns.some((column) => column.getAttribute('data-column') === 'other'),
@@ -6712,6 +6731,80 @@ test('a claim with a missing needsOwner value sits in the column of its stage an
   assert.match(
     readme,
     /a ticket whose status or an owner queue entry says it needs the owner, but whose `needsOwner` value is missing, also stays in the column of its step with its status word and, when that word is not already an exact owner reason, the `Needs the owner` note, like a ticket with `needsOwner` false, while the status bar and the Needs you count are unchanged/,
+  )
+})
+
+test('Needs you says the count is not known for a readable report with one claim missing needsOwner', async () => {
+  const now = Date.parse('2026-02-01T12:00:00Z')
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'NO-OWNER',
+          title: 'Invented missing owner ticket',
+          stage: 'awaiting-approval',
+          status: 'needs-you-approve-merge',
+          needsOwner: null,
+        }),
+      ],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  assert.equal(snapshot.ownerNeeds.state, 'ok')
+  assert.equal(snapshot.ownerNeeds.countKnown, false)
+  const model = viewModel.buildViewModel(snapshot, '')
+  assert.equal(model.ownerNeedsKnown, false)
+  assert.equal(model.columns.find((column) => column.key === 'needs-you').count, 0)
+  assert.equal(statusBarItemFor(okPayload(snapshot), now).text, 'Factory status incomplete')
+
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  const needsYou = columns.find((column) => column.getAttribute('data-column') === 'needs-you')
+  assert.ok(needsYou)
+  assert.equal(
+    elements(needsYou).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  assert.equal(elements(needsYou).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(
+    elements(needsYou).some(
+      (node) =>
+        hasClass(node, 'owner-needs-unknown') &&
+        node.textContent === 'The Needs you count is not known',
+    ),
+    true,
+  )
+  const planning = columns.find((column) => column.getAttribute('data-column') === 'planning')
+  assert.equal(
+    elements(planning).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
+    'a known empty column keeps the plain line',
+  )
+  const merging = columns.find((column) => column.getAttribute('data-column') === 'merging')
+  assert.ok(cardByKey(merging, 'NO-OWNER'))
+
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'owner-needs-unknown')),
+    false,
+    'the narrow list is unchanged',
+  )
+  resizePanelWidth(panel, 700)
+  const panelNeedsYou = boardColumns(panel.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(panelNeedsYou)
+  assert.equal(
+    elements(panelNeedsYou).some(
+      (node) =>
+        hasClass(node, 'owner-needs-unknown') &&
+        node.textContent === 'The Needs you count is not known',
+    ),
+    true,
   )
 })
 
@@ -6859,7 +6952,7 @@ test('the side panel keeps its list words and shows no Needs the owner note', as
   )
 })
 
-test('wide tab renders board columns in order with slim empty strips and no drag attributes', async () => {
+test('wide tab renders board columns in order with equal empty columns and no drag attributes', async () => {
   const snapshot = baseSnapshot({
     claims: [
       claim({
@@ -6876,6 +6969,7 @@ test('wide tab renders board columns in order with slim empty strips and no drag
   assert.ok(board)
   assert.equal(board.getAttribute('role'), 'region')
   assert.equal(board.getAttribute('aria-label'), 'Factory board')
+  assert.equal(board.style.getPropertyValue('grid-template-columns'), '')
   const columns = boardColumns(wide.dom.content)
   assert.deepEqual(
     columns.map((column) => column.getAttribute('data-column')),
@@ -6887,23 +6981,43 @@ test('wide tab renders board columns in order with slim empty strips and no drag
     const badge = elements(column).find((node) => hasClass(node, 'count-badge'))
     assert.ok(badge, 'column has a count badge')
     assert.equal(badge.textContent, heading.textContent === 'Building' ? '1' : '0')
-    const hasMessage = column.getAttribute('data-column') === 'merging'
-    assert.equal(
-      hasClass(column, 'board-column-empty'),
-      heading.textContent !== 'Building' && !hasMessage,
-    )
+    assert.equal(hasClass(column, 'board-column-empty'), false)
     assert.equal(heading.getAttribute('tabindex'), '-1')
     assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|' + column.getAttribute('data-column'))
   }
   const building = columns.find((column) => column.getAttribute('data-column') === 'building')
   const planning = columns.find((column) => column.getAttribute('data-column') === 'planning')
+  const checking = columns.find((column) => column.getAttribute('data-column') === 'checking')
+  const merging = columns.find((column) => column.getAttribute('data-column') === 'merging')
   assert.match(building.textContent, /A building invented ticket/)
   assert.equal(elements(planning).some((node) => node.textContent === 'No tickets'), false)
   assert.equal(elements(planning).some((node) => node.textContent === 'Planning'), true)
-  assert.match(
-    tokenBlock(styleSource, '.board-column-empty .column-heading-row {'),
-    /writing-mode:\s*vertical-rl/,
+  assert.equal(
+    elements(planning).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
   )
+  assert.equal(
+    elements(checking).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
+  )
+  assert.equal(
+    elements(building).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  assert.equal(
+    elements(merging).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  const boardBlock = tokenBlock(styleSource, '.board {')
+  assert.match(boardBlock, /grid-auto-columns:\s*minmax\(220px,\s*1fr\)/)
+  assert.match(boardBlock, /align-items:\s*stretch/)
+  assert.match(boardBlock, /overflow-x:\s*auto/)
+  assert.doesNotMatch(styleSource, /\.board-column-empty/)
+  assert.doesNotMatch(styleSource, /writing-mode/)
 
   assert.equal(
     elements(wide.dom.content).some((node) => node.getAttribute('data-column') === 'other'),
@@ -6928,6 +7042,366 @@ test('wide tab renders board columns in order with slim empty strips and no drag
   assert.match(unknownColumns[unknownColumns.length - 1].textContent, /Unknown stage ticket/)
   assert.match(unknownColumns[unknownColumns.length - 1].textContent, /Unknown/)
   assert.equal(unknownColumns.length, 6)
+})
+
+test('empty board columns show Nothing here right now only when readable and nothing else to say', async () => {
+  const buildingClaim = claim({
+    issue: 'AA-1',
+    title: 'A building invented ticket',
+    stage: 'dev',
+    status: 'working',
+  })
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [buildingClaim],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  const wide = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const columns = boardColumns(wide.dom.content)
+  const byKey = Object.fromEntries(
+    columns.map((column) => [column.getAttribute('data-column'), column]),
+  )
+  for (const key of ['needs-you', 'planning', 'checking']) {
+    const lines = elements(byKey[key]).filter((node) => hasClass(node, 'column-empty'))
+    assert.equal(lines.length, 1, `${key} has one empty line`)
+    assert.equal(lines[0].textContent, 'Nothing here right now', `${key} exact empty line`)
+  }
+  assert.equal(elements(byKey.building).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(elements(byKey.merging).some((node) => hasClass(node, 'column-empty')), false)
+  const mergingMessage = elements(byKey.merging).find(
+    (node) => hasClass(node, 'column-note') && !hasClass(node, 'merge-line-note'),
+  )
+  assert.equal(mergingMessage.textContent, 'Nothing is merging')
+  assert.equal(
+    elements(byKey.merging).some((node) => hasClass(node, 'merge-line-note')),
+    false,
+    'the waiting time note is hidden while Merging has no cards',
+  )
+
+  const mergingWithCard = await startPanel({
+    payload: okPayload(
+      mergeLineSnapshot({
+        claims: [buildingClaim],
+        ownerQueue: [],
+      }),
+    ),
+    surface: 'editor',
+  })
+  const withCardMerging = boardColumns(mergingWithCard.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.ok(elements(withCardMerging).some((node) => hasClass(node, 'merge-line-note')))
+  assert.equal(elements(withCardMerging).some((node) => hasClass(node, 'column-empty')), false)
+  const withCardPlanning = boardColumns(mergingWithCard.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'planning',
+  )
+  assert.equal(
+    elements(withCardPlanning).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
+  )
+
+  for (const mergeLine of [null, []]) {
+    const page = await startPanel({
+      payload: okPayload(
+        baseSnapshot({
+          features: ['ticket-detail', 'merge-line'],
+          claims: [buildingClaim],
+          ownerQueue: [],
+          mergeLine,
+        }),
+      ),
+      surface: 'editor',
+    })
+    const merging = boardColumns(page.dom.content).find(
+      (column) => column.getAttribute('data-column') === 'merging',
+    )
+    assert.ok(merging)
+    assert.equal(elements(merging).some((node) => hasClass(node, 'column-empty')), false)
+    assert.equal(
+      elements(merging).some((node) => hasClass(node, 'merge-line-note')),
+      false,
+    )
+    assert.match(
+      merging.textContent,
+      mergeLine === null ? /The merge line could not be read/ : /Nothing is merging/,
+    )
+  }
+  const unsupported = await startPanel({
+    payload: okPayload(
+      baseSnapshot({
+        features: [],
+        claims: [buildingClaim],
+        ownerQueue: [],
+      }),
+    ),
+    surface: 'editor',
+  })
+  const unsupportedMerging = boardColumns(unsupported.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'merging',
+  )
+  assert.match(unsupportedMerging.textContent, /Update the factory to use this/)
+  assert.equal(
+    elements(unsupportedMerging).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  assert.equal(
+    elements(unsupportedMerging).some((node) => hasClass(node, 'merge-line-note')),
+    false,
+  )
+
+  const withNotes = withOwnerQuestions(
+    baseSnapshot({
+      claims: [buildingClaim],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [questionRow({ number: 1, issue: null, text: 'With no ticket?' })],
+  )
+  const notesPage = await startPanel({ payload: okPayload(withNotes), surface: 'editor' })
+  const needsYou = boardColumns(notesPage.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'needs-you',
+  )
+  assert.ok(needsYou)
+  assert.equal(elements(needsYou).some((node) => hasClass(node, 'question-notes')), true)
+  assert.equal(
+    elements(needsYou).some(
+      (node) => hasClass(node, 'owner-needs-count') && node.textContent === '1 ticket or question needs you',
+    ),
+    true,
+  )
+  assert.equal(elements(needsYou).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(
+    elements(notesPage.dom.content).some((node) => hasClass(node, 'board-notes')),
+    false,
+    'question notes no longer sit below the board',
+  )
+
+  const ownerQueueUnreadable = withOwnerQuestions(
+    baseSnapshot({
+      claims: [buildingClaim],
+      ownerQueue: null,
+      mergeLine: [],
+    }),
+    [],
+  )
+  const ownerPage = await startPanel({
+    payload: okPayload(ownerQueueUnreadable),
+    surface: 'editor',
+  })
+  assert.match(ownerPage.dom.content.textContent, /Owner queue is unavailable/)
+  const ownerColumns = boardColumns(ownerPage.dom.content)
+  const ownerNeedsYou = ownerColumns.find((column) => column.getAttribute('data-column') === 'needs-you')
+  assert.ok(ownerNeedsYou)
+  assert.equal(elements(ownerNeedsYou).some((node) => hasClass(node, 'column-empty')), false)
+  const ownerPlanning = ownerColumns.find((column) => column.getAttribute('data-column') === 'planning')
+  assert.equal(
+    elements(ownerPlanning).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
+  )
+
+  const claimsUnreadable = withOwnerQuestions(
+    baseSnapshot({
+      claims: null,
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  const claimsPage = await startPanel({
+    payload: okPayload(claimsUnreadable),
+    surface: 'editor',
+  })
+  assert.match(claimsPage.dom.content.textContent, /Tickets unavailable/)
+  assert.deepEqual(
+    boardColumns(claimsPage.dom.content).map((column) => column.getAttribute('data-column')),
+    ['merging'],
+  )
+  assert.equal(
+    elements(claimsPage.dom.content).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  assert.doesNotMatch(claimsPage.dom.content.textContent, /Nothing here right now/)
+})
+
+test('a board column keeps its rule and order and the board keeps its scroll when the last card leaves and the first card arrives', async () => {
+  const withCard = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Stable invented ticket',
+          stage: 'dev',
+          status: 'working',
+        }),
+      ],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  const withoutCard = withOwnerQuestions(
+    baseSnapshot({
+      claims: [],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  const page = await startPanel({
+    payloads: [okPayload(withCard), okPayload(withoutCard), okPayload(withCard)],
+    surface: 'editor',
+  })
+  const beforeBoard = boardIn(page.dom.content)
+  assert.ok(beforeBoard)
+  beforeBoard.scrollLeft = 150
+  const beforeOrder = boardColumns(page.dom.content).map((column) =>
+    column.getAttribute('data-column'),
+  )
+  const beforeRule = tokenBlock(styleSource, '.board {')
+  assert.match(beforeRule, /grid-auto-columns:\s*minmax\(220px,\s*1fr\)/)
+
+  page.dom.refresh.click()
+  await flush()
+  const removedBoard = boardIn(page.dom.content)
+  assert.ok(removedBoard)
+  assert.equal(removedBoard.scrollLeft, 150)
+  assert.deepEqual(
+    boardColumns(page.dom.content).map((column) => column.getAttribute('data-column')),
+    beforeOrder,
+  )
+  assert.equal(removedBoard.style.getPropertyValue('grid-template-columns'), '')
+  const removedBuilding = boardColumns(page.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'building',
+  )
+  assert.equal(
+    elements(removedBuilding).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
+  )
+  for (const column of boardColumns(page.dom.content)) {
+    assert.equal(hasClass(column, 'board-column-empty'), false)
+    assert.equal(hasClass(column, 'board-column'), true)
+  }
+
+  page.dom.refresh.click()
+  await flush()
+  const addedBoard = boardIn(page.dom.content)
+  assert.ok(addedBoard)
+  assert.equal(addedBoard.scrollLeft, 150)
+  assert.deepEqual(
+    boardColumns(page.dom.content).map((column) => column.getAttribute('data-column')),
+    beforeOrder,
+  )
+  assert.equal(addedBoard.style.getPropertyValue('grid-template-columns'), '')
+  const addedBuilding = boardColumns(page.dom.content).find(
+    (column) => column.getAttribute('data-column') === 'building',
+  )
+  assert.ok(cardByKey(addedBuilding, 'AA-1'))
+  assert.equal(elements(addedBuilding).some((node) => hasClass(node, 'column-empty')), false)
+})
+
+test('the board is a named keyboard focus region with a visible outline, keeps focus on refresh and stays inert under an open ticket', async () => {
+  const snapshot = withOwnerQuestions(
+    baseSnapshot({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          title: 'Focus invented ticket',
+          stage: 'dev',
+          status: 'working',
+        }),
+      ],
+      ownerQueue: [],
+      mergeLine: [],
+    }),
+    [],
+  )
+  const page = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot)],
+    surface: 'editor',
+  })
+  const board = boardIn(page.dom.content)
+  assert.ok(board)
+  assert.equal(board.getAttribute('role'), 'region')
+  assert.equal(board.getAttribute('aria-label'), 'Factory board')
+  assert.equal(board.getAttribute('tabindex'), '0')
+  assert.equal(board.getAttribute('data-focus-id'), 'board|factory')
+  const focusBlock = styleSource.match(
+    /button:focus-visible,\s*select:focus-visible,\s*summary:focus-visible,\s*\.board:focus-visible\s*\{([^}]*)\}/s,
+  )
+  assert.ok(focusBlock, 'focus-visible rule includes .board:focus-visible')
+  assert.match(focusBlock[1], /outline:\s*2px\s+solid\s+var\(--sf-text\)/)
+  assert.match(focusBlock[1], /outline-offset:\s*2px/)
+
+  board.focus()
+  assert.equal(page.dom.document.activeElement, board)
+  page.dom.refresh.click()
+  await flush()
+  const refreshedBoard = boardIn(page.dom.content)
+  assert.ok(refreshedBoard)
+  assert.equal(page.dom.document.activeElement, refreshedBoard)
+  assert.equal(refreshedBoard.getAttribute('data-focus-id'), 'board|factory')
+  assert.equal(
+    refreshedBoard._focusOptions && refreshedBoard._focusOptions.preventScroll,
+    true,
+  )
+
+  titleButtonIn(page.dom.content, 'AA-1').click()
+  await flush(3)
+  const openBoard = boardIn(page.dom.content)
+  assert.ok(openBoard)
+  assert.equal(isInertNode(openBoard), true)
+  openBoard.focus()
+  page.handlers['status.changed'](okPayload(snapshot))
+  await flush(3)
+  const boardAfterOpenRefresh = boardIn(page.dom.content)
+  assert.ok(boardAfterOpenRefresh)
+  assert.equal(isInertNode(boardAfterOpenRefresh), true)
+  assert.notEqual(page.dom.document.activeElement, boardAfterOpenRefresh)
+  assert.equal(isInertNode(page.dom.document.activeElement), false)
+})
+
+test('demo board-some-empty shows an empty first column among filled columns', async () => {
+  const demo = await startPanel({
+    noOrca: true,
+    location: {
+      protocol: 'https:',
+      search: '?demo=1&surface=editor&state=board-some-empty',
+    },
+  })
+  const columns = boardColumns(demo.dom.content)
+  assert.deepEqual(
+    columns.map((column) => column.getAttribute('data-column')),
+    ['needs-you', 'planning', 'building', 'checking', 'merging'],
+  )
+  const filled = columns.filter((column) => cardsIn(column).length > 0)
+  const empty = columns.filter((column) =>
+    elements(column).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+  )
+  assert.ok(filled.length >= 2, 'at least two columns hold invented cards')
+  assert.ok(empty.length >= 2, 'at least two columns are empty')
+  assert.equal(columns[0].getAttribute('data-column'), 'needs-you')
+  assert.equal(empty[0].getAttribute('data-column'), 'needs-you')
+  assert.equal(empty.some((column) => column.getAttribute('data-column') === 'checking'), true)
+  assert.ok(filled.some((column) => column.getAttribute('data-column') === 'planning'))
+  assert.ok(filled.some((column) => column.getAttribute('data-column') === 'building'))
+  const merging = columns.find((column) => column.getAttribute('data-column') === 'merging')
+  assert.equal(cardsIn(merging).length, 1)
+  assert.equal(elements(merging).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(
+    columns.some((column) => column.getAttribute('data-column') === 'other'),
+    false,
+  )
 })
 
 test('board cards show title, key, project and state word, open details by keyboard-ready button and return with focus', async () => {
@@ -6985,9 +7459,12 @@ test('board cards show title, key, project and state word, open details by keybo
   assert.equal(detailsIn(wide.dom.content), undefined)
   assert.equal(wide.dom.document.activeElement, titleButtonIn(wide.dom.content, 'AA-1'))
 
-  const focusBlock = styleSource.match(/button:focus-visible,\s*select:focus-visible,\s*summary:focus-visible\s*\{([^}]*)\}/s)
+  const focusBlock = styleSource.match(
+    /button:focus-visible,\s*select:focus-visible,\s*summary:focus-visible,\s*\.board:focus-visible\s*\{([^}]*)\}/s,
+  )
   assert.ok(focusBlock, 'focus-visible rule is present')
   assert.match(focusBlock[1], /outline:\s*2px\s+solid\s+var\(--sf-text\)/)
+  assert.match(focusBlock[1], /outline-offset:\s*2px/)
   assert.doesNotMatch(styleSource, /outline:\s*none/)
 })
 
@@ -7198,11 +7675,24 @@ test('board shows repository filter, hidden owner queue note, out of date, off, 
     ['needs-you', 'planning', 'building', 'checking', 'merging'],
   )
   assert.equal(
-    idleColumns.filter((column) => hasClass(column, 'board-column-empty')).length,
+    idleColumns.filter((column) =>
+      elements(column).some(
+        (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+      ),
+    ).length,
     4,
-    'the four truly empty columns are slim strips',
+    'the four truly empty columns show the plain empty line',
   )
   assert.match(idleColumns[4].textContent, /Nothing is merging/)
+  assert.equal(
+    elements(idleColumns[4]).some((node) => hasClass(node, 'column-empty')),
+    false,
+  )
+  assert.equal(
+    elements(idleColumns[4]).some((node) => hasClass(node, 'merge-line-note')),
+    false,
+    'the waiting time note is hidden while Merging has no cards',
+  )
   assert.doesNotMatch(nothingActive.dom.content.textContent, /No tickets/)
 })
 
@@ -7874,10 +8364,16 @@ test('board on the working sample shows ENG-105 then ENG-104 only in the Merging
     elements(checkingColumn).find((node) => hasClass(node, 'count-badge')).textContent,
     '0',
   )
-  assert.equal(hasClass(checkingColumn, 'board-column-empty'), true)
+  assert.equal(hasClass(checkingColumn, 'board-column-empty'), false)
   assert.equal(
     elements(checkingColumn).some((node) => node.textContent === 'No tickets'),
     false,
+  )
+  assert.equal(
+    elements(checkingColumn).some(
+      (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
+    ),
+    true,
   )
   for (const column of columns) {
     if (column.getAttribute('data-column') === 'merging') continue
@@ -12662,6 +13158,22 @@ test('README describes the shared list and board columns, the header wording and
     readme,
     /\| `board-new-look` \| `http:\/\/127\.0\.0\.1:8765\/panel\/index\.html\?demo=1&surface=editor&width=1280` \| light, dark \|/,
   )
+  assert.doesNotMatch(readme, /slim empty columns/)
+  assert.doesNotMatch(readme, /slim empty strips/)
+  assert.doesNotMatch(readme, /align-items: start/)
+  assert.match(readme, /align-items: stretch/)
+  assert.match(readme, /Nothing here right now/)
+  assert.match(readme, /`board-some-empty`/)
+  assert.match(readme, /`&state=board-some-empty`/)
+  assert.match(
+    readme,
+    /\| `board-some-empty` \| `http:\/\/127\.0\.0\.1:8765\/panel\/index\.html\?demo=1&surface=editor&width=1280&state=board-some-empty` \| light, dark \|/,
+  )
+  assert.match(
+    readme,
+    /\| `panel-board-some-empty` \| `http:\/\/127\.0\.0\.1:8765\/panel\/index\.html\?demo=1&width=900&state=board-some-empty` \| light, dark \|/,
+  )
+  assert.match(readme, /For DEV-806/)
 })
 
 function questionRow(overrides = {}) {
