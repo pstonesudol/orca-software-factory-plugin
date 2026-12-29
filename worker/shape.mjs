@@ -80,6 +80,8 @@ const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9])file:\//i
 const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
 const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
 const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9._$-]/
+// Matches CSI terminal codes such as colors and line clears.
+const TERMINAL_CODE = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g
 const OPENING = /^["'`(<{*]+/
 const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
@@ -198,6 +200,24 @@ function hasLocalPath(value) {
   return false
 }
 
+function hasCodeInLocalPath(value) {
+  for (const token of value.split(/\s+/)) {
+    if (!token.includes('\u001b') && !token.includes('\u009b')) continue
+    const bare = token.replace(TERMINAL_CODE, '')
+    if (hasLocalPath(bare)) return true
+    if (bare.match(REVIEW_ROOT) === null) continue
+    // A code only after the path leaves safe relative paths and /api routes visible.
+    let removed = 0
+    TERMINAL_CODE.lastIndex = 0
+    for (const match of token.matchAll(TERMINAL_CODE)) {
+      const bareIndex = match.index - removed
+      removed += match[0].length
+      if (bareIndex < bare.length) return true
+    }
+  }
+  return false
+}
+
 function unsafeString(value) {
   if (typeof value !== 'string') return true
   if (value.includes('/Users/')) return true
@@ -262,6 +282,12 @@ export function reviewText(value, max) {
   if (typeof value !== 'string') return null
   const cleaned = cleanString(value)
   if (hasLocalPath(cleaned)) return null
+  if (hasCodeInLocalPath(value)) return null
+  const split = value.replace(TERMINAL_CODE, ' ')
+  if (split !== value && hasLocalPath(cleanString(split))) return null
+  // A one byte CSI loses its leading bracket when controls are cleaned, so expand it.
+  const csi = value.replace(/\u009b/g, '\u001b[')
+  if (csi !== value && hasLocalPath(cleanString(csi))) return null
   if (cleaned.length === 0) return null
   if (cleaned.length <= max) return cleaned
   let cut = cleaned.slice(0, max)
