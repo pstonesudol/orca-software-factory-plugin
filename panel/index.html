@@ -10945,6 +10945,10 @@
             if (currentSnapshot !== null) renderCurrentSnapshot()
             return
           }
+          approveNotice = null
+          if (Object.prototype.hasOwnProperty.call(approveLastAnswers, key)) {
+            delete approveLastAnswers[key]
+          }
           boardMoveIntent = {
             key: key,
             repository: ticket.repository,

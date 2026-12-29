@@ -21098,6 +21098,101 @@ test('a failed approval leaves the card in Needs you with the fixed reason and c
   assert.equal(cardMessage(), undefined, 'a changed ticket clears the message')
 })
 
+test('a new move after a failed approval opens the confirmation again for each failed word by button and drop', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const word of ['claim-busy', 'unclear', 'changed']) {
+    for (const action of ['button', 'drop']) {
+      let nowValue = Date.parse('2026-02-01T12:00:00Z')
+      const panel = await startBoardPanel({
+        now: () => nowValue,
+        approveRun: (args) => ({ state: word, issue: args.issue }),
+      })
+      async function startMove() {
+        const handle = moveHandleFor(panel.dom.content, 'AA-1')
+        assert.ok(handle, `${word} ${action}: move handle is present`)
+        if (action === 'button') {
+          handle.click()
+        } else {
+          panel.window.__boardTest.setDrop('merging')
+          dragPointerTo(
+            handle,
+            { clientX: 10, clientY: 10 },
+            { clientX: 24, clientY: 14 },
+            { clientX: 24, clientY: 14 },
+          )
+        }
+        await flush(7)
+      }
+
+      await startMove()
+      assert.ok(approveConfirmIn(panel.dom.content), `${word} ${action}: first move opens the confirmation`)
+      nowValue += 1000
+      approveConfirmButtonIn(panel.dom.content).click()
+      await flush(6)
+      assert.equal(panel.approveRequests.length, 1, `${word} ${action}: first approval sends once`)
+      assert.equal(approveConfirmIn(panel.dom.content), null, `${word} ${action}: confirmation closes after failure`)
+      assert.ok(approveMessageIn(panel.dom.content), `${word} ${action}: failure message is shown`)
+
+      buttonByText(panel.dom.content, 'Close').click()
+      await flush(3)
+      assert.equal(detailsIn(panel.dom.content), undefined, `${word} ${action}: the ticket closed`)
+
+      await startMove()
+      assert.ok(
+        approveConfirmIn(panel.dom.content),
+        `${word} ${action}: a new move after failure opens Are you sure?`,
+      )
+      assert.equal(panel.approveRequests.length, 1, `${word} ${action}: opening the confirmation sends nothing`)
+      nowValue += 1000
+      approveConfirmButtonIn(panel.dom.content).click()
+      await flush(6)
+      assert.equal(panel.approveRequests.length, 2, `${word} ${action}: confirming the retry sends a second request`)
+      assert.deepEqual(panel.approveRequests[1].args, { issue: 'AA-1', head: HEAD })
+    }
+  }
+})
+
+test('a new move while an earlier approval is still running keeps the sending line and sends nothing more', async () => {
+  for (const action of ['button', 'drop']) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const pending = deferred()
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      approveRun: () => pending.promise,
+    })
+    async function startMove() {
+      const handle = moveHandleFor(panel.dom.content, 'AA-1')
+      assert.ok(handle)
+      if (action === 'button') {
+        handle.click()
+      } else {
+        panel.window.__boardTest.setDrop('merging')
+        dragPointerTo(
+          handle,
+          { clientX: 10, clientY: 10 },
+          { clientX: 24, clientY: 14 },
+          { clientX: 24, clientY: 14 },
+        )
+      }
+      await flush(7)
+    }
+
+    await startMove()
+    assert.ok(approveConfirmIn(panel.dom.content))
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(4)
+    assert.equal(panel.approveRequests.length, 1)
+    buttonByText(panel.dom.content, 'Close').click()
+    await flush(3)
+
+    await startMove()
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: no second confirmation while sending`)
+    assert.ok(approveSendingIn(panel.dom.content), `${action}: the sending line stays visible`)
+    assert.equal(panel.approveRequests.length, 1, `${action}: no second approval request was sent`)
+  }
+})
+
 function foldingSnapshot(overrides = {}) {
   const snapshot = baseSnapshot({
     features: ['questions'],
