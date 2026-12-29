@@ -15,9 +15,10 @@ const sample = JSON.parse(
 test('shapeSettingsShow rebuilds rows and drops command text, unknown fields and unreadable rows', () => {
   const shaped = shapeSettingsShow(sample)
   assert.ok(shaped)
-  assert.deepEqual(Object.keys(shaped).sort(), ['actionsEnabled', 'ok', 'schemaVersion', 'settings'])
+  assert.deepEqual(Object.keys(shaped).sort(), ['actionsEnabled', 'code', 'ok', 'schemaVersion', 'settings'])
   assert.equal(shaped.ok, true)
   assert.equal(shaped.actionsEnabled, true)
+  assert.equal(shaped.code, null)
   assert.equal(shaped.settings.length, 4)
 
   const serialized = JSON.stringify(shaped)
@@ -68,6 +69,33 @@ test('shapeSettingsShow rebuilds rows and drops command text, unknown fields and
   assert.equal(zeroStored.source, 'default')
 })
 
+test('shapeSettingsShow keeps only allow-listed codes and drops unknown codes and command text', () => {
+  for (const code of SETTINGS_CODES) {
+    const shaped = shapeSettingsShow({
+      schemaVersion: 1,
+      ok: false,
+      changed: false,
+      code,
+      message: 'invented command message',
+    })
+    assert.ok(shaped)
+    assert.equal(shaped.ok, false)
+    assert.equal(shaped.code, code)
+    assert.deepEqual(shaped.settings, [])
+    assert.equal(JSON.stringify(shaped).includes('invented command message'), false)
+  }
+  assert.equal(shapeSettingsShow({ ...sample, code: 'mystery-code' }).code, null)
+  assert.equal(
+    shapeSettingsShow({ schemaVersion: 1, ok: false, changed: false, code: 'mystery-code' }),
+    null,
+  )
+  assert.equal(shapeSettingsShow({ ...sample, code: 7 }).code, null)
+  assert.equal(shapeSettingsShow({ ...sample, code: undefined }).code, null)
+  const withoutCode = { ...sample }
+  delete withoutCode.code
+  assert.equal(shapeSettingsShow(withoutCode).code, null)
+})
+
 test('shapeSettingsShow caps rows and options and requires a parsed object with schemaVersion 1', () => {
   const manyRows = Array.from({ length: 80 }, () => sample.settings[0])
   const capped = shapeSettingsShow({ schemaVersion: 1, ok: true, actionsEnabled: true, settings: manyRows })
@@ -99,6 +127,11 @@ test('shapeSettingsShow caps rows and options and requires a parsed object with 
   }
   assert.equal(shapeSettingsShow({ schemaVersion: 1 }), null)
   assert.equal(shapeSettingsShow({ schemaVersion: 1, settings: {} }), null)
+  assert.equal(shapeSettingsShow({ schemaVersion: 1, ok: true, actionsEnabled: true }), null)
+  assert.equal(
+    shapeSettingsShow({ schemaVersion: 1, ok: true, code: 'policy-unreadable' }),
+    null,
+  )
 
   const actions = shapeSettingsShow({ schemaVersion: 1, ok: true, actionsEnabled: 'true', settings: [] })
   assert.equal(actions.actionsEnabled, false)

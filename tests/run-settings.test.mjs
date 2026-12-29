@@ -351,17 +351,39 @@ test('every settings exit code maps and a missing command or timeout is reported
   assert.equal(timedOut.state, 'timed-out')
 })
 
-test('a set answer keeps going after the leader closes early while a child lives', async () => {
-  const { deps, spawning, fakeClock } = baseDeps((child) => {
-    child.stdout.emit('data', JSON.stringify(setAnswer))
-    child.emit('close', 0)
+test('show maps an error exit carrying a code and keeps the allow-listed code on the shaped payload', async () => {
+  const { deps } = baseDeps((child) => {
+    child.stdout.emit('data', JSON.stringify({
+      schemaVersion: 1,
+      ok: false,
+      changed: false,
+      code: 'policy-unreadable',
+      message: 'invented command message',
+    }))
+    child.emit('close', 3)
   })
+  const result = await runSettingsShow(deps)
+  assert.equal(result.state, 'command-error')
+  assert.equal(result.reason, 'policy-unreadable')
+  assert.equal(result.shaped.code, 'policy-unreadable')
+  assert.equal(JSON.stringify(result).includes('invented command message'), false)
+})
+
+test('a set answer keeps going after the leader closes early while a child lives', async () => {
+  const { deps, spawning, fakeClock } = baseDeps(() => {})
+  const signals = []
+  let groupAlive = true
   deps.killProcess = (pid, signal) => {
     if (signal === 0) {
-      const error = new Error('ESRCH')
-      error.code = 'ESRCH'
-      throw error
+      if (!groupAlive) {
+        const error = new Error('ESRCH')
+        error.code = 'ESRCH'
+        throw error
+      }
+      return true
     }
+    signals.push([pid, signal])
+    if (signal === 'SIGKILL') groupAlive = false
     return true
   }
   const pending = runSettingsSet({
@@ -370,8 +392,24 @@ test('a set answer keeps going after the leader closes early while a child lives
     old: '5',
     new: '6',
   })
+  await new Promise((resolve) => setImmediate(resolve))
+  fakeClock.advance(SETTINGS_SET_TIMEOUT_MS)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(1)
+  let settled = false
+  pending.then(() => {
+    settled = true
+  })
+  spawning.calls[0].child.emit('close', null)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  assert.equal(settled, false)
+  groupAlive = false
+  fakeClock.advance(100)
   const result = await pending
-  assert.equal(result.state, 'ok')
-  assert.equal(spawning.calls.length, 1)
-  assert.equal(fakeClock.clock.now() >= 1000000, true)
+  assert.equal(result.state, 'timed-out')
+  assert.equal(result.reason, 'timeout')
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
+  fakeClock.advance(SETTINGS_KILL_GRACE_MS)
+  assert.deepEqual(signals, [[-4321, 'SIGTERM']])
 })

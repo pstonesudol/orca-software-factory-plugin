@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import activate, { deactivate } from '../worker/index.mjs'
+import { runSettingsShow } from '../worker/run-settings.mjs'
 import { shapeStatus } from '../worker/shape.mjs'
 
 function flush(rounds = 4) {
@@ -472,6 +474,64 @@ test('settings.set maps command errors to fixed codes and reports a failed re-re
     shown: '5',
   })
   assert.equal(timeoutAnswer.state, 'timeout')
+})
+
+test('settings.set reports policy-unreadable from the real show runner and never the command message', async (t) => {
+  t.after(() => deactivate())
+  function realShowRunner() {
+    const stat = async (target) => {
+      if (target === '/home/example/.orca/software-factory/bin/settings.sh') {
+        return { isFile: () => true, isDirectory: () => false, mode: 0o755 }
+      }
+      const error = new Error('ENOENT')
+      error.code = 'ENOENT'
+      throw error
+    }
+    const spawn = () => {
+      const child = new EventEmitter()
+      child.pid = 4321
+      child.stdout = new EventEmitter()
+      child.stderr = new EventEmitter()
+      child.kill = () => true
+      queueMicrotask(() => {
+        child.stdout.emit('data', JSON.stringify({
+          schemaVersion: 1,
+          ok: false,
+          changed: false,
+          code: 'policy-unreadable',
+          message: 'invented command message',
+        }))
+        child.emit('close', 3)
+      })
+      return child
+    }
+    const clock = {
+      now: () => 1000,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    }
+    return runSettingsShow({
+      home: '/home/example',
+      stat,
+      spawn,
+      clock,
+      env: {},
+    })
+  }
+  const h = await readyHarness({
+    runSettingsShow() {
+      return realShowRunner()
+    },
+  })
+  const answer = await h.call('settings.set', {
+    key: 'limits.maxConcurrentImplementations',
+    repository: null,
+    next: '6',
+    shown: '5',
+  })
+  assert.equal(answer.state, 'policy-unreadable')
+  assert.equal(h.calls.set.length, 0)
+  assert.equal(JSON.stringify(answer).includes('invented command message'), false)
 })
 
 test('the shared changing gate answers busy for settings and pause and is not queued', async (t) => {
