@@ -912,6 +912,17 @@ test('reviewText hides local paths after a terminal code anywhere before the pat
   assert.equal(reviewText('app/(auth)/private/layout.tsx', 200), 'app/(auth)/private/layout.tsx')
 })
 
+test('reviewText hides local paths when a terminal code appears inside the path', () => {
+  const hidden = [
+    '\u001b[34m/home\u001b[0m/alex/x',
+    'FAIL/\u001b[0mhome/alex/x',
+  ]
+  for (const value of hidden) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  assert.equal(reviewText('\u001b[31m/api/users\u001b[0m', 200), '[31m/api/users[0m')
+})
+
 test('reviewText drops file and URL schemes glued to marker characters but keeps Dockerfile prose', () => {
   const blocked = [
     '-file:/data/x',

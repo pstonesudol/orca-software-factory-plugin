@@ -200,6 +200,15 @@ function hasLocalPath(value) {
   return false
 }
 
+function hasCodeInLocalPath(value) {
+  for (const token of value.split(/\s+/)) {
+    if (!token.includes('\u001b') && !token.includes('\u009b')) continue
+    const bare = token.replace(TERMINAL_CODE, '')
+    if (hasLocalPath(bare) || bare.match(REVIEW_ROOT) !== null) return true
+  }
+  return false
+}
+
 function unsafeString(value) {
   if (typeof value !== 'string') return true
   if (value.includes('/Users/')) return true
@@ -264,6 +273,7 @@ export function reviewText(value, max) {
   if (typeof value !== 'string') return null
   const cleaned = cleanString(value)
   if (hasLocalPath(cleaned)) return null
+  if (hasCodeInLocalPath(value)) return null
   const split = value.replace(TERMINAL_CODE, ' ')
   if (split !== value && hasLocalPath(cleanString(split))) return null
   // A one byte CSI loses its leading bracket when controls are cleaned, so expand it.
