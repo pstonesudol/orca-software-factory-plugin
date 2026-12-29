@@ -10648,13 +10648,6 @@
 
         function boardTicketSignature(ticket) {
           if (!approveIsObject(ticket)) return ''
-          var questions = Array.isArray(ticket.questions)
-            ? ticket.questions
-                .map(function (question) {
-                  return String(question && question.botId) + '#' + String(question && question.number)
-                })
-                .join(',')
-            : ''
           return [
             ticket.key,
             ticket.repository,
@@ -10666,15 +10659,30 @@
             ticket.ownerAction,
             ticket.needsYou === true ? '1' : '0',
             ticket.word,
-            questions,
           ].join('|')
+        }
+
+        function boardTicketQuestionsSignature(ticket) {
+          if (!approveIsObject(ticket) || !Array.isArray(ticket.questions)) return ''
+          return ticket.questions
+            .map(function (question) {
+              return String(question && question.botId) + '#' + String(question && question.number)
+            })
+            .join(',')
+        }
+
+        function boardQuestionListReadable() {
+          return !!(currentModel && currentModel.questionsState === 'ok')
         }
 
         function boardSetMoveMessage(key, text, ticket) {
           if (!approveIsText(key) || !approveIsText(text)) return
+          var readable = boardQuestionListReadable()
           boardMoveMessages[key] = {
             text: text,
             signature: approveIsObject(ticket) ? boardTicketSignature(ticket) : null,
+            questionsKnown: readable,
+            questionsSignature: readable ? boardTicketQuestionsSignature(ticket) : null,
           }
         }
 
@@ -10683,13 +10691,29 @@
           var message = boardMoveMessages[ticket.key]
           if (!approveIsObject(message)) return null
           var signature = boardTicketSignature(ticket)
-          if (message.signature === null || message.signature === undefined) {
+          if (!approveIsText(message.signature)) {
             message.signature = signature
+            if (boardQuestionListReadable()) {
+              message.questionsKnown = true
+              message.questionsSignature = boardTicketQuestionsSignature(ticket)
+            }
             return message.text
           }
           if (message.signature !== signature) {
             delete boardMoveMessages[ticket.key]
             return null
+          }
+          if (boardQuestionListReadable()) {
+            var questionsSignature = boardTicketQuestionsSignature(ticket)
+            if (
+              message.questionsKnown === true &&
+              message.questionsSignature !== questionsSignature
+            ) {
+              delete boardMoveMessages[ticket.key]
+              return null
+            }
+            message.questionsKnown = true
+            message.questionsSignature = questionsSignature
           }
           return message.text
         }

@@ -21098,6 +21098,61 @@ test('a failed approval leaves the card in Needs you with the fixed reason and c
   assert.equal(cardMessage(), undefined, 'a changed ticket clears the message')
 })
 
+test('a failed move message stays while the question list is unreadable and when the same questions return', async () => {
+  const question = {
+    botId: 'factory-lead',
+    number: 51,
+    title: 'An invented question',
+    text: 'Should this wait?',
+    askCount: 1,
+    issue: 'AA-1',
+    since: null,
+  }
+  function questionApprovalSnapshot(questions) {
+    const snapshot = approveSnapshot({
+      features: ['ticket-detail', 'ticket-detail-remote', 'owner-approve', 'questions'],
+      questions,
+    })
+    snapshot.ownerNeeds = ownerNeedsFor(snapshot)
+    return snapshot
+  }
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({
+    snapshot: questionApprovalSnapshot([question]),
+    now: () => nowValue,
+    approveRun: { state: 'claim-busy', issue: 'AA-1' },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(
+    handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 24, clientY: 14 },
+  )
+  await flush(5)
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(6)
+  buttonByText(panel.dom.content, 'Close').click()
+  await flush(3)
+  const cardMessage = () =>
+    elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+      hasClass(node, 'board-move-message'),
+    )
+  assert.ok(cardMessage())
+  assert.equal(cardMessage().textContent, 'The factory is working on this ticket. Try again in a moment')
+
+  panel.handlers['status.changed'](okPayload(questionApprovalSnapshot(null)))
+  await flush(4)
+  assert.ok(cardMessage(), 'the unreadable question update keeps the failed move message')
+
+  panel.handlers['status.changed'](okPayload(questionApprovalSnapshot([question])))
+  await flush(4)
+  assert.ok(cardMessage(), 'the same question returning keeps the failed move message')
+})
+
 test('a new move after a failed approval opens the confirmation again for each failed word by button and drop', async () => {
   const HEAD = '0123456789abcdef0123456789abcdef01234567'
   for (const word of ['claim-busy', 'unclear', 'changed']) {
