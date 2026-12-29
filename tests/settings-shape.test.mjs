@@ -72,15 +72,23 @@ test('shapeSettingsShow rebuilds rows and drops command text, unknown fields and
 test('shapeSettingsShow keeps only allow-listed codes and drops unknown codes and command text', () => {
   for (const code of SETTINGS_CODES) {
     const shaped = shapeSettingsShow({
-      ...sample,
+      schemaVersion: 1,
       ok: false,
+      changed: false,
       code,
       message: 'invented command message',
     })
+    assert.ok(shaped)
+    assert.equal(shaped.ok, false)
     assert.equal(shaped.code, code)
+    assert.deepEqual(shaped.settings, [])
     assert.equal(JSON.stringify(shaped).includes('invented command message'), false)
   }
   assert.equal(shapeSettingsShow({ ...sample, code: 'mystery-code' }).code, null)
+  assert.equal(
+    shapeSettingsShow({ schemaVersion: 1, ok: false, changed: false, code: 'mystery-code' }),
+    null,
+  )
   assert.equal(shapeSettingsShow({ ...sample, code: 7 }).code, null)
   assert.equal(shapeSettingsShow({ ...sample, code: undefined }).code, null)
   const withoutCode = { ...sample }
@@ -119,6 +127,11 @@ test('shapeSettingsShow caps rows and options and requires a parsed object with 
   }
   assert.equal(shapeSettingsShow({ schemaVersion: 1 }), null)
   assert.equal(shapeSettingsShow({ schemaVersion: 1, settings: {} }), null)
+  assert.equal(shapeSettingsShow({ schemaVersion: 1, ok: true, actionsEnabled: true }), null)
+  assert.equal(
+    shapeSettingsShow({ schemaVersion: 1, ok: true, code: 'policy-unreadable' }),
+    null,
+  )
 
   const actions = shapeSettingsShow({ schemaVersion: 1, ok: true, actionsEnabled: 'true', settings: [] })
   assert.equal(actions.actionsEnabled, false)

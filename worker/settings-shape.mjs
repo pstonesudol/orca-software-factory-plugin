@@ -118,7 +118,17 @@ function shapeRow(raw) {
 
 export function shapeSettingsShow(raw) {
   if (!isPlainObject(raw) || raw.schemaVersion !== 1) return null
-  if (!Array.isArray(raw.settings)) return null
+  const code = typeof raw.code === 'string' && CODE_SET.has(raw.code) ? raw.code : null
+  if (!Array.isArray(raw.settings)) {
+    if (raw.ok !== false || code === null) return null
+    return {
+      schemaVersion: 1,
+      ok: false,
+      actionsEnabled: raw.actionsEnabled === true,
+      code,
+      settings: [],
+    }
+  }
   const settings = []
   for (const item of raw.settings.slice(0, SETTINGS_MAX_ROWS)) {
     const row = shapeRow(item)
@@ -128,7 +138,7 @@ export function shapeSettingsShow(raw) {
     schemaVersion: 1,
     ok: raw.ok === true,
     actionsEnabled: raw.actionsEnabled === true,
-    code: typeof raw.code === 'string' && CODE_SET.has(raw.code) ? raw.code : null,
+    code,
     settings,
   }
 }

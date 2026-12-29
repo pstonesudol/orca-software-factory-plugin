@@ -356,9 +356,9 @@ test('show maps an error exit carrying a code and keeps the allow-listed code on
     child.stdout.emit('data', JSON.stringify({
       schemaVersion: 1,
       ok: false,
+      changed: false,
       code: 'policy-unreadable',
       message: 'invented command message',
-      settings: [],
     }))
     child.emit('close', 3)
   })

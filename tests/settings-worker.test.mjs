@@ -497,9 +497,9 @@ test('settings.set reports policy-unreadable from the real show runner and never
         child.stdout.emit('data', JSON.stringify({
           schemaVersion: 1,
           ok: false,
+          changed: false,
           code: 'policy-unreadable',
           message: 'invented command message',
-          settings: [],
         }))
         child.emit('close', 3)
       })
