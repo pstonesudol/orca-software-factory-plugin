@@ -1183,3 +1183,92 @@ test('rules outside the theme token blocks use no fixed colour, font or corner s
     }
   }
 })
+
+test('the interactive board states use theme tokens and reach the contrast rules in all four themes', () => {
+  const drop = tokenBlock(styleSource, '.board-column-drop-ready {')
+  assert.match(drop, /border:\s*2px dashed var\(--sf-warn\)/)
+  assert.match(tokenBlock(styleSource, '.column-drop-words {'), /color:\s*var\(--sf-warn\)/)
+  assert.match(tokenBlock(styleSource, '.card.card-dragging {'), /background:\s*var\(--sf-hover\)/)
+  assert.match(tokenBlock(styleSource, '.card.card-dragging {'), /color:\s*var\(--sf-hover-text\)/)
+  assert.match(tokenBlock(styleSource, '.card-drag-words {'), /color:\s*var\(--sf-warn\)/)
+  assert.match(tokenBlock(styleSource, '.board-move-message {'), /color:\s*var\(--sf-warn\)/)
+  const fold = tokenBlock(styleSource, '.column-fold {')
+  assert.match(fold, /color:\s*var\(--sf-text\)/)
+  assert.match(tokenBlock(styleSource, '.column-fold:hover {'), /background:\s*var\(--sf-hover\)/)
+  const handle = tokenBlock(styleSource, '.card-move-handle {')
+  assert.match(handle, /color:\s*var\(--sf-text\)/)
+  assert.match(handle, /background:\s*var\(--sf-bg\)/)
+  assert.match(handle, /border:\s*1px solid var\(--sf-border\)/)
+  assert.match(handle, /border-radius:\s*var\(--sf-radius\)/)
+  assert.match(tokenBlock(styleSource, '.card-move-handle:hover {'), /background:\s*var\(--sf-hover\)/)
+  assert.match(tokenBlock(styleSource, '.card-progress-segment {'), /background:\s*var\(--sf-border\)/)
+  assert.match(tokenBlock(styleSource, '.card-progress-segment-done {'), /background:\s*var\(--sf-text\)/)
+  const progressWords = styleSource.match(
+    /(?:^|\n)\s*\.card-progress-words\s*\{([^}]*)\}/s,
+  )
+  assert.ok(progressWords, 'the card progress words rule is present')
+  assert.match(progressWords[1], /color:\s*var\(--sf-card-muted\)/)
+
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    const pairs = [
+      ['drop words on the canvas', hexFor('--sf-warn'), hexFor('--sf-bg'), 4.5],
+      ['drop marking outline on the canvas', hexFor('--sf-warn'), hexFor('--sf-bg'), 3],
+      ['picked up card text on hover', hexFor('--sf-hover-text'), hexFor('--sf-hover'), 4.5],
+      ['picked up card border on hover', hexFor('--sf-hover-text'), hexFor('--sf-hover'), 3],
+      ['picked up words on hover', hexFor('--sf-warn'), hexFor('--sf-hover'), 4.5],
+      ['folded heading on the canvas', hexFor('--sf-text'), hexFor('--sf-bg'), 4.5],
+      ['folded heading on hover', hexFor('--sf-hover-text'), hexFor('--sf-hover'), 4.5],
+      ['move handle text on the page', hexFor('--sf-text'), hexFor('--sf-bg'), 4.5],
+      ['move handle hover', hexFor('--sf-hover-text'), hexFor('--sf-hover'), 4.5],
+      ['move failure words on a card', hexFor('--sf-warn'), hexFor('--sf-card'), 4.5],
+      ['progress words on a card', hexFor('--sf-card-muted'), hexFor('--sf-card'), 4.5],
+      ['progress words on hover', hexFor('--sf-hover-text'), hexFor('--sf-hover'), 4.5],
+      ['progress segments', hexFor('--sf-text'), hexFor('--sf-border'), 3],
+    ]
+    for (const [label, foreground, background, minimum] of pairs) {
+      const ratio = contrastRatio(foreground, background)
+      assert.ok(
+        ratio >= minimum,
+        `${theme.name} ${label} (${foreground} on ${background}) is ${ratio.toFixed(2)} to 1`,
+      )
+    }
+  }
+})
+
+test('all board movement sits inside prefers-reduced-motion no-preference', () => {
+  const marker = '@media (prefers-reduced-motion: no-preference)'
+  const start = styleSource.indexOf(marker)
+  assert.notEqual(start, -1)
+  let index = styleSource.indexOf('{', start)
+  let depth = 0
+  let end = -1
+  for (; index < styleSource.length; index += 1) {
+    if (styleSource[index] === '{') depth += 1
+    else if (styleSource[index] === '}') {
+      depth -= 1
+      if (depth === 0) {
+        end = index + 1
+        break
+      }
+    }
+  }
+  assert.ok(end > start)
+  const motion = styleSource.slice(start, end)
+  const still = styleSource.slice(0, start) + styleSource.slice(end)
+  assert.doesNotMatch(still, /@keyframes|animation\s*:|transform\s*:|transition\s*:/)
+  assert.match(motion, /@keyframes card-glide-in/)
+  assert.match(motion, /\.card-moved\s*\{[^}]*animation:/s)
+  assert.match(motion, /\.card:hover\s*\{[^}]*transform:/s)
+  assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transform:/s)
+  assert.match(motion, /@keyframes ticket-panel-slide-in/)
+})

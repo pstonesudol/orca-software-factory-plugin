@@ -20689,3 +20689,2600 @@ test('the ticket height uses the real stage position below notices and does not 
     },
   )
 })
+
+function boardColumnByKey(content, key) {
+  return boardColumns(content).find((column) => column.getAttribute('data-column') === key) || null
+}
+
+function moveHandleFor(content, key) {
+  const card = cardByKey(content, key)
+  if (!card) return null
+  return elements(card).find((node) => hasClass(node, 'card-move-handle')) || null
+}
+
+function foldButtonFor(content, key) {
+  const column = boardColumnByKey(content, key)
+  if (!column) return null
+  return elements(column).find((node) => hasClass(node, 'column-fold')) || null
+}
+
+function pointerEvent(type, props = {}) {
+  return {
+    type,
+    pointerId: 1,
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+    preventDefault() {},
+    stopPropagation() {},
+    ...props,
+  }
+}
+
+const BOARD_TEST_SCRIPT = [
+  'window.__boardTest = {',
+  '  setDrop: function (name) { boardDropColumnAt = function () { return name; }; },',
+  '  getDrag: function () { return boardDrag; },',
+  '  getIntent: function () { return boardMoveIntent; },',
+  '  getMessage: function (key) { return boardMoveMessages[key] || null; },',
+  '  getMoves: function (ticket, columnKey) { return boardMovesFor(ticket, columnKey); },',
+  '  getBoardMoves: function () { return BOARD_MOVES.slice(); },',
+  '  pushMove: function (move) { BOARD_MOVES.push(move); },',
+  '  startMove: function (move, ticket) { boardMoveStart(move, ticket); },',
+  '};',
+].join('\n')
+
+async function startBoardPanel(options = {}) {
+  const snapshot = options.snapshot || approveSnapshot()
+  const panel = await startPanel({
+    payload: options.payload || okPayload(snapshot),
+    surface: options.surface || 'editor',
+    reviewRead: options.reviewRead || ((args) => sampleReviewAnswer(args.issue, { prNumber: 42 })),
+    reviewRemoteRead: options.reviewRemoteRead || ((args) => approveRemoteAnswer(args.issue)),
+    approveRun: options.approveRun,
+    appendScript: options.appendScript === undefined ? BOARD_TEST_SCRIPT : options.appendScript,
+    ...(typeof options.now === 'function' ? { now: options.now } : {}),
+  })
+  await flush(4)
+  return panel
+}
+
+function dragPointerTo(handle, start, move, end) {
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', start))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', move))
+  if (end) handle.dispatchEvent('pointerup', pointerEvent('pointerup', end))
+}
+
+const BOARD_MOVE_ACTIONS = ['button', 'enter', 'space', 'drop']
+
+async function startBoardMoveBy(panel, action, key = 'AA-1') {
+  const handle = moveHandleFor(panel.dom.content, key)
+  assert.ok(handle, `${action}: move handle for ${key}`)
+  if (action === 'button') {
+    handle.click()
+  } else if (action === 'enter') {
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+      type: 'keydown',
+      key: 'Enter',
+    })
+  } else if (action === 'space') {
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+      type: 'keydown',
+      key: ' ',
+    })
+  } else if (action === 'drop') {
+    panel.window.__boardTest.setDrop('merging')
+    dragPointerTo(
+      handle,
+      { clientX: 10, clientY: 10 },
+      { clientX: 24, clientY: 14 },
+      { clientX: 24, clientY: 14 },
+    )
+  } else {
+    throw new Error('unknown board move action ' + action)
+  }
+}
+
+function approveConfirmCount(content) {
+  const section = approveSectionIn(content)
+  if (!section) return 0
+  return elements(section).filter((node) => hasClass(node, 'approve-confirm')).length
+}
+
+test('a board drop on Merging opens the existing confirmation and sends one approve.run after confirm', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({ now: () => nowValue })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle, 'ready card has a move handle')
+  assert.equal(handle.textContent, 'Move to Merging')
+  assert.equal(handle.getAttribute('aria-label'), 'Move AA-1 to Merging')
+  assert.equal(handle.getAttribute('data-focus-id'), 'card-move|AA-1|approve')
+
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(handle, { clientX: 10, clientY: 10 }, { clientX: 24, clientY: 14 })
+  assert.ok(panel.window.__boardTest.getDrag(), 'pointer movement past four pixels starts a drag')
+  const draggedCard = cardByKey(panel.dom.content, 'AA-1')
+  assert.equal(hasClass(draggedCard, 'card-dragging'), true)
+  assert.match(draggedCard.textContent, /Picked up/)
+  const marked = boardColumns(panel.dom.content).filter((column) =>
+    hasClass(column, 'board-column-drop-ready'),
+  )
+  assert.equal(marked.length, 1)
+  assert.equal(marked[0].getAttribute('data-column'), 'merging')
+  assert.match(marked[0].textContent, /Drop here to approve/)
+  const dropRule = styleSource.match(/\.board-column-drop-ready\s*\{([^}]*)\}/s)
+  assert.ok(dropRule)
+  assert.match(dropRule[1], /border:\s*2px dashed var\(--sf-warn\)/)
+
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  assert.ok(detailsIn(panel.dom.content), 'the ticket panel opened')
+  assert.ok(approveConfirmIn(panel.dom.content), 'the existing confirmation opened')
+  assert.equal(panel.approveRequests.length, 0, 'the drop alone sends nothing')
+  assert.ok(boardColumnByKey(panel.dom.content, 'needs-you'))
+  assert.ok(cardByKey(panel.dom.content, 'AA-1'), 'the card stays until a factory snapshot moves it')
+
+  handle.click()
+  await flush(2)
+  assert.equal(
+    elements(approveSectionIn(panel.dom.content)).filter((node) =>
+      hasClass(node, 'approve-confirm'),
+    ).length,
+    1,
+    'a second drop keeps the one confirmation',
+  )
+
+  nowValue += 1000
+  const confirmButton = approveConfirmButtonIn(panel.dom.content)
+  assert.ok(confirmButton)
+  confirmButton.click()
+  confirmButton.click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1, 'a double confirm sends one approve request')
+  assert.deepEqual(panel.approveRequests[0].args, {
+    issue: 'AA-1',
+    head: '0123456789abcdef0123456789abcdef01234567',
+  })
+})
+
+test('cancel, Escape, a lost pointer and a drop elsewhere send nothing', async () => {
+  async function boardWithHandle() {
+    const panel = await startBoardPanel()
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle)
+    return { panel, handle }
+  }
+
+  const elsewhere = await boardWithHandle()
+  elsewhere.panel.window.__boardTest.setDrop('building')
+  dragPointerTo(
+    elsewhere.handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 24, clientY: 14 },
+  )
+  await flush(3)
+  assert.equal(elsewhere.panel.approveRequests.length, 0)
+  assert.equal(detailsIn(elsewhere.panel.dom.content), undefined)
+  assert.equal(approveConfirmIn(elsewhere.panel.dom.content), null)
+  assert.equal(elsewhere.panel.window.__boardTest.getDrag(), null)
+
+  for (const mode of ['cancel', 'escape']) {
+    const item = await boardWithHandle()
+    item.panel.window.__boardTest.setDrop('merging')
+    dragPointerTo(
+      item.handle,
+      { clientX: 10, clientY: 10 },
+      { clientX: 24, clientY: 14 },
+      { clientX: 24, clientY: 14 },
+    )
+    await flush(4)
+    assert.ok(approveConfirmIn(item.panel.dom.content), `${mode} starts from the confirmation`)
+    if (mode === 'cancel') {
+      approveCancelButtonIn(item.panel.dom.content).click()
+    } else {
+      passEventThroughNodeThenWindow(
+        focusNodeIn(item.panel.dom.content, 'approve-confirm-heading|AA-1'),
+        item.panel.windowListeners,
+        { type: 'keydown', key: 'Escape' },
+      )
+    }
+    await flush(3)
+    assert.equal(approveConfirmIn(item.panel.dom.content), null, `${mode} closes the confirmation`)
+    assert.equal(item.panel.approveRequests.length, 0, `${mode} sends nothing`)
+  }
+
+  const lost = await boardWithHandle()
+  lost.panel.window.__boardTest.setDrop('merging')
+  lost.handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  lost.handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(lost.panel.window.__boardTest.getDrag())
+  lost.handle.dispatchEvent('pointercancel', pointerEvent('pointercancel', { pointerId: 1 }))
+  assert.equal(lost.panel.window.__boardTest.getDrag(), null)
+  lost.handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.equal(lost.panel.approveRequests.length, 0)
+  assert.equal(detailsIn(lost.panel.dom.content), undefined)
+
+  const escapeDrag = await boardWithHandle()
+  escapeDrag.panel.window.__boardTest.setDrop('merging')
+  escapeDrag.handle.dispatchEvent(
+    'pointerdown',
+    pointerEvent('pointerdown', { clientX: 10, clientY: 10 }),
+  )
+  escapeDrag.handle.dispatchEvent(
+    'pointermove',
+    pointerEvent('pointermove', { clientX: 24, clientY: 14 }),
+  )
+  passEventThroughNodeThenWindow(escapeDrag.handle, escapeDrag.panel.windowListeners, {
+    type: 'keydown',
+    key: 'Escape',
+  })
+  assert.equal(escapeDrag.panel.window.__boardTest.getDrag(), null)
+  escapeDrag.handle.dispatchEvent(
+    'pointerup',
+    pointerEvent('pointerup', { clientX: 24, clientY: 14 }),
+  )
+  await flush(3)
+  assert.equal(escapeDrag.panel.approveRequests.length, 0)
+  assert.equal(detailsIn(escapeDrag.panel.dom.content), undefined)
+})
+
+test('only a card whose fresh board read says available has a move handle', async () => {
+  const ready = await startBoardPanel()
+  assert.ok(moveHandleFor(ready.dom.content, 'AA-1'))
+  assert.equal(ready.window.__boardTest.getMoves({ key: 'AA-1', repository: 'alpha' }, 'needs-you').length, 1)
+
+  const notReady = await startBoardPanel({
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        approval: { ready: false, reason: 'checks are failing', headMatches: true },
+      }),
+  })
+  assert.equal(moveHandleFor(notReady.dom.content, 'AA-1'), null)
+  assert.ok(cardByKey(notReady.dom.content, 'AA-1'))
+
+  const reading = await startBoardPanel({ reviewRead: 'PENDING', reviewRemoteRead: 'PENDING' })
+  assert.equal(moveHandleFor(reading.dom.content, 'AA-1'), null)
+
+  const stale = await startBoardPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'sample-timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot: approveSnapshot(), readAt: '2026-02-01T12:00:00Z' },
+    },
+  })
+  assert.equal(moveHandleFor(stale.dom.content, 'AA-1'), null)
+
+  const off = await startBoardPanel({
+    snapshot: approveSnapshot({ actions: { approve: false } }),
+  })
+  assert.equal(moveHandleFor(off.dom.content, 'AA-1'), null)
+
+  const questionOnlySnapshot = baseSnapshot({
+    features: ['questions', 'ticket-detail', 'ticket-detail-remote', 'owner-approve'],
+    actions: { approve: true },
+    claims: [],
+    questions: [
+      {
+        botId: 'factory-lead',
+        number: 7,
+        title: 'An invented question',
+        text: 'Should this be plain text?',
+        askCount: 1,
+        issue: null,
+        since: null,
+      },
+    ],
+  })
+  questionOnlySnapshot.ownerNeeds = ownerNeedsFor(questionOnlySnapshot)
+  const questionOnly = await startBoardPanel({ snapshot: questionOnlySnapshot })
+  const questionOnlyCard = cardsIn(questionOnly.dom.content).find((card) =>
+    card.textContent.includes('An invented question'),
+  )
+  assert.ok(questionOnlyCard, 'the question only card is drawn')
+  assert.equal(
+    elements(questionOnlyCard).some((node) => hasClass(node, 'card-move-handle')),
+    false,
+  )
+  assert.equal(
+    elements(questionOnlyCard).some((node) => hasClass(node, 'question-open-panel')),
+    false,
+    'a question only card keeps its old controls',
+  )
+
+  const mergeLine = await startBoardPanel({
+    snapshot: baseSnapshot({
+      features: ['merge-line', 'ticket-detail', 'ticket-detail-remote', 'owner-approve'],
+      actions: { approve: true },
+      claims: [],
+      mergeLine: [
+        {
+          place: 1,
+          status: 'merging',
+          issue: 'M-9',
+          repository: 'alpha',
+          pr: 9,
+          waitingSince: null,
+        },
+      ],
+    }),
+  })
+  assert.equal(moveHandleFor(mergeLine.dom.content, 'M-9'), null)
+})
+
+test('a refresh during a drag ends it with a plain message and sends nothing', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  const changedClaim = claim({
+    issue: 'AA-1',
+    title: 'An invented ticket',
+    repository: 'beta',
+    stage: 'awaiting-approval',
+    status: 'needs-you-approve-merge',
+    needsOwner: true,
+    ownerAction: 'Approve the merge',
+    review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+    pr: {
+      number: 42,
+      url: 'https://github.com/example-org/beta/pull/42',
+      state: 'open',
+      checks: 'passing',
+    },
+  })
+  panel.handlers['status.changed'](okPayload(approveSnapshot({ claims: [changedClaim] })))
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.equal(panel.approveRequests.length, 0)
+  const message = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'board-move-message'),
+  )
+  assert.ok(message)
+  assert.equal(message.getAttribute('role'), 'status')
+  assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('a changed commit between the board read and panel reads drops the move intent', async () => {
+  const HEAD_B = 'b'.repeat(40)
+  let remoteCalls = 0
+  const panel = await startBoardPanel({
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+      return approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: HEAD_B,
+          headShaShort: HEAD_B.slice(0, 12),
+        },
+      })
+    },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(
+    handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 100, clientY: 100 },
+  )
+  await flush(5)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 0)
+  const message = approveMessageIn(panel.dom.content)
+  assert.ok(message)
+  assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
+})
+
+test('a board move on the open ticket re-reads the details after a new commit by button and drop', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  const HEAD_B = 'b'.repeat(40)
+  for (const action of ['button', 'drop']) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    let head = HEAD_A
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      reviewRemoteRead: (args) =>
+        approveRemoteAnswer(args.issue, {
+          pullRequest: {
+            number: 42,
+            state: 'open',
+            headSha: head,
+            headShaShort: head.slice(0, 12),
+          },
+        }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket panel is open`)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the old commit was ready`)
+
+    head = HEAD_B
+    panel.handlers['status.changed'](okPayload(approveSnapshot()))
+    await flush(8)
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle, `${action}: the refreshed board keeps the move handle`)
+    if (action === 'button') {
+      handle.click()
+    } else {
+      panel.window.__boardTest.setDrop('merging')
+      dragPointerTo(
+        handle,
+        { clientX: 10, clientY: 10 },
+        { clientX: 24, clientY: 14 },
+        { clientX: 24, clientY: 14 },
+      )
+    }
+    await flush(8)
+    const confirm = approveConfirmIn(panel.dom.content)
+    assert.ok(confirm, `${action}: Are you sure? opens for the new commit`)
+    assert.equal(
+      elements(approveSectionIn(panel.dom.content)).filter((node) =>
+        hasClass(node, 'approve-confirm'),
+      ).length,
+      1,
+      `${action}: Are you sure? opens once`,
+    )
+    const facts = elements(confirm).find((node) => hasClass(node, 'approve-confirm-facts'))
+    assert.ok(facts, `${action}: the facts are shown`)
+    assert.match(facts.textContent, new RegExp(HEAD_B.slice(0, 12)), `${action}: the new commit is shown`)
+    assert.doesNotMatch(
+      facts.textContent,
+      new RegExp(HEAD_A.slice(0, 12)),
+      `${action}: the old commit is not shown`,
+    )
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no stale update message`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening the confirmation sends nothing`)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(5)
+    assert.equal(panel.approveRequests.length, 1, `${action}: one confirm sends one request`)
+    assert.deepEqual(
+      panel.approveRequests[0].args,
+      { issue: 'AA-1', head: HEAD_B },
+      `${action}: the new commit is sent`,
+    )
+  }
+})
+
+test('a board move on the open ticket re-reads the details when the ticket becomes ready by button and drop', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of ['button', 'drop']) {
+    let ready = false
+    const panel = await startBoardPanel({
+      reviewRemoteRead: (args) =>
+        approveRemoteAnswer(args.issue, {
+          approval: ready
+            ? { ready: true, reason: null, headMatches: true }
+            : { ready: true, reason: null, headMatches: false },
+        }),
+    })
+    assert.equal(moveHandleFor(panel.dom.content, 'AA-1'), null, `${action}: not ready first`)
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket panel is open`)
+    assert.equal(
+      approveReasonIn(panel.dom.content).textContent,
+      'This ticket is not ready to approve',
+      `${action}: the panel shows the not ready reason`,
+    )
+
+    ready = true
+    panel.handlers['status.changed'](okPayload(approveSnapshot()))
+    await flush(8)
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle, `${action}: the refreshed board adds the move handle`)
+    if (action === 'button') {
+      handle.click()
+    } else {
+      panel.window.__boardTest.setDrop('merging')
+      dragPointerTo(
+        handle,
+        { clientX: 10, clientY: 10 },
+        { clientX: 24, clientY: 14 },
+        { clientX: 24, clientY: 14 },
+      )
+    }
+    await flush(8)
+    const confirm = approveConfirmIn(panel.dom.content)
+    assert.ok(confirm, `${action}: Are you sure? opens when the fresh reads agree`)
+    assert.equal(
+      elements(approveSectionIn(panel.dom.content)).filter((node) =>
+        hasClass(node, 'approve-confirm'),
+      ).length,
+      1,
+      `${action}: Are you sure? opens once`,
+    )
+    const facts = elements(confirm).find((node) => hasClass(node, 'approve-confirm-facts'))
+    assert.ok(facts, `${action}: the facts are shown`)
+    assert.match(facts.textContent, new RegExp(HEAD_A.slice(0, 12)), `${action}: the commit is shown`)
+    assert.equal(
+      liveText(panel.dom.content).split('This ticket is not ready to approve').length - 1,
+      0,
+      `${action}: the old not ready reason is gone`,
+    )
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening the confirmation sends nothing`)
+  }
+})
+
+test('a failed approval leaves the card in Needs you with the fixed reason and clears on a ticket change', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({
+    now: () => nowValue,
+    approveRun: { state: 'claim-busy', issue: 'AA-1' },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(
+    handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 100, clientY: 100 },
+  )
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content))
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(5)
+  assert.equal(panel.approveRequests.length, 1)
+  assert.match(
+    approveMessageIn(panel.dom.content).textContent,
+    /The factory is working on this ticket/,
+  )
+  assert.ok(
+    elements(boardColumnByKey(panel.dom.content, 'needs-you')).some((node) =>
+      hasClass(node, 'card') && node.getAttribute('data-ticket-key') === 'AA-1',
+    ),
+    'the card stays in Needs you',
+  )
+  const cardMessage = () =>
+    elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+      hasClass(node, 'board-move-message'),
+    )
+  assert.ok(cardMessage())
+  assert.equal(cardMessage().getAttribute('role'), 'status')
+  assert.equal(cardMessage().textContent, 'The factory is working on this ticket. Try again in a moment')
+
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(cardMessage(), 'the same ticket keeps the message after a refresh')
+  const changed = approveSnapshot()
+  changed.claims[0].title = 'An invented ticket with a changed title'
+  panel.handlers['status.changed'](okPayload(changed))
+  await flush(3)
+  assert.equal(cardMessage(), undefined, 'a changed ticket clears the message')
+})
+
+test('a failed move message stays while the question list is unreadable and when the same questions return', async () => {
+  const question = {
+    botId: 'factory-lead',
+    number: 51,
+    title: 'An invented question',
+    text: 'Should this wait?',
+    askCount: 1,
+    issue: 'AA-1',
+    since: null,
+  }
+  function questionApprovalSnapshot(questions) {
+    const snapshot = approveSnapshot({
+      features: ['ticket-detail', 'ticket-detail-remote', 'owner-approve', 'questions'],
+      questions,
+    })
+    snapshot.ownerNeeds = ownerNeedsFor(snapshot)
+    return snapshot
+  }
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({
+    snapshot: questionApprovalSnapshot([question]),
+    now: () => nowValue,
+    approveRun: { state: 'claim-busy', issue: 'AA-1' },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(
+    handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 24, clientY: 14 },
+  )
+  await flush(5)
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(6)
+  buttonByText(panel.dom.content, 'Close').click()
+  await flush(3)
+  const cardMessage = () =>
+    elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+      hasClass(node, 'board-move-message'),
+    )
+  assert.ok(cardMessage())
+  assert.equal(cardMessage().textContent, 'The factory is working on this ticket. Try again in a moment')
+
+  panel.handlers['status.changed'](okPayload(questionApprovalSnapshot(null)))
+  await flush(4)
+  assert.ok(cardMessage(), 'the unreadable question update keeps the failed move message')
+
+  panel.handlers['status.changed'](okPayload(questionApprovalSnapshot([question])))
+  await flush(4)
+  assert.ok(cardMessage(), 'the same question returning keeps the failed move message')
+})
+
+test('a new move after a failed approval opens the confirmation again for each failed word by button and drop', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const word of ['claim-busy', 'unclear', 'changed']) {
+    for (const action of ['button', 'drop']) {
+      let nowValue = Date.parse('2026-02-01T12:00:00Z')
+      const panel = await startBoardPanel({
+        now: () => nowValue,
+        approveRun: (args) => ({ state: word, issue: args.issue }),
+      })
+      async function startMove() {
+        const handle = moveHandleFor(panel.dom.content, 'AA-1')
+        assert.ok(handle, `${word} ${action}: move handle is present`)
+        if (action === 'button') {
+          handle.click()
+        } else {
+          panel.window.__boardTest.setDrop('merging')
+          dragPointerTo(
+            handle,
+            { clientX: 10, clientY: 10 },
+            { clientX: 24, clientY: 14 },
+            { clientX: 24, clientY: 14 },
+          )
+        }
+        await flush(7)
+      }
+
+      await startMove()
+      assert.ok(approveConfirmIn(panel.dom.content), `${word} ${action}: first move opens the confirmation`)
+      nowValue += 1000
+      approveConfirmButtonIn(panel.dom.content).click()
+      await flush(6)
+      assert.equal(panel.approveRequests.length, 1, `${word} ${action}: first approval sends once`)
+      assert.equal(approveConfirmIn(panel.dom.content), null, `${word} ${action}: confirmation closes after failure`)
+      assert.ok(approveMessageIn(panel.dom.content), `${word} ${action}: failure message is shown`)
+
+      buttonByText(panel.dom.content, 'Close').click()
+      await flush(3)
+      assert.equal(detailsIn(panel.dom.content), undefined, `${word} ${action}: the ticket closed`)
+
+      await startMove()
+      assert.ok(
+        approveConfirmIn(panel.dom.content),
+        `${word} ${action}: a new move after failure opens Are you sure?`,
+      )
+      assert.equal(panel.approveRequests.length, 1, `${word} ${action}: opening the confirmation sends nothing`)
+      nowValue += 1000
+      approveConfirmButtonIn(panel.dom.content).click()
+      await flush(6)
+      assert.equal(panel.approveRequests.length, 2, `${word} ${action}: confirming the retry sends a second request`)
+      assert.deepEqual(panel.approveRequests[1].args, { issue: 'AA-1', head: HEAD })
+    }
+  }
+})
+
+test('a new move while an earlier approval is still running keeps the sending line and sends nothing more', async () => {
+  for (const action of ['button', 'drop']) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const pending = deferred()
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      approveRun: () => pending.promise,
+    })
+    async function startMove() {
+      const handle = moveHandleFor(panel.dom.content, 'AA-1')
+      assert.ok(handle)
+      if (action === 'button') {
+        handle.click()
+      } else {
+        panel.window.__boardTest.setDrop('merging')
+        dragPointerTo(
+          handle,
+          { clientX: 10, clientY: 10 },
+          { clientX: 24, clientY: 14 },
+          { clientX: 24, clientY: 14 },
+        )
+      }
+      await flush(7)
+    }
+
+    await startMove()
+    assert.ok(approveConfirmIn(panel.dom.content))
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(4)
+    assert.equal(panel.approveRequests.length, 1)
+    buttonByText(panel.dom.content, 'Close').click()
+    await flush(3)
+
+    await startMove()
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: no second confirmation while sending`)
+    assert.ok(approveSendingIn(panel.dom.content), `${action}: the sending line stays visible`)
+    assert.equal(panel.approveRequests.length, 1, `${action}: no second approval request was sent`)
+  }
+})
+
+function foldingSnapshot(overrides = {}) {
+  const snapshot = baseSnapshot({
+    features: ['questions'],
+    claims: [
+      claim({
+        issue: 'N-1',
+        title: 'A needs you ticket',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+      claim({ issue: 'B-1', title: 'A building ticket', stage: 'dev', status: 'working' }),
+    ],
+    questions: overrides.questions || [],
+    ...overrides,
+  })
+  snapshot.ownerNeeds = ownerNeedsFor(snapshot)
+  return snapshot
+}
+
+test('columns fold by click, Enter and Space and keep name, count and focus', async () => {
+  const panel = await startBoardPanel({ snapshot: foldingSnapshot() })
+  for (const key of ['needs-you', 'planning', 'building', 'checking', 'merging']) {
+    const button = foldButtonFor(panel.dom.content, key)
+    assert.ok(button, `${key} has a fold button`)
+    assert.equal(button.getAttribute('aria-expanded'), 'true')
+    assert.equal(button.getAttribute('aria-controls'), 'board-column-list-' + key)
+    assert.ok(
+      elements(panel.dom.content).some(
+        (node) => node.id === 'board-column-list-' + key,
+      ),
+    )
+  }
+  const planning = boardColumnByKey(panel.dom.content, 'planning')
+  assert.ok(planning)
+  assert.equal(
+    elements(planning).some((node) => hasClass(node, 'column-empty')),
+    true,
+    'the empty column stays open on its own',
+  )
+
+  const heading = elements(boardColumnByKey(panel.dom.content, 'building')).find(
+    (node) => node.tagName === 'H2',
+  )
+  assert.equal(heading.textContent, 'Building')
+  assert.equal(foldButtonFor(panel.dom.content, 'building').tagName, 'BUTTON')
+  foldButtonFor(panel.dom.content, 'building').click()
+  await flush()
+  const closedButton = foldButtonFor(panel.dom.content, 'building')
+  assert.equal(closedButton.getAttribute('aria-expanded'), 'false')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Building is closed')
+  assert.equal(panel.dom.document.activeElement, closedButton)
+  const closedColumn = boardColumnByKey(panel.dom.content, 'building')
+  assert.match(closedColumn.textContent, /Building/)
+  assert.equal(
+    elements(closedColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '1',
+  )
+  assert.equal(cardByKey(closedColumn, 'B-1'), undefined, 'the folded card list is left out')
+  assert.equal(elements(closedColumn).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(styleSource.includes('writing-mode'), false)
+
+  passEventThroughNodeThenWindow(closedButton, panel.windowListeners, {
+    type: 'keydown',
+    key: 'Enter',
+  })
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'building').getAttribute('aria-expanded'), 'true')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Building is open')
+  assert.ok(cardByKey(panel.dom.content, 'B-1'))
+
+  passEventThroughNodeThenWindow(foldButtonFor(panel.dom.content, 'building'), panel.windowListeners, {
+    type: 'keydown',
+    key: ' ',
+  })
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'building').getAttribute('aria-expanded'), 'false')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Building is closed')
+  assert.equal(foldButtonFor(panel.dom.content, 'planning').getAttribute('aria-expanded'), 'true')
+})
+
+test('Needs you reopens for a new ticket or question but not for the same ones after refresh', async () => {
+  const first = foldingSnapshot()
+  const panel = await startBoardPanel({ snapshot: first })
+  foldButtonFor(panel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'false')
+  panel.handlers['status.changed'](okPayload(foldingSnapshot()))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same cards keep the column folded',
+  )
+  const withNewTicket = foldingSnapshot({
+    claims: [
+      ...foldingSnapshot().claims,
+      claim({
+        issue: 'N-2',
+        title: 'Another needs you ticket',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+    ],
+  })
+  panel.handlers['status.changed'](okPayload(withNewTicket))
+  await flush(4)
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'true')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Needs you is open')
+  assert.ok(cardByKey(panel.dom.content, 'N-2'))
+
+  const questionOne = {
+    botId: 'factory-lead',
+    number: 1,
+    title: 'An invented question',
+    text: 'Should this wait?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  }
+  const questionTwo = {
+    botId: 'factory-lead',
+    number: 2,
+    title: 'A second invented question',
+    text: 'Should this wait too?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  }
+  const withQuestion = await startBoardPanel({
+    snapshot: foldingSnapshot({ questions: [questionOne] }),
+  })
+  foldButtonFor(withQuestion.dom.content, 'needs-you').click()
+  await flush()
+  withQuestion.handlers['status.changed'](
+    okPayload(foldingSnapshot({ questions: [questionOne] })),
+  )
+  await flush(4)
+  assert.equal(
+    foldButtonFor(withQuestion.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+  )
+  withQuestion.handlers['status.changed'](
+    okPayload(foldingSnapshot({ questions: [questionOne, questionTwo] })),
+  )
+  await flush(4)
+  assert.equal(
+    foldButtonFor(withQuestion.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'true',
+  )
+  assert.equal(withQuestion.dom.sessionStatus.textContent, 'Needs you is open')
+})
+
+test('a folded Needs you keeps its seen set across an unreadable question or owner queue read', async () => {
+  const questionOne = {
+    botId: 'factory-lead',
+    number: 11,
+    title: 'An invented question',
+    text: 'Should this stay folded?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  }
+  const questionsPanel = await startBoardPanel({
+    snapshot: questionSnapshot([questionOne]),
+  })
+  foldButtonFor(questionsPanel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(
+    foldButtonFor(questionsPanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+  )
+  const questionsUnreadable = questionSnapshot([questionOne])
+  questionsUnreadable.questions = null
+  questionsUnreadable.ownerNeeds = ownerNeedsFor(questionsUnreadable)
+  questionsPanel.handlers['status.changed'](okPayload(questionsUnreadable))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(questionsPanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the unreadable question update keeps the column folded',
+  )
+  questionsPanel.handlers['status.changed'](okPayload(questionSnapshot([questionOne])))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(questionsPanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same question does not count as new when it returns',
+  )
+  assert.equal(questionsPanel.dom.sessionStatus.textContent, 'Needs you is closed')
+
+  const queueItem = {
+    type: 'decision',
+    issue: 'O-1',
+    title: 'An invented owner queue item',
+    since: '2026-02-01T11:00:00Z',
+    url: null,
+  }
+  const queuePanel = await startBoardPanel({
+    snapshot: foldingSnapshot({ ownerQueue: [queueItem] }),
+  })
+  foldButtonFor(queuePanel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(
+    foldButtonFor(queuePanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+  )
+  queuePanel.handlers['status.changed'](okPayload(foldingSnapshot({ ownerQueue: null })))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(queuePanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the unreadable owner queue update keeps the column folded',
+  )
+  queuePanel.handlers['status.changed'](
+    okPayload(foldingSnapshot({ ownerQueue: [queueItem] })),
+  )
+  await flush(4)
+  assert.equal(
+    foldButtonFor(queuePanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same owner queue item does not count as new when it returns',
+  )
+  assert.equal(queuePanel.dom.sessionStatus.textContent, 'Needs you is closed')
+})
+
+test('every card names its progress step and unknown or non implementation tickets invent none', async () => {
+  const snapshot = baseSnapshot({
+    features: ['merge-line'],
+    claims: [
+      claim({
+        issue: 'P-1',
+        title: 'A built ticket',
+        kind: 'impl',
+        stage: 'dev',
+        status: 'working',
+      }),
+      claim({
+        issue: 'U-1',
+        title: 'An unknown stage ticket',
+        kind: 'impl',
+        stage: 'mystery',
+        status: 'working',
+      }),
+      claim({
+        issue: 'I-1',
+        title: 'An idea ticket',
+        kind: 'idea',
+        stage: 'spec',
+        status: 'working',
+      }),
+    ],
+    mergeLine: [
+      {
+        place: 1,
+        status: 'merging',
+        issue: 'M-9',
+        repository: 'alpha',
+        pr: 9,
+        waitingSince: null,
+      },
+    ],
+  })
+  const panel = await startBoardPanel({ snapshot })
+  const built = elements(cardByKey(panel.dom.content, 'P-1')).find((node) =>
+    hasClass(node, 'card-progress'),
+  )
+  assert.ok(built)
+  assert.equal(built.getAttribute('role'), 'img')
+  assert.equal(built.getAttribute('aria-label'), 'Built, step 2 of 6')
+  assert.match(built.textContent, /Built, step 2 of 6/)
+  const segments = elements(built).filter((node) => hasClass(node, 'card-progress-segment'))
+  assert.equal(segments.length, 6)
+  assert.equal(
+    segments.filter((node) => hasClass(node, 'card-progress-segment-done')).length,
+    1,
+  )
+
+  for (const key of ['U-1', 'I-1']) {
+    const progress = elements(cardByKey(panel.dom.content, key)).find((node) =>
+      hasClass(node, 'card-progress'),
+    )
+    assert.ok(progress)
+    assert.equal(progress.getAttribute('aria-label'), 'Progress not known')
+    assert.match(progress.textContent, /Progress not known/)
+    assert.equal(
+      elements(progress).some((node) => hasClass(node, 'card-progress-segment')),
+      false,
+      `${key} shows no invented segments`,
+    )
+  }
+  const mergeCard = cardByKey(panel.dom.content, 'M-9')
+  assert.ok(mergeCard)
+  assert.equal(
+    elements(mergeCard).some((node) => hasClass(node, 'card-progress')),
+    false,
+    'a merge line card without a claim has no progress line',
+  )
+})
+
+test('the card progress segments use theme tokens and no invented progress', () => {
+  const segment = tokenBlock(styleSource, '.card-progress-segment {')
+  assert.match(segment, /background:\s*var\(--sf-border\)/)
+  const done = tokenBlock(styleSource, '.card-progress-segment-done {')
+  assert.match(done, /background:\s*var\(--sf-text\)/)
+  const words = styleSource.match(/(?:^|\n)\s*\.card-progress-words\s*\{([^}]*)\}/s)
+  assert.ok(words)
+  assert.match(words[1], /color:\s*var\(--sf-card-muted\)/)
+})
+
+function questionSnapshot(questions) {
+  const snapshot = foldingSnapshot({ questions })
+  snapshot.ownerNeeds = ownerNeedsFor(snapshot)
+  return snapshot
+}
+
+const THREE_QUESTIONS = [
+  {
+    botId: 'factory-lead',
+    number: 101,
+    title: 'First invented question',
+    text: 'What should the first answer be?',
+    askCount: 1,
+    issue: 'N-1',
+    since: '2026-01-15T08:50:00Z',
+  },
+  {
+    botId: 'factory-lead',
+    number: 102,
+    title: 'Second invented question',
+    text: 'What should come next?',
+    askCount: 1,
+    issue: 'N-1',
+    since: '2026-01-15T09:10:00Z',
+  },
+  {
+    botId: 'factory-lead',
+    number: 103,
+    title: 'Third invented question',
+    text: 'What about the last one?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  },
+]
+
+test('a waiting question opens read only in the panel and stays tied to its card number', async () => {
+  const panel = await startBoardPanel({
+    snapshot: questionSnapshot(THREE_QUESTIONS),
+  })
+  const card = cardByKey(panel.dom.content, 'N-1')
+  assert.ok(card)
+  const cardButtons = elements(card).filter((node) => node.tagName === 'BUTTON')
+  assert.ok(cardButtons.some((node) => node.textContent === 'Open the card in Orca'))
+  const openQuestionButton = elements(card).find((node) =>
+    hasClass(node, 'question-open-panel'),
+  )
+  assert.ok(openQuestionButton)
+  assert.equal(openQuestionButton.textContent, 'Open the question')
+  openQuestionButton.click()
+  await flush(4)
+  assert.equal(panel.dom.document.activeElement, focusNodeIn(panel.dom.content, 'questions-heading|N-1'))
+  const questionSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /First invented question/)
+  assert.match(questionSection.textContent, /What should the first answer be\?/)
+  assert.match(questionSection.textContent, /and 2 more/)
+  assert.match(questionSection.textContent, /Answering happens in Orca\./)
+  assert.match(detailsText(panel.dom.content), /N-1/)
+  assert.deepEqual(
+    elements(questionSection)
+      .filter((node) => node.tagName === 'BUTTON')
+      .map((node) => node.textContent),
+    ['Open the card in Orca'],
+    'there are no answer controls',
+  )
+  assert.equal(
+    elements(questionSection).some(
+      (node) => node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT',
+    ),
+    false,
+  )
+  assert.equal(
+    panel.requests.some((item) => item.method === 'card.open' || item.method === 'approve.run'),
+    false,
+  )
+
+  panel.handlers['status.changed'](okPayload(questionSnapshot(THREE_QUESTIONS.slice(1))))
+  await flush(4)
+  const afterQuestionSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(afterQuestionSection)
+  assert.match(afterQuestionSection.textContent, /This question is no longer waiting\./)
+  assert.doesNotMatch(afterQuestionSection.textContent, /What should come next\?/)
+})
+
+test('an open question says it could not be read when the question list is unreadable or unsupported', async () => {
+  const panel = await startBoardPanel({
+    snapshot: questionSnapshot(THREE_QUESTIONS),
+  })
+  const openQuestionButton = elements(cardByKey(panel.dom.content, 'N-1')).find((node) =>
+    hasClass(node, 'question-open-panel'),
+  )
+  assert.ok(openQuestionButton)
+  openQuestionButton.click()
+  await flush(4)
+
+  const unreadable = questionSnapshot(THREE_QUESTIONS)
+  unreadable.questions = null
+  unreadable.ownerNeeds = ownerNeedsFor(unreadable)
+  panel.handlers['status.changed'](okPayload(unreadable))
+  await flush(4)
+  let questionSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /could not be read/)
+  assert.doesNotMatch(questionSection.textContent, /no longer waiting/)
+  assert.doesNotMatch(questionSection.textContent, /What should the first answer be\?/)
+
+  panel.handlers['status.changed'](okPayload(questionSnapshot(THREE_QUESTIONS)))
+  await flush(4)
+  questionSection = elements(panel.dom.content).find((node) => hasClass(node, 'details-questions'))
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /What should the first answer be\?/)
+
+  const unsupported = questionSnapshot(THREE_QUESTIONS)
+  unsupported.features = []
+  unsupported.ownerNeeds = ownerNeedsFor(unsupported)
+  panel.handlers['status.changed'](okPayload(unsupported))
+  await flush(4)
+  questionSection = elements(panel.dom.content).find((node) => hasClass(node, 'details-questions'))
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /could not be read/)
+  assert.doesNotMatch(questionSection.textContent, /no longer waiting/)
+})
+
+test('the five new demo states draw their finished picture on load without a worker', async () => {
+  async function demo(state, extra = '') {
+    const panel = await startPanel({
+      noOrca: true,
+      location: {
+        protocol: 'https:',
+        search: `?demo=1&surface=editor&width=1280&state=${state}${extra}`,
+      },
+    })
+    await flush(4)
+    return panel
+  }
+
+  const folded = await demo('board-folded')
+  const foldedColumn = boardColumnByKey(folded.dom.content, 'building')
+  assert.ok(foldedColumn)
+  assert.equal(foldButtonFor(folded.dom.content, 'building').getAttribute('aria-expanded'), 'false')
+  assert.match(foldedColumn.textContent, /Building/)
+  assert.ok(Number(elements(foldedColumn).find((node) => hasClass(node, 'count-badge')).textContent) > 0)
+  assert.equal(elements(foldedColumn).some((node) => hasClass(node, 'card')), false)
+
+  const drag = await demo('board-drag')
+  const draggedCard = cardByKey(drag.dom.content, 'ZZ-102')
+  assert.ok(draggedCard)
+  assert.equal(hasClass(draggedCard, 'card-dragging'), true)
+  assert.match(draggedCard.textContent, /Picked up/)
+  const marked = boardColumns(drag.dom.content).filter((column) =>
+    hasClass(column, 'board-column-drop-ready'),
+  )
+  assert.equal(marked.length, 1)
+  assert.equal(marked[0].getAttribute('data-column'), 'merging')
+  assert.match(marked[0].textContent, /Drop here to approve/)
+
+  const move = await demo('board-move')
+  const moveButton = elements(move.dom.content).find((node) =>
+    hasClass(node, 'demo-board-move-button'),
+  )
+  assert.ok(moveButton)
+  assert.equal(moveButton.getAttribute('data-demo-only'), 'true')
+  assert.ok(cardByKey(boardColumnByKey(move.dom.content, 'needs-you'), 'ZZ-102'))
+  moveButton.click()
+  await flush(4)
+  assert.equal(
+    elements(move.dom.content).some((node) => hasClass(node, 'demo-board-move-button')),
+    false,
+  )
+  assert.ok(cardByKey(boardColumnByKey(move.dom.content, 'merging'), 'ZZ-102'))
+  const movedCard = cardByKey(move.dom.content, 'ZZ-102')
+  assert.equal(hasClass(movedCard, 'card-moved'), true)
+  assert.notEqual(movedCard.style.getPropertyValue('--sf-move-from-x'), '')
+  assert.notEqual(movedCard.style.getPropertyValue('--sf-move-from-y'), '')
+
+  const failed = await demo('approve-failed')
+  assert.ok(cardByKey(boardColumnByKey(failed.dom.content, 'needs-you'), 'ZZ-102'))
+  const failedMessage = elements(cardByKey(failed.dom.content, 'ZZ-102')).find((node) =>
+    hasClass(node, 'board-move-message'),
+  )
+  assert.ok(failedMessage)
+  assert.equal(failedMessage.getAttribute('role'), 'status')
+  assert.match(failedMessage.textContent, /No clear answer\. Check the pull request/)
+
+  const question = await demo('question-open')
+  const questionSection = elements(question.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /Should the total include tax\?/)
+  assert.match(questionSection.textContent, /and 2 more/)
+  assert.match(questionSection.textContent, /Answering happens in Orca\./)
+  assert.deepEqual(
+    elements(questionSection)
+      .filter((node) => node.tagName === 'BUTTON')
+      .map((node) => node.textContent),
+    ['Open the card in Orca'],
+  )
+  assert.equal(question.dom.document.activeElement, focusNodeIn(question.dom.content, 'questions-heading|ZZ-106'))
+})
+
+test('the board move list is one small entry that a second move can extend without changing drag code', async () => {
+  const panel = await startBoardPanel()
+  const moves = panel.window.__boardTest.getBoardMoves()
+  assert.equal(moves.length, 1)
+  assert.equal(moves[0].id, 'approve')
+  assert.equal(moves[0].from, 'needs-you')
+  assert.equal(moves[0].to, 'merging')
+  assert.equal(moves[0].label, 'Move to Merging')
+  assert.equal(moves[0].dropWords, 'Drop here to approve')
+  const calls = []
+  panel.window.__boardTest.pushMove({
+    id: 'start',
+    from: 'planning',
+    to: 'building',
+    label: 'Move to Building',
+    dropWords: 'Drop here to start',
+    can: () => true,
+    start: (key) => calls.push(key),
+  })
+  const custom = panel.window.__boardTest.getMoves({ key: 'P-1' }, 'planning')
+  assert.equal(custom.length, 1)
+  assert.equal(custom[0].id, 'start')
+  assert.equal(
+    panel.window.__boardTest.getMoves({ key: 'AA-1', repository: 'alpha' }, 'needs-you').length,
+    1,
+  )
+  panel.window.__boardTest.startMove(custom[0], { key: 'P-1' })
+  assert.deepEqual(calls, ['P-1'])
+})
+
+test('the move button works by keyboard and in the narrow side panel list where dragging is off', async () => {
+  const keyboard = await startBoardPanel()
+  const handle = moveHandleFor(keyboard.dom.content, 'AA-1')
+  passEventThroughNodeThenWindow(handle, keyboard.windowListeners, {
+    type: 'keydown',
+    key: 'Enter',
+  })
+  await flush(5)
+  assert.ok(approveConfirmIn(keyboard.dom.content))
+  assert.equal(keyboard.approveRequests.length, 0)
+
+  const narrow = await startBoardPanel({ surface: 'panel' })
+  resizePanelWidth(narrow, 700)
+  await flush(4)
+  assert.ok(boardIn(narrow.dom.content))
+  resizePanelWidth(narrow, 400)
+  await flush(3)
+  assert.equal(elements(narrow.dom.content).some((node) => hasClass(node, 'board')), false)
+  const listHandle = moveHandleFor(narrow.dom.content, 'AA-1')
+  assert.ok(listHandle, 'the narrow list has the move button')
+  listHandle.dispatchEvent(
+    'pointerdown',
+    pointerEvent('pointerdown', { clientX: 10, clientY: 10 }),
+  )
+  listHandle.dispatchEvent(
+    'pointermove',
+    pointerEvent('pointermove', { clientX: 24, clientY: 14 }),
+  )
+  assert.equal(narrow.window.__boardTest.getDrag(), null, 'the list does not start a drag')
+  listHandle.click()
+  await flush(5)
+  assert.ok(approveConfirmIn(narrow.dom.content))
+})
+
+test('the board changes write no browser storage and keep the width and motion guards', async () => {
+  assert.doesNotMatch(scriptSource, /localStorage|sessionStorage|document\.cookie/)
+  assert.doesNotMatch(scriptSource, /clientWidth|window\.innerWidth|matchMedia/)
+  const panel = await startBoardPanel()
+  moveHandleFor(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+function twoApproveSnapshot() {
+  const snapshot = approveSnapshot()
+  snapshot.claims.push(
+    claim({
+      issue: 'BB-2',
+      title: 'A second invented ticket',
+      repository: 'alpha',
+      stage: 'awaiting-approval',
+      status: 'needs-you-approve-merge',
+      needsOwner: true,
+      ownerAction: 'Approve the merge',
+      review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      pr: {
+        number: 43,
+        url: 'https://github.com/example-org/alpha/pull/43',
+        state: 'open',
+        checks: 'passing',
+      },
+    }),
+  )
+  return snapshot
+}
+
+test('an unchanged status update keeps the ready board read, focus and later tickets while refreshing', async () => {
+  const pendingLocal = deferred()
+  const pendingRemote = deferred()
+  let localCalls = 0
+  let remoteCalls = 0
+  const panel = await startBoardPanel({
+    snapshot: twoApproveSnapshot(),
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls <= 2) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      if (args.issue === 'AA-1') return pendingLocal.promise
+      return sampleReviewAnswer(args.issue, { prNumber: 43 })
+    },
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls <= 2) return approveRemoteAnswer(args.issue)
+      if (args.issue === 'AA-1') return pendingRemote.promise
+      return approveRemoteAnswer(args.issue)
+    },
+  })
+  const first = moveHandleFor(panel.dom.content, 'AA-1')
+  const second = moveHandleFor(panel.dom.content, 'BB-2')
+  assert.ok(first)
+  assert.ok(second)
+  first.focus()
+  assert.equal(panel.dom.document.activeElement, first)
+
+  panel.handlers['status.changed'](okPayload(twoApproveSnapshot()))
+  await flush(3)
+  const firstDuring = moveHandleFor(panel.dom.content, 'AA-1')
+  const secondDuring = moveHandleFor(panel.dom.content, 'BB-2')
+  assert.ok(firstDuring, 'the ready handle stays while its refresh read is pending')
+  assert.ok(secondDuring, 'a later ticket is not reset while it waits in the queue')
+  assert.equal(panel.dom.document.activeElement, firstDuring, 'focus stays on Move to Merging')
+  assert.equal(localCalls, 3, 'only the first refresh read started')
+
+  pendingLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  pendingRemote.resolve(approveRemoteAnswer('AA-1'))
+  await flush(8)
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'))
+  assert.ok(moveHandleFor(panel.dom.content, 'BB-2'))
+  assert.equal(localCalls, 4, 'the second refresh read then runs once')
+  assert.equal(remoteCalls, 4)
+})
+
+test('a drag released during an unchanged refresh opens the confirmation without a stale message', async () => {
+  const pendingLocal = deferred()
+  const pendingRemote = deferred()
+  let localCalls = 0
+  let remoteCalls = 0
+  const panel = await startBoardPanel({
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return pendingLocal.promise
+    },
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+      return pendingRemote.promise
+    },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(panel.window.__boardTest.getDrag(), 'the drag stays active while refreshing')
+  const current = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(current)
+  current.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  pendingLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  pendingRemote.resolve(approveRemoteAnswer('AA-1'))
+  await flush(8)
+  assert.ok(approveConfirmIn(panel.dom.content), 'the confirmation opens after the drop')
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'board-move-message')),
+    false,
+    'no stale details message is left on the card',
+  )
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('leaving Approve several queues board reads again and brings the move handles back', async () => {
+  const panel = await startBoardPanel({ snapshot: twoApproveSnapshot() })
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'))
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry)
+  entry.click()
+  await flush(6)
+  const back = elements(panel.dom.content).find((node) => hasClass(node, 'batch-back'))
+  assert.ok(back)
+  back.click()
+  await flush(8)
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'), 'the handle returns after leaving Approve several')
+  assert.ok(moveHandleFor(panel.dom.content, 'BB-2'))
+})
+
+test('opening the last approval result from a ticket clears a pending move intent', async () => {
+  const pending = deferred()
+  let localCalls = 0
+  const appendScript =
+    BOARD_TEST_SCRIPT +
+    '\nwindow.__batchOfferTest = {' +
+    '  show: function () {' +
+    '    batchLastConfirmationId = \'conf-offer-1\';' +
+    '    batchShownId = \'conf-offer-1\';' +
+    '    batchLastRecord = { state: \'done\', confirmationId: \'conf-offer-1\', running: false, total: 0, done: 0, entries: [] };' +
+    '    batchFlow = \'result\';' +
+    '    batchOpen = false;' +
+    '    batchLastLost = false;' +
+    '    renderCurrentSnapshot();' +
+    '  },' +
+    '  getOpenQuestion: function () { return openQuestion; },' +
+    '};\n'
+  const panel = await startBoardPanel({
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return pending.promise
+    },
+    appendScript,
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  handle.click()
+  await flush(5)
+  assert.ok(panel.window.__boardTest.getIntent(), 'the move intent waits for the fresh detail reads')
+  panel.window.__batchOfferTest.show()
+  const open = elements(panel.dom.content).find((node) => hasClass(node, 'batch-offer-open'))
+  assert.ok(open)
+  open.click()
+  await flush(5)
+  assert.equal(
+    panel.window.__boardTest.getIntent(),
+    null,
+    'the pending move intent does not survive opening the last approval result',
+  )
+  assert.equal(panel.window.__batchOfferTest.getOpenQuestion(), null)
+})
+
+test('an old board read finishing does not clear the active Approve several read', async () => {
+  function reader() {
+    const calls = {}
+    function next(issue) {
+      if (!calls[issue]) calls[issue] = []
+      const entry = deferred()
+      calls[issue].push(entry)
+      return entry.promise
+    }
+    return { calls, next }
+  }
+  const readerState = reader()
+  const appendScript =
+    BOARD_TEST_SCRIPT +
+    '\nwindow.__batchTest = { pump: batchPumpReads, active: function () { return batchReadActive; } };\n'
+  const panel = await startBoardPanel({
+    snapshot: twoApproveSnapshot(),
+    reviewRead: (args) => readerState.next(args.issue),
+    appendScript,
+  })
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'AA-1').length, 1)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length, 0)
+
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry)
+  entry.click()
+  await flush(5)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'AA-1').length, 2)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length, 0)
+  assert.equal(panel.window.__batchTest.active(), 'AA-1')
+
+  readerState.calls['AA-1'][0].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  await flush(5)
+  assert.equal(
+    panel.window.__batchTest.active(),
+    'AA-1',
+    'the replaced board read does not clear the new active read',
+  )
+  panel.window.__batchTest.pump()
+  await flush(3)
+  assert.equal(
+    panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length,
+    0,
+    'the next read waits for the active read',
+  )
+
+  readerState.calls['AA-1'][1].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  await flush(6)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length, 1)
+  readerState.calls['BB-2'][0].resolve(sampleReviewAnswer('BB-2', { prNumber: 43 }))
+  await flush(6)
+})
+
+test('Escape cancels a drag and suppresses the click the browser sends on release', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  handle.click()
+  await flush(4)
+  assert.equal(detailsIn(panel.dom.content), undefined, 'the release click opens nothing')
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 0)
+  handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content), 'only the next click is suppressed')
+})
+
+test('the real board drop ignores the dragged card and its handle returned by elementFromPoint', async () => {
+  function placeColumnRect(column, rect) {
+    column.getBoundingClientRect = () => ({
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.right - rect.left,
+      height: rect.bottom - rect.top,
+    })
+  }
+
+  for (const source of ['card', 'handle']) {
+    const panel = await startBoardPanel()
+    const card = cardByKey(panel.dom.content, 'AA-1')
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(card)
+    assert.ok(handle)
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'needs-you'), {
+      left: 0,
+      right: 100,
+      top: 0,
+      bottom: 200,
+    })
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'merging'), {
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 200,
+    })
+    panel.dom.document.elementFromPoint = () => (source === 'card' ? card : handle)
+
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 210, clientY: 50 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 250, clientY: 100 }))
+    const marked = boardColumns(panel.dom.content).filter((column) =>
+      hasClass(column, 'board-column-drop-ready'),
+    )
+    assert.equal(marked.length, 1, `${source}: one column is marked`)
+    assert.equal(marked[0].getAttribute('data-column'), 'merging', `${source}: Merging is marked`)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 250, clientY: 100 }))
+    await flush(4)
+    assert.ok(
+      approveConfirmIn(panel.dom.content),
+      `${source}: releasing over Merging opens the confirmation`,
+    )
+    assert.equal(panel.approveRequests.length, 0)
+  }
+
+  for (const source of ['card', 'handle']) {
+    const panel = await startBoardPanel()
+    const card = cardByKey(panel.dom.content, 'AA-1')
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(card)
+    assert.ok(handle)
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'merging'), {
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 200,
+    })
+    panel.dom.document.elementFromPoint = () => (source === 'card' ? card : handle)
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 500, clientY: 500 }))
+    const marked = boardColumns(panel.dom.content).filter((column) =>
+      hasClass(column, 'board-column-drop-ready'),
+    )
+    assert.equal(marked.length, 0, `${source}: no column is marked over no column`)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 500, clientY: 500 }))
+    await flush(4)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${source}: nothing opens over no column`)
+    assert.equal(detailsIn(panel.dom.content), undefined)
+    assert.equal(panel.approveRequests.length, 0)
+  }
+
+  const draggingRule = styleSource.match(/\.card\.card-dragging\s*\{([^}]*)\}/s)
+  assert.ok(draggingRule)
+  assert.match(draggingRule[1], /pointer-events:\s*none/)
+})
+
+test('a drop over the header or outside the board does not fall back to column rectangles', async () => {
+  function placeColumnRect(column, rect) {
+    column.getBoundingClientRect = () => ({
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.right - rect.left,
+      height: rect.bottom - rect.top,
+    })
+  }
+
+  for (const scenario of ['header', 'outside']) {
+    const panel = await startBoardPanel()
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle)
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'merging'), {
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 200,
+    })
+    panel.dom.document.elementFromPoint = () => (scenario === 'header' ? panel.dom.header : null)
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 210, clientY: 50 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 250, clientY: 100 }))
+    const marked = boardColumns(panel.dom.content).filter((column) =>
+      hasClass(column, 'board-column-drop-ready'),
+    )
+    assert.equal(marked.length, 0, `${scenario}: no column is marked`)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 250, clientY: 100 }))
+    await flush(4)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${scenario}: nothing opens`)
+    assert.equal(detailsIn(panel.dom.content), undefined, `${scenario}: the ticket does not open`)
+    assert.equal(panel.approveRequests.length, 0, `${scenario}: nothing is sent`)
+  }
+
+  const fallback = await startBoardPanel()
+  const handle = moveHandleFor(fallback.dom.content, 'AA-1')
+  assert.ok(handle)
+  assert.equal(typeof fallback.dom.document.elementFromPoint, 'undefined')
+  placeColumnRect(boardColumnByKey(fallback.dom.content, 'merging'), {
+    left: 200,
+    right: 300,
+    top: 0,
+    bottom: 200,
+  })
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 210, clientY: 50 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 250, clientY: 100 }))
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 250, clientY: 100 }))
+  await flush(4)
+  assert.ok(approveConfirmIn(fallback.dom.content), 'the rectangle fallback still works when elementFromPoint is unavailable')
+  assert.equal(fallback.approveRequests.length, 0)
+})
+
+test('after Escape with no release click the next mouse, Enter and Space presses work first time', async () => {
+  async function cancelledDrag() {
+    const panel = await startBoardPanel()
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    panel.window.__boardTest.setDrop('merging')
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+    assert.ok(panel.window.__boardTest.getDrag())
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+    assert.equal(panel.window.__boardTest.getDrag(), null)
+    return { panel, handle }
+  }
+
+  const mouse = await cancelledDrag()
+  mouse.handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  mouse.handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  mouse.handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(mouse.panel.dom.content), 'a mouse press works the first time')
+  assert.equal(mouse.panel.approveRequests.length, 0)
+
+  const enter = await cancelledDrag()
+  passEventThroughNodeThenWindow(enter.handle, enter.panel.windowListeners, {
+    type: 'keydown',
+    key: 'Enter',
+  })
+  await flush(4)
+  assert.ok(approveConfirmIn(enter.panel.dom.content), 'Enter works the first time')
+  assert.equal(enter.panel.approveRequests.length, 0)
+
+  const space = await cancelledDrag()
+  passEventThroughNodeThenWindow(space.handle, space.panel.windowListeners, {
+    type: 'keydown',
+    key: ' ',
+  })
+  await flush(4)
+  assert.ok(approveConfirmIn(space.panel.dom.content), 'Space works the first time')
+  assert.equal(space.panel.approveRequests.length, 0)
+
+  const keyboardClick = await cancelledDrag()
+  keyboardClick.handle.dispatchEvent('click', {
+    type: 'click',
+    detail: 0,
+    preventDefault() {},
+    stopPropagation() {},
+  })
+  await flush(4)
+  assert.ok(
+    approveConfirmIn(keyboardClick.panel.dom.content),
+    'a keyboard generated click works the first time',
+  )
+  assert.equal(keyboardClick.panel.approveRequests.length, 0)
+})
+
+test('a narrow side panel opened at 320 pixels shows the move button and refreshes it before ten minutes', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({ surface: 'panel', now: () => nowValue })
+  resizePanelWidth(panel, 320)
+  await flush(5)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'board')), false)
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle, 'the narrow list has the move button without ever being wide')
+  assert.ok(panel.reviewRequests.length >= 1)
+  assert.ok(panel.reviewRemoteRequests.length >= 1)
+
+  nowValue += 11 * 60 * 1000
+  const refreshed = okPayload(approveSnapshot())
+  refreshed.readAt = new Date(nowValue).toISOString()
+  refreshed.snapshot.generatedAt = refreshed.readAt
+  refreshed.lastGood = { snapshot: refreshed.snapshot, readAt: refreshed.readAt }
+  panel.handlers['status.changed'](refreshed)
+  await flush(8)
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'), 'the list refresh keeps the handle fresh')
+})
+
+test('the board makes no detail or GitHub reads while approving is switched off or unsupported', async () => {
+  const off = await startBoardPanel({ snapshot: approveSnapshot({ actions: { approve: false } }) })
+  await flush(4)
+  assert.equal(off.reviewRequests.length, 0)
+  assert.equal(off.reviewRemoteRequests.length, 0)
+  assert.equal(moveHandleFor(off.dom.content, 'AA-1'), null)
+
+  const featureSets = [
+    ['ticket-detail', 'ticket-detail-remote'],
+    ['ticket-detail', 'owner-approve'],
+    ['ticket-detail-remote', 'owner-approve'],
+  ]
+  for (const features of featureSets) {
+    const unsupported = await startBoardPanel({
+      snapshot: approveSnapshot({ features }),
+    })
+    await flush(4)
+    assert.equal(unsupported.reviewRequests.length, 0, features.join('+'))
+    assert.equal(unsupported.reviewRemoteRequests.length, 0, features.join('+'))
+    assert.equal(moveHandleFor(unsupported.dom.content, 'AA-1'), null)
+  }
+
+  const on = await startBoardPanel()
+  assert.equal(on.reviewRequests.length, 1, 'one local read for one waiting ticket')
+  assert.equal(on.reviewRemoteRequests.length, 1, 'one remote read for one waiting ticket')
+})
+
+test('a folded Needs you stays folded when the repository filter changes and changes back', async () => {
+  const snapshot = foldingSnapshot({
+    claims: [
+      claim({
+        issue: 'N-1',
+        title: 'An alpha needs you ticket',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+      claim({
+        issue: 'N-2',
+        title: 'A beta needs you ticket',
+        repository: 'beta',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+      claim({ issue: 'B-1', title: 'A building ticket', repository: 'alpha', stage: 'dev', status: 'working' }),
+    ],
+  })
+  const panel = await startBoardPanel({ snapshot })
+  foldButtonFor(panel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'false')
+
+  panel.dom.select.value = 'beta'
+  panel.dom.select.dispatchEvent('change')
+  await flush(3)
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'false')
+  panel.dom.select.value = ''
+  panel.dom.select.dispatchEvent('change')
+  await flush(3)
+  assert.equal(
+    foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same tickets do not reopen the column',
+  )
+
+  const withNew = foldingSnapshot({
+    claims: [
+      ...snapshot.claims,
+      claim({
+        issue: 'N-3',
+        title: 'A new needs you ticket',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+    ],
+  })
+  panel.handlers['status.changed'](okPayload(withNew))
+  await flush(4)
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'true')
+})
+
+test('a kept ready read is dropped for a changed ticket, a changed read answer or an old read', async () => {
+  let localCalls = 0
+  let remoteCalls = 0
+  const pendingLocal = deferred()
+  const pendingRemote = deferred()
+  const panel = await startBoardPanel({
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return pendingLocal.promise
+    },
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+      return pendingRemote.promise
+    },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  const changed = approveSnapshot()
+  changed.claims[0].title = 'The ticket changed its title'
+  panel.handlers['status.changed'](okPayload(changed))
+  await flush(3)
+  assert.equal(moveHandleFor(panel.dom.content, 'AA-1'), null, 'the old ready read is not used for a changed ticket')
+  pendingLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  pendingRemote.resolve(approveRemoteAnswer('AA-1'))
+  await flush(5)
+
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let ageLocal = 0
+  let ageRemote = 0
+  const ageLocalPending = deferred()
+  const ageRemotePending = deferred()
+  const agePanel = await startBoardPanel({
+    now: () => nowValue,
+    reviewRead: (args) => {
+      ageLocal += 1
+      if (ageLocal === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return ageLocalPending.promise
+    },
+    reviewRemoteRead: (args) => {
+      ageRemote += 1
+      if (ageRemote === 1) return approveRemoteAnswer(args.issue)
+      return ageRemotePending.promise
+    },
+  })
+  assert.ok(moveHandleFor(agePanel.dom.content, 'AA-1'))
+  nowValue += 11 * 60 * 1000
+  agePanel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.equal(
+    moveHandleFor(agePanel.dom.content, 'AA-1'),
+    null,
+    'the kept read is too old to keep the button during a refresh',
+  )
+  ageLocalPending.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  ageRemotePending.resolve(approveRemoteAnswer('AA-1'))
+  await flush(5)
+
+  let noLocal = 0
+  let noRemote = 0
+  const noLocalPending = deferred()
+  const noRemotePending = deferred()
+  const noPanel = await startBoardPanel({
+    reviewRead: (args) => {
+      noLocal += 1
+      if (noLocal === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return noLocalPending.promise
+    },
+    reviewRemoteRead: (args) => {
+      noRemote += 1
+      if (noRemote === 1) return approveRemoteAnswer(args.issue)
+      return noRemotePending.promise
+    },
+  })
+  assert.ok(moveHandleFor(noPanel.dom.content, 'AA-1'))
+  noPanel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(moveHandleFor(noPanel.dom.content, 'AA-1'), 'the ready handle stays while the refresh read is pending')
+  noLocalPending.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  noRemotePending.resolve(
+    approveRemoteAnswer('AA-1', {
+      approval: { ready: false, reason: 'checks are failing', headMatches: true },
+    }),
+  )
+  await flush(6)
+  assert.equal(
+    moveHandleFor(noPanel.dom.content, 'AA-1'),
+    null,
+    'a refresh read that now says no removes the button',
+  )
+})
+
+test('a board read replaced by an opened ticket waits for it and never replaces it', async () => {
+  const snapshot = twoApproveSnapshot()
+  snapshot.claims.push(
+    claim({
+      issue: 'X-1',
+      title: 'A third read still running',
+      repository: 'alpha',
+      stage: 'dev',
+      status: 'working',
+    }),
+    claim({
+      issue: 'T-1',
+      title: 'A ticket opened while waiting',
+      repository: 'alpha',
+      stage: 'dev',
+      status: 'working',
+    }),
+  )
+  function createLane() {
+    let active = null
+    let waiting = null
+    const calls = []
+    function makeEntry(key) {
+      let resolve
+      const promise = new Promise((done) => {
+        resolve = done
+      })
+      return { key, resolve, promise }
+    }
+    function schedule(key) {
+      calls.push(key)
+      if (active && active.key === key) return active.promise
+      if (active) {
+        if (waiting && waiting.key === key) return waiting.promise
+        if (waiting) {
+          const superseded = waiting
+          waiting = null
+          superseded.resolve({ state: 'busy', issue: superseded.key })
+        }
+        waiting = makeEntry(key)
+        return waiting.promise
+      }
+      active = makeEntry(key)
+      return active.promise
+    }
+    function finish(key, answer) {
+      assert.ok(active && active.key === key, `the lane is running ${key}, not ${active && active.key}`)
+      const done = active
+      active = waiting
+      waiting = null
+      done.resolve(answer)
+    }
+    return {
+      schedule,
+      finish,
+      calls,
+      activeKey: () => (active ? active.key : null),
+      waitingKey: () => (waiting ? waiting.key : null),
+    }
+  }
+
+  const lane = createLane()
+  const panel = await startBoardPanel({
+    snapshot,
+    reviewRead: (args) => lane.schedule(args.issue),
+    reviewRemoteRead: (args) => approveRemoteAnswer(args.issue),
+  })
+  assert.equal(lane.activeKey(), 'AA-1', 'the first board read is running')
+
+  titleButtonIn(panel.dom.content, 'X-1').click()
+  await flush(3)
+  assert.equal(lane.activeKey(), 'AA-1')
+  assert.equal(lane.waitingKey(), 'X-1', 'the opened ticket waits behind the running read')
+
+  lane.finish('AA-1', sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  await flush(6)
+  assert.equal(lane.activeKey(), 'X-1', 'the opened ticket read starts next')
+  assert.equal(
+    lane.waitingKey(),
+    null,
+    'the next board read waits in the panel while the opened ticket is reading',
+  )
+
+  buttonByText(panel.dom.content, 'Close').click()
+  await flush(5)
+  assert.equal(lane.activeKey(), 'X-1', 'the third read is still running')
+  assert.equal(lane.waitingKey(), 'BB-2', 'the next board read waits behind it')
+
+  titleButtonIn(panel.dom.content, 'T-1').click()
+  await flush(4)
+  assert.equal(lane.activeKey(), 'X-1')
+  assert.equal(
+    lane.waitingKey(),
+    'T-1',
+    'the opened ticket keeps its place instead of being replaced by the board retry',
+  )
+  assert.equal(
+    lane.calls.filter((issue) => issue === 'BB-2').length,
+    1,
+    'the board read does not retry while the opened ticket is waiting',
+  )
+
+  lane.finish('X-1', sampleReviewAnswer('X-1'))
+  await flush(4)
+  assert.equal(lane.activeKey(), 'T-1')
+  lane.finish('T-1', sampleReviewAnswer('T-1'))
+  await flush(8)
+  assert.doesNotMatch(
+    reviewSectionText(panel.dom.content),
+    /could not be read/,
+    'the opened ticket review is not shown as failed',
+  )
+  assert.equal(lane.activeKey(), 'BB-2', 'the board read retries after the opened ticket finishes')
+  assert.equal(lane.calls.filter((issue) => issue === 'BB-2').length, 2)
+  lane.finish('BB-2', sampleReviewAnswer('BB-2', { prNumber: 43 }))
+  await flush(6)
+})
+
+test('a changed ticket title ends an active drag with a plain message and sends nothing', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  const changed = approveSnapshot()
+  changed.claims[0].title = 'A changed invented ticket'
+  panel.handlers['status.changed'](okPayload(changed))
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  const message = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'board-move-message'),
+  )
+  assert.ok(message)
+  assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('table: a board move from the closed panel opens the ticket, reads once and opens one confirmation', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const panel = await startBoardPanel()
+    assert.equal(detailsIn(panel.dom.content), undefined, `${action}: the panel starts closed`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket panel opens`)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: one fresh local read`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: one fresh remote read`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    const facts = elements(approveConfirmIn(panel.dom.content)).find((node) =>
+      hasClass(node, 'approve-confirm-facts'),
+    )
+    assert.match(facts.textContent, new RegExp(HEAD.slice(0, 12)), `${action}: the commit is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move on the open ticket reads again and opens one confirmation for the same commit', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const panel = await startBoardPanel()
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket is open`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read again`)
+    assert.equal(
+      panel.reviewRemoteRequests.length,
+      remoteBefore + 1,
+      `${action}: remote details read again`,
+    )
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    const facts = elements(approveConfirmIn(panel.dom.content)).find((node) =>
+      hasClass(node, 'approve-confirm-facts'),
+    )
+    assert.match(facts.textContent, new RegExp(HEAD.slice(0, 12)), `${action}: the commit is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move while another ticket is open selects this ticket, reads it and opens one confirmation', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const panel = await startBoardPanel({ snapshot: twoApproveSnapshot() })
+    await flush(10)
+    titleButtonIn(panel.dom.content, 'BB-2').click()
+    await flush(4)
+    assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'BB-2')
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action, 'AA-1')
+    await flush(8)
+    assert.equal(
+      detailsIn(panel.dom.content).getAttribute('data-ticket'),
+      'AA-1',
+      `${action}: the moved ticket is selected`,
+    )
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read once`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: remote details read once`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    const facts = elements(approveConfirmIn(panel.dom.content)).find((node) =>
+      hasClass(node, 'approve-confirm-facts'),
+    )
+    assert.match(facts.textContent, new RegExp(HEAD.slice(0, 12)), `${action}: the commit is shown`)
+    assert.match(facts.textContent, /AA-1/, `${action}: the moved ticket is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move while the open ticket is still reading reads again and ignores the old answer', async () => {
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const localAnswers = []
+    const remoteAnswers = []
+    let localCalls = 0
+    let remoteCalls = 0
+    const panel = await startBoardPanel({
+      reviewRead: (args) => {
+        localCalls += 1
+        if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+        const pending = deferred()
+        localAnswers.push(pending)
+        return pending.promise
+      },
+      reviewRemoteRead: (args) => {
+        remoteCalls += 1
+        if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+        const pending = deferred()
+        remoteAnswers.push(pending)
+        return pending.promise
+      },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    assert.equal(localAnswers.length, 1, `${action}: the open ticket is reading locally`)
+    assert.equal(remoteAnswers.length, 1, `${action}: the open ticket is reading remotely`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: not opened while reading`)
+    await startBoardMoveBy(panel, action)
+    await flush(4)
+    assert.equal(localAnswers.length, 2, `${action}: starting the move reads locally again`)
+    assert.equal(remoteAnswers.length, 2, `${action}: starting the move reads remotely again`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: still waiting for fresh reads`)
+
+    localAnswers[0].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+    remoteAnswers[0].resolve(approveRemoteAnswer('AA-1'))
+    await flush(5)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: the old local answer opens nothing`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: the old answer sends nothing`)
+
+    localAnswers[1].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+    remoteAnswers[1].resolve(approveRemoteAnswer('AA-1'))
+    await flush(6)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: the fresh reads open one confirmation`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move after a failed read reads again and either opens once or shows one reason with Read again', async () => {
+  const FAIL_REASON = 'The pull request could not be read. Read the details again.'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    for (const freshOk of [true, false]) {
+      let remoteMode = 'board'
+      const panel = await startBoardPanel({
+        reviewRead: (args) => sampleReviewAnswer(args.issue, { prNumber: 42 }),
+        reviewRemoteRead: (args) => {
+          if (remoteMode === 'ok') return approveRemoteAnswer(args.issue)
+          if (remoteMode === 'failed') return { state: 'failed', issue: args.issue }
+          return approveRemoteAnswer(args.issue)
+        },
+      })
+      remoteMode = 'failed'
+      titleButtonIn(panel.dom.content, 'AA-1').click()
+      await flush(4)
+      assert.equal(
+        approveReasonIn(panel.dom.content).textContent,
+        FAIL_REASON,
+        `${action} ${freshOk}: the failed read is shown`,
+      )
+      assert.ok(approveReadAgainIn(panel.dom.content), `${action} ${freshOk}: Read again is offered`)
+
+      remoteMode = freshOk ? 'ok' : 'failed'
+      const localBefore = panel.reviewRequests.length
+      const remoteBefore = panel.reviewRemoteRequests.length
+      await startBoardMoveBy(panel, action)
+      await flush(8)
+      assert.equal(panel.reviewRequests.length, localBefore + 1, `${action} ${freshOk}: local read again`)
+      assert.equal(
+        panel.reviewRemoteRequests.length,
+        remoteBefore + 1,
+        `${action} ${freshOk}: remote read again`,
+      )
+      assert.equal(panel.approveRequests.length, 0, `${action} ${freshOk}: nothing is sent`)
+      if (freshOk) {
+        assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: fresh reads open one confirmation`)
+        assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no error message is left`)
+      } else {
+        assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: failed fresh reads open nothing`)
+        const section = approveSectionIn(panel.dom.content)
+        assert.equal(
+          liveText(section).split(FAIL_REASON).length - 1,
+          1,
+          `${action}: the reason is shown once`,
+        )
+        assert.ok(approveReadAgainIn(panel.dom.content), `${action}: Read again is offered`)
+        assert.equal(approveMessageIn(panel.dom.content).textContent, FAIL_REASON)
+        assert.equal(approveReasonIn(panel.dom.content), null, `${action}: no second reason node`)
+        remoteMode = 'ok'
+        approveReadAgainIn(panel.dom.content).click()
+        await flush(6)
+        assert.ok(approveButtonIn(panel.dom.content), `${action}: Read again brings the button back`)
+        assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: Read again opens nothing by itself`)
+        assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old reason clears`)
+      }
+    }
+  }
+})
+
+test('table: a board move while the confirmation is already open keeps one confirmation and re-reads once', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const panel = await startBoardPanel({ now: () => nowValue })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    approveButtonIn(panel.dom.content).click()
+    await flush(2)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: the confirmation starts open`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read again`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: remote details read again`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: still one confirmation`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no error message is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: nothing is sent`)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(5)
+    assert.equal(panel.approveRequests.length, 1, `${action}: one confirm sends once`)
+    assert.deepEqual(panel.approveRequests[0].args, { issue: 'AA-1', head: HEAD }, `${action}: same commit`)
+  }
+})
+
+test('table: a board move while an approval is pending reads nothing again and sends nothing more', async () => {
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const pending = deferred()
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      approveRun: () => pending.promise,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    approveButtonIn(panel.dom.content).click()
+    await flush(2)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(4)
+    assert.equal(panel.approveRequests.length, 1, `${action}: the first confirm starts one approval`)
+    assert.ok(approveSendingIn(panel.dom.content), `${action}: the sending line is shown`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: the one confirmation stays in sending`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(6)
+    assert.equal(panel.reviewRequests.length, localBefore, `${action}: no local read while pending`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore, `${action}: no remote read while pending`)
+    assert.equal(panel.approveRequests.length, 1, `${action}: no second approval request`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: no second confirmation`)
+    assert.ok(approveSendingIn(panel.dom.content), `${action}: the sending line stays`)
+    assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, true, `${action}: Confirm stays disabled`)
+    assert.equal(panel.window.__boardTest.getIntent(), null, `${action}: no new intent waits`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no drop reason replaces sending`)
+  }
+})
+
+test('table: a board move while an answer is shown clears it, reads again and opens one new confirmation', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      approveRun: { state: 'claim-busy', issue: 'AA-1' },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    approveButtonIn(panel.dom.content).click()
+    await flush(2)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(6)
+    assert.equal(panel.approveRequests.length, 1, `${action}: the first approval was sent`)
+    assert.match(
+      approveMessageIn(panel.dom.content).textContent,
+      /The factory is working on this ticket/,
+      `${action}: the answer is shown`,
+    )
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read again`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: remote details read again`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old answer is cleared`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    assert.equal(panel.approveRequests.length, 1, `${action}: opening sends nothing`)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(6)
+    assert.equal(panel.approveRequests.length, 2, `${action}: the new confirmation sends once`)
+    assert.deepEqual(panel.approveRequests[1].args, { issue: 'AA-1', head: HEAD }, `${action}: same commit`)
+  }
+})
+
+test('table: a board move while settings or Approve several is open does nothing', async () => {
+  const cases = ['settings', 'batch-page', 'batch-details']
+  for (const mode of cases) {
+    for (const action of BOARD_MOVE_ACTIONS) {
+      const panel = await startBoardPanel({
+        snapshot: twoApproveSnapshot(),
+        settingsRead: { state: 'ok', actionsEnabled: false, settings: [] },
+      })
+      await flush(10)
+      let handle
+      if (mode === 'settings') {
+        titleButtonIn(panel.dom.content, 'AA-1').click()
+        await flush(4)
+        handle = moveHandleFor(panel.dom.content, 'AA-1')
+        panel.dom.openSettings.click()
+        await flush(4)
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+          `${mode} ${action}: settings page is shown`,
+        )
+      } else if (mode === 'batch-page') {
+        handle = moveHandleFor(panel.dom.content, 'AA-1')
+        const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+        assert.ok(entry, `${mode} ${action}: Approve several entry is present`)
+        entry.click()
+        await flush(10)
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'batch-page')),
+          `${mode} ${action}: Approve several is open`,
+        )
+      } else {
+        const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+        assert.ok(entry, `${mode} ${action}: Approve several entry is present`)
+        entry.click()
+        await flush(10)
+        const batchTitle = elements(panel.dom.content).find((node) =>
+          hasClass(node, 'batch-title-button'),
+        )
+        assert.ok(batchTitle, `${mode} ${action}: a batch ticket title is present`)
+        batchTitle.click()
+        await flush(8)
+        handle = moveHandleFor(panel.dom.content, 'AA-1')
+        assert.ok(detailsIn(panel.dom.content), `${mode} ${action}: ticket details are open from the batch view`)
+      }
+      assert.ok(handle, `${mode} ${action}: the old move handle is available`)
+      const localBefore = panel.reviewRequests.length
+      const remoteBefore = panel.reviewRemoteRequests.length
+      const requestsBefore = panel.approveRequests.length
+      if (action === 'button') {
+        handle.click()
+      } else if (action === 'enter') {
+        passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+          type: 'keydown',
+          key: 'Enter',
+        })
+      } else if (action === 'space') {
+        passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+          type: 'keydown',
+          key: ' ',
+        })
+      } else {
+        panel.window.__boardTest.setDrop('merging')
+        dragPointerTo(
+          handle,
+          { clientX: 10, clientY: 10 },
+          { clientX: 24, clientY: 14 },
+          { clientX: 24, clientY: 14 },
+        )
+      }
+      await flush(6)
+      assert.equal(panel.reviewRequests.length, localBefore, `${mode} ${action}: no local read starts`)
+      assert.equal(panel.reviewRemoteRequests.length, remoteBefore, `${mode} ${action}: no remote read starts`)
+      assert.equal(panel.approveRequests.length, requestsBefore, `${mode} ${action}: nothing is sent`)
+      assert.equal(approveConfirmIn(panel.dom.content), null, `${mode} ${action}: no confirmation opens`)
+      assert.equal(panel.window.__boardTest.getIntent(), null, `${mode} ${action}: no intent waits`)
+      if (mode === 'settings') {
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+          `${mode} ${action}: settings stays open`,
+        )
+      } else if (mode === 'batch-page') {
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'batch-page')),
+          `${mode} ${action}: Approve several stays open`,
+        )
+      } else {
+        assert.ok(detailsIn(panel.dom.content), `${mode} ${action}: the ticket details stay open`)
+      }
+    }
+  }
+})
+
+test('a board move drops the intent once with Read again when the fresh reads disagree', async () => {
+  const HEAD_B = 'b'.repeat(40)
+  const HEAD_C = 'c'.repeat(40)
+  const UPDATED = 'This change was updated. Look at it again before you approve.'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let remoteHead = '0123456789abcdef0123456789abcdef01234567'
+    const panel = await startBoardPanel({
+      reviewRemoteRead: (args) =>
+        approveRemoteAnswer(args.issue, {
+          pullRequest: {
+            number: 42,
+            state: 'open',
+            headSha: remoteHead,
+            headShaShort: remoteHead.slice(0, 12),
+          },
+        }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    remoteHead = HEAD_B
+    panel.handlers['status.changed'](okPayload(approveSnapshot()))
+    await flush(8)
+    remoteHead = HEAD_C
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: nothing opens`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: nothing is sent`)
+    const section = approveSectionIn(panel.dom.content)
+    assert.equal(liveText(section).split(UPDATED).length - 1, 1, `${action}: the reason is shown once`)
+    assert.equal(approveMessageIn(panel.dom.content).textContent, UPDATED, `${action}: the drop reason is shown`)
+    assert.equal(approveReasonIn(panel.dom.content), null, `${action}: no second reason node`)
+    assert.ok(approveReadAgainIn(panel.dom.content), `${action}: Read again is offered`)
+    const localBefore = panel.reviewRequests.length
+    approveReadAgainIn(panel.dom.content).click()
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: Read again reads the details`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: Read again opens nothing by itself`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old reason clears`)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the Approve button is there after reading again`)
+  }
+})
+
+test('a board move drops the intent once with Read again when the fresh reads are too old', async () => {
+  const STALE = 'This data is more than 10 minutes old. Read the details again.'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    let byHand = false
+    let localPending = null
+    let remotePending = null
+    let localCalls = 0
+    let remoteCalls = 0
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      reviewRead: (args) => {
+        localCalls += 1
+        if (byHand || localCalls <= 2) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+        localPending = deferred()
+        return localPending.promise
+      },
+      reviewRemoteRead: (args) => {
+        remoteCalls += 1
+        if (byHand || remoteCalls <= 2) return approveRemoteAnswer(args.issue)
+        remotePending = deferred()
+        return remotePending.promise
+      },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the open ticket starts ready`)
+    await startBoardMoveBy(panel, action)
+    await flush(4)
+    assert.ok(localPending, `${action}: the move starts a fresh local read`)
+    assert.ok(remotePending, `${action}: the move starts a fresh remote read`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: nothing opens while reading`)
+    const firstLocal = localPending
+    const firstRemote = remotePending
+    nowValue += 11 * 60 * 1000
+    byHand = true
+    const refreshed = okPayload(
+      approveSnapshot({ generatedAt: new Date(nowValue).toISOString() }),
+    )
+    refreshed.readAt = new Date(nowValue).toISOString()
+    refreshed.lastGood = { snapshot: refreshed.snapshot, readAt: refreshed.readAt }
+    panel.handlers['status.changed'](refreshed)
+    await flush(4)
+    firstLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+    firstRemote.resolve(approveRemoteAnswer('AA-1'))
+    await flush(8)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: nothing opens for a too old intent`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: nothing is sent`)
+    const section = approveSectionIn(panel.dom.content)
+    assert.equal(liveText(section).split(STALE).length - 1, 1, `${action}: the reason is shown once`)
+    assert.equal(approveMessageIn(panel.dom.content).textContent, STALE, `${action}: the stale reason is shown`)
+    assert.equal(approveReasonIn(panel.dom.content), null, `${action}: no second reason node`)
+    assert.ok(approveReadAgainIn(panel.dom.content), `${action}: Read again is offered`)
+    byHand = true
+    approveReadAgainIn(panel.dom.content).click()
+    await flush(8)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: Read again opens nothing by itself`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old reason clears`)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the Approve button is there after reading again`)
+  }
+})
+
+test('a board move closes an already open confirmation once with Read again when fresh reads now disagree', async () => {
+  const HEAD_B = 'b'.repeat(40)
+  const UPDATED = 'This change was updated. Look at it again before you approve.'
+  let remoteHead = '0123456789abcdef0123456789abcdef01234567'
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({
+    now: () => nowValue,
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: remoteHead,
+          headShaShort: remoteHead.slice(0, 12),
+        },
+      }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  approveButtonIn(panel.dom.content).click()
+  await flush(2)
+  assert.equal(approveConfirmCount(panel.dom.content), 1)
+  remoteHead = HEAD_B
+  await startBoardMoveBy(panel, 'button')
+  await flush(10)
+  assert.equal(approveConfirmIn(panel.dom.content), null, 'the stale confirmation closes')
+  assert.equal(panel.approveRequests.length, 0, 'nothing is sent')
+  const section = approveSectionIn(panel.dom.content)
+  assert.equal(liveText(section).split(UPDATED).length - 1, 1, 'the reason is shown once')
+  assert.ok(approveReadAgainIn(panel.dom.content), 'Read again is offered')
+  nowValue += 1000
+  assert.equal(approveConfirmButtonIn(panel.dom.content), null, 'there is no Confirm to press')
+})
