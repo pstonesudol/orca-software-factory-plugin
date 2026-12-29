@@ -11062,14 +11062,21 @@
 
         function boardDropColumnAt(x, y) {
           var node = null
+          var hasElementFromPoint = !!(
+            document && typeof document.elementFromPoint === 'function'
+          )
+          var hitDraggedCard = false
           try {
-            if (document && typeof document.elementFromPoint === 'function') {
+            if (hasElementFromPoint) {
               node = document.elementFromPoint(x, y)
             }
           } catch (error) {
             node = null
           }
-          if (boardNodeInDraggedCard(node)) node = null
+          if (boardNodeInDraggedCard(node)) {
+            hitDraggedCard = true
+            node = null
+          }
           while (node) {
             if (node.nodeType === 1 && typeof node.getAttribute === 'function') {
               var fromPoint = node.getAttribute('data-column')
@@ -11077,6 +11084,7 @@
             }
             node = node.parentNode
           }
+          if (hasElementFromPoint && !hitDraggedCard) return null
           var columns = []
           boardWalkElements(content || document.documentElement, function (element) {
             if (

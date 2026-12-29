@@ -21937,6 +21937,60 @@ test('the real board drop ignores the dragged card and its handle returned by el
   assert.match(draggingRule[1], /pointer-events:\s*none/)
 })
 
+test('a drop over the header or outside the board does not fall back to column rectangles', async () => {
+  function placeColumnRect(column, rect) {
+    column.getBoundingClientRect = () => ({
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.right - rect.left,
+      height: rect.bottom - rect.top,
+    })
+  }
+
+  for (const scenario of ['header', 'outside']) {
+    const panel = await startBoardPanel()
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle)
+    placeColumnRect(boardColumnByKey(panel.dom.content, 'merging'), {
+      left: 200,
+      right: 300,
+      top: 0,
+      bottom: 200,
+    })
+    panel.dom.document.elementFromPoint = () => (scenario === 'header' ? panel.dom.header : null)
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 210, clientY: 50 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 250, clientY: 100 }))
+    const marked = boardColumns(panel.dom.content).filter((column) =>
+      hasClass(column, 'board-column-drop-ready'),
+    )
+    assert.equal(marked.length, 0, `${scenario}: no column is marked`)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 250, clientY: 100 }))
+    await flush(4)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${scenario}: nothing opens`)
+    assert.equal(detailsIn(panel.dom.content), undefined, `${scenario}: the ticket does not open`)
+    assert.equal(panel.approveRequests.length, 0, `${scenario}: nothing is sent`)
+  }
+
+  const fallback = await startBoardPanel()
+  const handle = moveHandleFor(fallback.dom.content, 'AA-1')
+  assert.ok(handle)
+  assert.equal(typeof fallback.dom.document.elementFromPoint, 'undefined')
+  placeColumnRect(boardColumnByKey(fallback.dom.content, 'merging'), {
+    left: 200,
+    right: 300,
+    top: 0,
+    bottom: 200,
+  })
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 210, clientY: 50 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 250, clientY: 100 }))
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 250, clientY: 100 }))
+  await flush(4)
+  assert.ok(approveConfirmIn(fallback.dom.content), 'the rectangle fallback still works when elementFromPoint is unavailable')
+  assert.equal(fallback.approveRequests.length, 0)
+})
+
 test('after Escape with no release click the next mouse, Enter and Space presses work first time', async () => {
   async function cancelledDrag() {
     const panel = await startBoardPanel()
