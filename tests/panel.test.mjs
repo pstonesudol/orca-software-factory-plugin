@@ -21050,6 +21050,137 @@ test('a changed commit between the board read and panel reads drops the move int
   assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
 })
 
+test('a board move on the open ticket re-reads the details after a new commit by button and drop', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  const HEAD_B = 'b'.repeat(40)
+  for (const action of ['button', 'drop']) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    let head = HEAD_A
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      reviewRemoteRead: (args) =>
+        approveRemoteAnswer(args.issue, {
+          pullRequest: {
+            number: 42,
+            state: 'open',
+            headSha: head,
+            headShaShort: head.slice(0, 12),
+          },
+        }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket panel is open`)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the old commit was ready`)
+
+    head = HEAD_B
+    panel.handlers['status.changed'](okPayload(approveSnapshot()))
+    await flush(8)
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle, `${action}: the refreshed board keeps the move handle`)
+    if (action === 'button') {
+      handle.click()
+    } else {
+      panel.window.__boardTest.setDrop('merging')
+      dragPointerTo(
+        handle,
+        { clientX: 10, clientY: 10 },
+        { clientX: 24, clientY: 14 },
+        { clientX: 24, clientY: 14 },
+      )
+    }
+    await flush(8)
+    const confirm = approveConfirmIn(panel.dom.content)
+    assert.ok(confirm, `${action}: Are you sure? opens for the new commit`)
+    assert.equal(
+      elements(approveSectionIn(panel.dom.content)).filter((node) =>
+        hasClass(node, 'approve-confirm'),
+      ).length,
+      1,
+      `${action}: Are you sure? opens once`,
+    )
+    const facts = elements(confirm).find((node) => hasClass(node, 'approve-confirm-facts'))
+    assert.ok(facts, `${action}: the facts are shown`)
+    assert.match(facts.textContent, new RegExp(HEAD_B.slice(0, 12)), `${action}: the new commit is shown`)
+    assert.doesNotMatch(
+      facts.textContent,
+      new RegExp(HEAD_A.slice(0, 12)),
+      `${action}: the old commit is not shown`,
+    )
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no stale update message`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening the confirmation sends nothing`)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(5)
+    assert.equal(panel.approveRequests.length, 1, `${action}: one confirm sends one request`)
+    assert.deepEqual(
+      panel.approveRequests[0].args,
+      { issue: 'AA-1', head: HEAD_B },
+      `${action}: the new commit is sent`,
+    )
+  }
+})
+
+test('a board move on the open ticket re-reads the details when the ticket becomes ready by button and drop', async () => {
+  const HEAD_A = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of ['button', 'drop']) {
+    let ready = false
+    const panel = await startBoardPanel({
+      reviewRemoteRead: (args) =>
+        approveRemoteAnswer(args.issue, {
+          approval: ready
+            ? { ready: true, reason: null, headMatches: true }
+            : { ready: true, reason: null, headMatches: false },
+        }),
+    })
+    assert.equal(moveHandleFor(panel.dom.content, 'AA-1'), null, `${action}: not ready first`)
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(3)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket panel is open`)
+    assert.equal(
+      approveReasonIn(panel.dom.content).textContent,
+      'This ticket is not ready to approve',
+      `${action}: the panel shows the not ready reason`,
+    )
+
+    ready = true
+    panel.handlers['status.changed'](okPayload(approveSnapshot()))
+    await flush(8)
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle, `${action}: the refreshed board adds the move handle`)
+    if (action === 'button') {
+      handle.click()
+    } else {
+      panel.window.__boardTest.setDrop('merging')
+      dragPointerTo(
+        handle,
+        { clientX: 10, clientY: 10 },
+        { clientX: 24, clientY: 14 },
+        { clientX: 24, clientY: 14 },
+      )
+    }
+    await flush(8)
+    const confirm = approveConfirmIn(panel.dom.content)
+    assert.ok(confirm, `${action}: Are you sure? opens when the fresh reads agree`)
+    assert.equal(
+      elements(approveSectionIn(panel.dom.content)).filter((node) =>
+        hasClass(node, 'approve-confirm'),
+      ).length,
+      1,
+      `${action}: Are you sure? opens once`,
+    )
+    const facts = elements(confirm).find((node) => hasClass(node, 'approve-confirm-facts'))
+    assert.ok(facts, `${action}: the facts are shown`)
+    assert.match(facts.textContent, new RegExp(HEAD_A.slice(0, 12)), `${action}: the commit is shown`)
+    assert.equal(
+      liveText(panel.dom.content).split('This ticket is not ready to approve').length - 1,
+      0,
+      `${action}: the old not ready reason is gone`,
+    )
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening the confirmation sends nothing`)
+  }
+})
+
 test('a failed approval leaves the card in Needs you with the fixed reason and clears on a ticket change', async () => {
   let nowValue = Date.parse('2026-02-01T12:00:00Z')
   const panel = await startBoardPanel({
