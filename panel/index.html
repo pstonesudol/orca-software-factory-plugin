@@ -8818,7 +8818,6 @@
         }
 
         function renderSettingsPage(target, snapshot, freshness) {
-          var changeSending = settingsFlow !== 'idle'
           var now = nowMs()
           var pauseFlags = {
             missingCommand: settingsPauseMissingCommand === true,
@@ -8832,6 +8831,7 @@
             discardSettingsConfirm()
             confirmVisible = false
           }
+          var changeSending = settingsFlow !== 'idle'
           var sendingUnanchored =
             settingsFlow === 'sending' && settingsConfirm && !confirmVisible
           var page = el('div', 'settings-page')

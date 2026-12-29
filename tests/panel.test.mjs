@@ -18429,6 +18429,56 @@ test('a pause confirmation is discarded when its branch is not rendered and cont
   assert.match(endConfirm.textContent, /New tickets and ideas can start again/)
 })
 
+test('an owner pause that arrives while the 1 hour confirmation is open leaves End the pause enabled', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openSettingsPanel({ now: () => nowValue })
+  const pauseSection = () => elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-start')).click()
+  await flush()
+  const confirm = elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm'))
+  assert.ok(confirm)
+  assert.match(confirm.textContent, /No new tickets or ideas start for 1 hour\./)
+  panel.handlers['status.changed'](okPayload(pauseSnapshot('owner', '2099-01-15T13:00:00Z')))
+  await flush(2)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+  const end = elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-end'))
+  assert.ok(end)
+  assert.equal(end.disabled, false)
+})
+
+test('the pause ending while the End the pause confirmation is open leaves the duration buttons enabled', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await openSettingsPanel({
+    snapshot: pauseSnapshot('owner'),
+    now: () => nowValue,
+  })
+  const pauseSection = () => elements(panel.dom.content).find((node) => hasClass(node, 'settings-pause'))
+  elements(pauseSection()).find((node) => hasClass(node, 'settings-pause-end')).click()
+  await flush()
+  const confirm = elements(panel.dom.content).find((node) => hasClass(node, 'settings-confirm'))
+  assert.ok(confirm)
+  assert.match(confirm.textContent, /New tickets and ideas can start again\./)
+  panel.handlers['status.changed'](okPayload(settingsSnapshot()))
+  await flush(2)
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'settings-confirm')),
+    false,
+  )
+  const startButtons = elements(pauseSection()).filter((node) =>
+    hasClass(node, 'settings-pause-start'),
+  )
+  assert.deepEqual(
+    startButtons.map((node) => node.textContent),
+    ['1 hour', '4 hours', '12 hours'],
+  )
+  for (const button of startButtons) assert.equal(button.disabled, false)
+})
+
 test('a pending change keeps its answer across Back and reopen and never closes another confirmation', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let nowValue = Date.parse('2026-02-01T12:00:00Z')
