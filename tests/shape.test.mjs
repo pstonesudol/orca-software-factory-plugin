@@ -704,7 +704,7 @@ test('reviewText keeps ordinary review prose that looks like a path in full', ()
 })
 
 test('reviewText and shapeReview handle long adversarial runs in under 500 ms', () => {
-  const runs = ['-', '-a.', '/', '//a', '\\', '\\a', 'a.', 'a:', '[', '~/', '/home', 'file:', ' ']
+  const runs = ['-', '-a.', '/', '//a', '\\', '\\a', 'a.', 'a:', '[', '~/', '/home', 'file:', ' ', '\u001b[', '\u001b[0;', '\u001b[0m/home/']
   for (const run of runs) {
     for (const suffix of ['', 'x']) {
       const input = run.repeat(Math.ceil(200000 / run.length)) + suffix
@@ -888,6 +888,26 @@ test('reviewText hides private roots after letters, digits, dots and network pat
   for (const value of keep4) {
     assert.equal(reviewText(value, 200), value, `expected keep for ${JSON.stringify(value)}`)
   }
+})
+
+test('reviewText hides local paths after a terminal code anywhere before the path', () => {
+  const hidden = [
+    'FAIL\u009b0m/home/alex/x',
+    'FAIL\u001b[K/home/alex/x',
+    'FAIL\u001b[0K/home/alex/x',
+    'FAIL\u001b[2K/home/alex/x',
+    'FAIL\u001b[0m/home/alex/x',
+    '\u001b[31mFAIL src\u001b[0m/home/alex/x',
+    'src/a\u001b[0m/home/alex/x',
+    '/api/v1/../home/alex/x',
+    '(/api/../home/alex/x)',
+  ]
+  for (const value of hidden) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+  assert.equal(reviewText('\u001b[31mFAIL\u001b[0m src/home/page.tsx', 200), '[31mFAIL[0m src/home/page.tsx')
+  assert.equal(reviewText('app/[locale]/home/page.tsx', 200), 'app/[locale]/home/page.tsx')
+  assert.equal(reviewText('app/(auth)/private/layout.tsx', 200), 'app/(auth)/private/layout.tsx')
 })
 
 test('reviewText drops file and URL schemes glued to marker characters but keeps Dockerfile prose', () => {

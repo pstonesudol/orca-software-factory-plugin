@@ -80,6 +80,8 @@ const REVIEW_FILE_SCHEME = /(^|[^A-Za-z0-9])file:\//i
 const REVIEW_ROOT = /(?<!\/)\/+(?:Users|home|private|var|tmp|Volumes|root|etc|opt|usr|mnt|srv)(?=\/+[^\s/])/gi
 const REVIEW_NETWORK_PATH = /(?:^|[^A-Za-z0-9])\/\/[A-Za-z0-9._$-]+\/[^\s/]/
 const REVIEW_WINDOWS_UNC = /(?<!\\)\\{2,}[A-Za-z0-9._$-]+\\+[A-Za-z0-9._$-]/
+// Matches CSI terminal codes such as colors and line clears.
+const TERMINAL_CODE = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g
 const OPENING = /^["'`(<{*]+/
 const API_ROUTE = /^\/api(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.{}-]+)*$/
 const RELATIVE_SEGMENT = /^(?:\.{1,2}|[A-Za-z0-9_.@()[\]-]*[A-Za-z0-9)\]])$/
@@ -262,6 +264,8 @@ export function reviewText(value, max) {
   if (typeof value !== 'string') return null
   const cleaned = cleanString(value)
   if (hasLocalPath(cleaned)) return null
+  const split = value.replace(TERMINAL_CODE, ' ')
+  if (split !== value && hasLocalPath(cleanString(split))) return null
   if (cleaned.length === 0) return null
   if (cleaned.length <= max) return cleaned
   let cut = cleaned.slice(0, max)
