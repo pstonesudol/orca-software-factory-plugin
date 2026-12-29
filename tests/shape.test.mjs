@@ -914,6 +914,27 @@ test('reviewText hides local paths after a terminal code anywhere before the pat
   assert.equal(reviewText('app/(auth)/private/layout.tsx', 200), 'app/(auth)/private/layout.tsx')
 })
 
+test('reviewText keeps safe relative paths and API routes when a terminal code only follows the path', () => {
+  const kept = [
+    ['\u001b[31mFAIL src/home/page.tsx\u001b[0m', '[31mFAIL src/home/page.tsx[0m'],
+    ['/api/home/list\u001b[0m returns 404', '/api/home/list[0m returns 404'],
+    ['app/(auth)/private/layout.tsx\u001b[0m', 'app/(auth)/private/layout.tsx[0m'],
+    ['src/home/page.tsx\u001b[0m', 'src/home/page.tsx[0m'],
+  ]
+  for (const [value, expected] of kept) {
+    assert.equal(reviewText(value, 200), expected, `expected keep for ${JSON.stringify(value)}`)
+  }
+  const hidden = [
+    '\u001b[31mFAIL src\u001b[0m/home/alex/x',
+    'FAIL/\u001b[0mhome/alex/x',
+    'FAIL\u001b[0m/home/alex/x',
+    '/api/\u001b[31mhome/list',
+  ]
+  for (const value of hidden) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+})
+
 test('reviewText hides local paths when a terminal code appears inside the path', () => {
   const hidden = [
     '\u001b[34m/home\u001b[0m/alex/x',
