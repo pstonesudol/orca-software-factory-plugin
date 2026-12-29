@@ -20753,6 +20753,42 @@ function dragPointerTo(handle, start, move, end) {
   if (end) handle.dispatchEvent('pointerup', pointerEvent('pointerup', end))
 }
 
+const BOARD_MOVE_ACTIONS = ['button', 'enter', 'space', 'drop']
+
+async function startBoardMoveBy(panel, action, key = 'AA-1') {
+  const handle = moveHandleFor(panel.dom.content, key)
+  assert.ok(handle, `${action}: move handle for ${key}`)
+  if (action === 'button') {
+    handle.click()
+  } else if (action === 'enter') {
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+      type: 'keydown',
+      key: 'Enter',
+    })
+  } else if (action === 'space') {
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+      type: 'keydown',
+      key: ' ',
+    })
+  } else if (action === 'drop') {
+    panel.window.__boardTest.setDrop('merging')
+    dragPointerTo(
+      handle,
+      { clientX: 10, clientY: 10 },
+      { clientX: 24, clientY: 14 },
+      { clientX: 24, clientY: 14 },
+    )
+  } else {
+    throw new Error('unknown board move action ' + action)
+  }
+}
+
+function approveConfirmCount(content) {
+  const section = approveSectionIn(content)
+  if (!section) return 0
+  return elements(section).filter((node) => hasClass(node, 'approve-confirm')).length
+}
+
 test('a board drop on Merging opens the existing confirmation and sends one approve.run after confirm', async () => {
   let nowValue = Date.parse('2026-02-01T12:00:00Z')
   const panel = await startBoardPanel({ now: () => nowValue })
@@ -22738,4 +22774,515 @@ test('a changed ticket title ends an active drag with a plain message and sends 
   assert.ok(message)
   assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
   assert.equal(panel.approveRequests.length, 0)
+})
+
+test('table: a board move from the closed panel opens the ticket, reads once and opens one confirmation', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const panel = await startBoardPanel()
+    assert.equal(detailsIn(panel.dom.content), undefined, `${action}: the panel starts closed`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket panel opens`)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: one fresh local read`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: one fresh remote read`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    const facts = elements(approveConfirmIn(panel.dom.content)).find((node) =>
+      hasClass(node, 'approve-confirm-facts'),
+    )
+    assert.match(facts.textContent, new RegExp(HEAD.slice(0, 12)), `${action}: the commit is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move on the open ticket reads again and opens one confirmation for the same commit', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const panel = await startBoardPanel()
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    assert.ok(detailsIn(panel.dom.content), `${action}: the ticket is open`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read again`)
+    assert.equal(
+      panel.reviewRemoteRequests.length,
+      remoteBefore + 1,
+      `${action}: remote details read again`,
+    )
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    const facts = elements(approveConfirmIn(panel.dom.content)).find((node) =>
+      hasClass(node, 'approve-confirm-facts'),
+    )
+    assert.match(facts.textContent, new RegExp(HEAD.slice(0, 12)), `${action}: the commit is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move while another ticket is open selects this ticket, reads it and opens one confirmation', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const panel = await startBoardPanel({ snapshot: twoApproveSnapshot() })
+    await flush(10)
+    titleButtonIn(panel.dom.content, 'BB-2').click()
+    await flush(4)
+    assert.equal(detailsIn(panel.dom.content).getAttribute('data-ticket'), 'BB-2')
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action, 'AA-1')
+    await flush(8)
+    assert.equal(
+      detailsIn(panel.dom.content).getAttribute('data-ticket'),
+      'AA-1',
+      `${action}: the moved ticket is selected`,
+    )
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read once`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: remote details read once`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    const facts = elements(approveConfirmIn(panel.dom.content)).find((node) =>
+      hasClass(node, 'approve-confirm-facts'),
+    )
+    assert.match(facts.textContent, new RegExp(HEAD.slice(0, 12)), `${action}: the commit is shown`)
+    assert.match(facts.textContent, /AA-1/, `${action}: the moved ticket is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move while the open ticket is still reading reads again and ignores the old answer', async () => {
+  for (const action of BOARD_MOVE_ACTIONS) {
+    const localAnswers = []
+    const remoteAnswers = []
+    let localCalls = 0
+    let remoteCalls = 0
+    const panel = await startBoardPanel({
+      reviewRead: (args) => {
+        localCalls += 1
+        if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+        const pending = deferred()
+        localAnswers.push(pending)
+        return pending.promise
+      },
+      reviewRemoteRead: (args) => {
+        remoteCalls += 1
+        if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+        const pending = deferred()
+        remoteAnswers.push(pending)
+        return pending.promise
+      },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    assert.equal(localAnswers.length, 1, `${action}: the open ticket is reading locally`)
+    assert.equal(remoteAnswers.length, 1, `${action}: the open ticket is reading remotely`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: not opened while reading`)
+    await startBoardMoveBy(panel, action)
+    await flush(4)
+    assert.equal(localAnswers.length, 2, `${action}: starting the move reads locally again`)
+    assert.equal(remoteAnswers.length, 2, `${action}: starting the move reads remotely again`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: still waiting for fresh reads`)
+
+    localAnswers[0].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+    remoteAnswers[0].resolve(approveRemoteAnswer('AA-1'))
+    await flush(5)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: the old local answer opens nothing`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: the old answer sends nothing`)
+
+    localAnswers[1].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+    remoteAnswers[1].resolve(approveRemoteAnswer('AA-1'))
+    await flush(6)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: the fresh reads open one confirmation`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: opening sends nothing`)
+  }
+})
+
+test('table: a board move after a failed read reads again and either opens once or shows one reason with Read again', async () => {
+  const FAIL_REASON = 'The pull request could not be read. Read the details again.'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    for (const freshOk of [true, false]) {
+      let remoteMode = 'board'
+      const panel = await startBoardPanel({
+        reviewRead: (args) => sampleReviewAnswer(args.issue, { prNumber: 42 }),
+        reviewRemoteRead: (args) => {
+          if (remoteMode === 'ok') return approveRemoteAnswer(args.issue)
+          if (remoteMode === 'failed') return { state: 'failed', issue: args.issue }
+          return approveRemoteAnswer(args.issue)
+        },
+      })
+      remoteMode = 'failed'
+      titleButtonIn(panel.dom.content, 'AA-1').click()
+      await flush(4)
+      assert.equal(
+        approveReasonIn(panel.dom.content).textContent,
+        FAIL_REASON,
+        `${action} ${freshOk}: the failed read is shown`,
+      )
+      assert.ok(approveReadAgainIn(panel.dom.content), `${action} ${freshOk}: Read again is offered`)
+
+      remoteMode = freshOk ? 'ok' : 'failed'
+      const localBefore = panel.reviewRequests.length
+      const remoteBefore = panel.reviewRemoteRequests.length
+      await startBoardMoveBy(panel, action)
+      await flush(8)
+      assert.equal(panel.reviewRequests.length, localBefore + 1, `${action} ${freshOk}: local read again`)
+      assert.equal(
+        panel.reviewRemoteRequests.length,
+        remoteBefore + 1,
+        `${action} ${freshOk}: remote read again`,
+      )
+      assert.equal(panel.approveRequests.length, 0, `${action} ${freshOk}: nothing is sent`)
+      if (freshOk) {
+        assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: fresh reads open one confirmation`)
+        assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no error message is left`)
+      } else {
+        assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: failed fresh reads open nothing`)
+        const section = approveSectionIn(panel.dom.content)
+        assert.equal(
+          liveText(section).split(FAIL_REASON).length - 1,
+          1,
+          `${action}: the reason is shown once`,
+        )
+        assert.ok(approveReadAgainIn(panel.dom.content), `${action}: Read again is offered`)
+        assert.equal(approveMessageIn(panel.dom.content).textContent, FAIL_REASON)
+        assert.equal(approveReasonIn(panel.dom.content), null, `${action}: no second reason node`)
+        remoteMode = 'ok'
+        approveReadAgainIn(panel.dom.content).click()
+        await flush(6)
+        assert.ok(approveButtonIn(panel.dom.content), `${action}: Read again brings the button back`)
+        assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: Read again opens nothing by itself`)
+        assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old reason clears`)
+      }
+    }
+  }
+})
+
+test('table: a board move while the confirmation is already open keeps one confirmation and re-reads once', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const panel = await startBoardPanel({ now: () => nowValue })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    approveButtonIn(panel.dom.content).click()
+    await flush(2)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: the confirmation starts open`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read again`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: remote details read again`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: still one confirmation`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no error message is shown`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: nothing is sent`)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(5)
+    assert.equal(panel.approveRequests.length, 1, `${action}: one confirm sends once`)
+    assert.deepEqual(panel.approveRequests[0].args, { issue: 'AA-1', head: HEAD }, `${action}: same commit`)
+  }
+})
+
+test('table: a board move while an approval is pending reads nothing again and sends nothing more', async () => {
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const pending = deferred()
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      approveRun: () => pending.promise,
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    approveButtonIn(panel.dom.content).click()
+    await flush(2)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(4)
+    assert.equal(panel.approveRequests.length, 1, `${action}: the first confirm starts one approval`)
+    assert.ok(approveSendingIn(panel.dom.content), `${action}: the sending line is shown`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: the one confirmation stays in sending`)
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(6)
+    assert.equal(panel.reviewRequests.length, localBefore, `${action}: no local read while pending`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore, `${action}: no remote read while pending`)
+    assert.equal(panel.approveRequests.length, 1, `${action}: no second approval request`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: no second confirmation`)
+    assert.ok(approveSendingIn(panel.dom.content), `${action}: the sending line stays`)
+    assert.equal(approveConfirmButtonIn(panel.dom.content).disabled, true, `${action}: Confirm stays disabled`)
+    assert.equal(panel.window.__boardTest.getIntent(), null, `${action}: no new intent waits`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: no drop reason replaces sending`)
+  }
+})
+
+test('table: a board move while an answer is shown clears it, reads again and opens one new confirmation', async () => {
+  const HEAD = '0123456789abcdef0123456789abcdef01234567'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      approveRun: { state: 'claim-busy', issue: 'AA-1' },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    approveButtonIn(panel.dom.content).click()
+    await flush(2)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(6)
+    assert.equal(panel.approveRequests.length, 1, `${action}: the first approval was sent`)
+    assert.match(
+      approveMessageIn(panel.dom.content).textContent,
+      /The factory is working on this ticket/,
+      `${action}: the answer is shown`,
+    )
+    const localBefore = panel.reviewRequests.length
+    const remoteBefore = panel.reviewRemoteRequests.length
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: local details read again`)
+    assert.equal(panel.reviewRemoteRequests.length, remoteBefore + 1, `${action}: remote details read again`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old answer is cleared`)
+    assert.equal(approveConfirmCount(panel.dom.content), 1, `${action}: one confirmation opens`)
+    assert.equal(panel.approveRequests.length, 1, `${action}: opening sends nothing`)
+    nowValue += 1000
+    approveConfirmButtonIn(panel.dom.content).click()
+    await flush(6)
+    assert.equal(panel.approveRequests.length, 2, `${action}: the new confirmation sends once`)
+    assert.deepEqual(panel.approveRequests[1].args, { issue: 'AA-1', head: HEAD }, `${action}: same commit`)
+  }
+})
+
+test('table: a board move while settings or Approve several is open does nothing', async () => {
+  const cases = ['settings', 'batch-page', 'batch-details']
+  for (const mode of cases) {
+    for (const action of BOARD_MOVE_ACTIONS) {
+      const panel = await startBoardPanel({
+        snapshot: twoApproveSnapshot(),
+        settingsRead: { state: 'ok', actionsEnabled: false, settings: [] },
+      })
+      await flush(10)
+      let handle
+      if (mode === 'settings') {
+        titleButtonIn(panel.dom.content, 'AA-1').click()
+        await flush(4)
+        handle = moveHandleFor(panel.dom.content, 'AA-1')
+        panel.dom.openSettings.click()
+        await flush(4)
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+          `${mode} ${action}: settings page is shown`,
+        )
+      } else if (mode === 'batch-page') {
+        handle = moveHandleFor(panel.dom.content, 'AA-1')
+        const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+        assert.ok(entry, `${mode} ${action}: Approve several entry is present`)
+        entry.click()
+        await flush(10)
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'batch-page')),
+          `${mode} ${action}: Approve several is open`,
+        )
+      } else {
+        const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+        assert.ok(entry, `${mode} ${action}: Approve several entry is present`)
+        entry.click()
+        await flush(10)
+        const batchTitle = elements(panel.dom.content).find((node) =>
+          hasClass(node, 'batch-title-button'),
+        )
+        assert.ok(batchTitle, `${mode} ${action}: a batch ticket title is present`)
+        batchTitle.click()
+        await flush(8)
+        handle = moveHandleFor(panel.dom.content, 'AA-1')
+        assert.ok(detailsIn(panel.dom.content), `${mode} ${action}: ticket details are open from the batch view`)
+      }
+      assert.ok(handle, `${mode} ${action}: the old move handle is available`)
+      const localBefore = panel.reviewRequests.length
+      const remoteBefore = panel.reviewRemoteRequests.length
+      const requestsBefore = panel.approveRequests.length
+      if (action === 'button') {
+        handle.click()
+      } else if (action === 'enter') {
+        passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+          type: 'keydown',
+          key: 'Enter',
+        })
+      } else if (action === 'space') {
+        passEventThroughNodeThenWindow(handle, panel.windowListeners, {
+          type: 'keydown',
+          key: ' ',
+        })
+      } else {
+        panel.window.__boardTest.setDrop('merging')
+        dragPointerTo(
+          handle,
+          { clientX: 10, clientY: 10 },
+          { clientX: 24, clientY: 14 },
+          { clientX: 24, clientY: 14 },
+        )
+      }
+      await flush(6)
+      assert.equal(panel.reviewRequests.length, localBefore, `${mode} ${action}: no local read starts`)
+      assert.equal(panel.reviewRemoteRequests.length, remoteBefore, `${mode} ${action}: no remote read starts`)
+      assert.equal(panel.approveRequests.length, requestsBefore, `${mode} ${action}: nothing is sent`)
+      assert.equal(approveConfirmIn(panel.dom.content), null, `${mode} ${action}: no confirmation opens`)
+      assert.equal(panel.window.__boardTest.getIntent(), null, `${mode} ${action}: no intent waits`)
+      if (mode === 'settings') {
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'settings-page')),
+          `${mode} ${action}: settings stays open`,
+        )
+      } else if (mode === 'batch-page') {
+        assert.ok(
+          elements(panel.dom.content).some((node) => hasClass(node, 'batch-page')),
+          `${mode} ${action}: Approve several stays open`,
+        )
+      } else {
+        assert.ok(detailsIn(panel.dom.content), `${mode} ${action}: the ticket details stay open`)
+      }
+    }
+  }
+})
+
+test('a board move drops the intent once with Read again when the fresh reads disagree', async () => {
+  const HEAD_B = 'b'.repeat(40)
+  const HEAD_C = 'c'.repeat(40)
+  const UPDATED = 'This change was updated. Look at it again before you approve.'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let remoteHead = '0123456789abcdef0123456789abcdef01234567'
+    const panel = await startBoardPanel({
+      reviewRemoteRead: (args) =>
+        approveRemoteAnswer(args.issue, {
+          pullRequest: {
+            number: 42,
+            state: 'open',
+            headSha: remoteHead,
+            headShaShort: remoteHead.slice(0, 12),
+          },
+        }),
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    remoteHead = HEAD_B
+    panel.handlers['status.changed'](okPayload(approveSnapshot()))
+    await flush(8)
+    remoteHead = HEAD_C
+    await startBoardMoveBy(panel, action)
+    await flush(8)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: nothing opens`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: nothing is sent`)
+    const section = approveSectionIn(panel.dom.content)
+    assert.equal(liveText(section).split(UPDATED).length - 1, 1, `${action}: the reason is shown once`)
+    assert.equal(approveMessageIn(panel.dom.content).textContent, UPDATED, `${action}: the drop reason is shown`)
+    assert.equal(approveReasonIn(panel.dom.content), null, `${action}: no second reason node`)
+    assert.ok(approveReadAgainIn(panel.dom.content), `${action}: Read again is offered`)
+    const localBefore = panel.reviewRequests.length
+    approveReadAgainIn(panel.dom.content).click()
+    await flush(8)
+    assert.equal(panel.reviewRequests.length, localBefore + 1, `${action}: Read again reads the details`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: Read again opens nothing by itself`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old reason clears`)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the Approve button is there after reading again`)
+  }
+})
+
+test('a board move drops the intent once with Read again when the fresh reads are too old', async () => {
+  const STALE = 'This data is more than 10 minutes old. Read the details again.'
+  for (const action of BOARD_MOVE_ACTIONS) {
+    let nowValue = Date.parse('2026-02-01T12:00:00Z')
+    let byHand = false
+    let localPending = null
+    let remotePending = null
+    let localCalls = 0
+    let remoteCalls = 0
+    const panel = await startBoardPanel({
+      now: () => nowValue,
+      reviewRead: (args) => {
+        localCalls += 1
+        if (byHand || localCalls <= 2) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+        localPending = deferred()
+        return localPending.promise
+      },
+      reviewRemoteRead: (args) => {
+        remoteCalls += 1
+        if (byHand || remoteCalls <= 2) return approveRemoteAnswer(args.issue)
+        remotePending = deferred()
+        return remotePending.promise
+      },
+    })
+    titleButtonIn(panel.dom.content, 'AA-1').click()
+    await flush(4)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the open ticket starts ready`)
+    await startBoardMoveBy(panel, action)
+    await flush(4)
+    assert.ok(localPending, `${action}: the move starts a fresh local read`)
+    assert.ok(remotePending, `${action}: the move starts a fresh remote read`)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: nothing opens while reading`)
+    const firstLocal = localPending
+    const firstRemote = remotePending
+    nowValue += 11 * 60 * 1000
+    byHand = true
+    const refreshed = okPayload(
+      approveSnapshot({ generatedAt: new Date(nowValue).toISOString() }),
+    )
+    refreshed.readAt = new Date(nowValue).toISOString()
+    refreshed.lastGood = { snapshot: refreshed.snapshot, readAt: refreshed.readAt }
+    panel.handlers['status.changed'](refreshed)
+    await flush(4)
+    firstLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+    firstRemote.resolve(approveRemoteAnswer('AA-1'))
+    await flush(8)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: nothing opens for a too old intent`)
+    assert.equal(panel.approveRequests.length, 0, `${action}: nothing is sent`)
+    const section = approveSectionIn(panel.dom.content)
+    assert.equal(liveText(section).split(STALE).length - 1, 1, `${action}: the reason is shown once`)
+    assert.equal(approveMessageIn(panel.dom.content).textContent, STALE, `${action}: the stale reason is shown`)
+    assert.equal(approveReasonIn(panel.dom.content), null, `${action}: no second reason node`)
+    assert.ok(approveReadAgainIn(panel.dom.content), `${action}: Read again is offered`)
+    byHand = true
+    approveReadAgainIn(panel.dom.content).click()
+    await flush(8)
+    assert.equal(approveConfirmIn(panel.dom.content), null, `${action}: Read again opens nothing by itself`)
+    assert.equal(approveMessageIn(panel.dom.content), null, `${action}: the old reason clears`)
+    assert.ok(approveButtonIn(panel.dom.content), `${action}: the Approve button is there after reading again`)
+  }
+})
+
+test('a board move closes an already open confirmation once with Read again when fresh reads now disagree', async () => {
+  const HEAD_B = 'b'.repeat(40)
+  const UPDATED = 'This change was updated. Look at it again before you approve.'
+  let remoteHead = '0123456789abcdef0123456789abcdef01234567'
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({
+    now: () => nowValue,
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: remoteHead,
+          headShaShort: remoteHead.slice(0, 12),
+        },
+      }),
+  })
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  approveButtonIn(panel.dom.content).click()
+  await flush(2)
+  assert.equal(approveConfirmCount(panel.dom.content), 1)
+  remoteHead = HEAD_B
+  await startBoardMoveBy(panel, 'button')
+  await flush(10)
+  assert.equal(approveConfirmIn(panel.dom.content), null, 'the stale confirmation closes')
+  assert.equal(panel.approveRequests.length, 0, 'nothing is sent')
+  const section = approveSectionIn(panel.dom.content)
+  assert.equal(liveText(section).split(UPDATED).length - 1, 1, 'the reason is shown once')
+  assert.ok(approveReadAgainIn(panel.dom.content), 'Read again is offered')
+  nowValue += 1000
+  assert.equal(approveConfirmButtonIn(panel.dom.content), null, 'there is no Confirm to press')
 })
