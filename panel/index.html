@@ -3485,11 +3485,11 @@
           mergeEntries.forEach(function (entry, entryIndex) {
             var matchedClaim = shownEntryClaims[entryIndex]
             if (matchedClaim) {
-              if (matchedClaim.questionCount > 0) mergeLineNeedsCount += 1
+              if (matchedClaim.ownerCounted === true) mergeLineNeedsCount += 1
               return
             }
             var matchedQueue = queueEntryMatches[entryIndex] || null
-            if (matchedQueue && matchedQueue.questionCount > 0) mergeLineNeedsCount += 1
+            if (matchedQueue && matchedQueue.ownerCounted === true) mergeLineNeedsCount += 1
           })
           GROUP_DEFS.forEach(function (def) {
             if (def.key === 'done') return
@@ -10007,14 +10007,14 @@
           if (!model || model.ownerNeedsPresent !== true) return null
           var hideZeroCount = !!(options && options.hideZeroCount)
           var box = el('div', 'question-notes')
-          if (
+          var showCount =
             model.ownerNeedsKnown !== false &&
             !(
               hideZeroCount &&
               model.ownerNeedsCount === 0 &&
               model.questionsState === 'ok'
             )
-          ) {
+          if (showCount) {
             var countText =
               (model.ownerNeedsAtLeast === true ? 'at least ' : '') +
               String(model.ownerNeedsCount) +
@@ -10028,11 +10028,20 @@
               ? mergeLineNeedsCount
               : model.mergeLineNeedsCount
           if (mergeLineCount > 0) {
-            var mergeLineQuestionText =
-              String(mergeLineCount) +
-              (mergeLineCount === 1
-                ? ' of these is shown in the merge line.'
-                : ' of these are shown in the merge line.')
+            var mergeLineQuestionText
+            if (showCount) {
+              mergeLineQuestionText =
+                String(mergeLineCount) +
+                (mergeLineCount === 1
+                  ? ' of these is shown in the merge line.'
+                  : ' of these are shown in the merge line.')
+            } else {
+              mergeLineQuestionText =
+                mergeLineCount === 1
+                  ? '1 ticket or question that needs you is shown in the merge line.'
+                  : String(mergeLineCount) +
+                    ' tickets and questions that need you are shown in the merge line.'
+            }
             box.appendChild(
               el('p', 'muted small merge-line-question-note', mergeLineQuestionText),
             )
