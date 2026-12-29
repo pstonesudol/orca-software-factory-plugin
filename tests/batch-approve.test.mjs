@@ -18,7 +18,7 @@ function loadApproveAndBatchKit() {
   assert.ok(approve, 'approve region markers are present')
   assert.ok(batch, 'batch approve region markers are present')
   const factory = new Function(
-    `${approve[1]}\n${batch[1]}\nreturn { batchMergeModeFor, batchCandidates, batchRowState, batchSelectionKey, batchResultGroup, batchResultText, batchSummaryText, batchResultCounts, approveAvailabilityFrom, approveConfirmFacts }`,
+    `${approve[1]}\n${batch[1]}\nreturn { batchMergeModeFor, batchCandidates, batchRowState, batchSelectionKey, batchResultGroup, batchResultText, batchSummaryText, batchResultCounts, approveAvailabilityFrom, approveConfirmFacts, batchUnreadGroupText }`,
   )
   return factory()
 }
@@ -2575,6 +2575,24 @@ function groupRecord(id, words) {
   }
 }
 
+function batchNoticeIn(panel, className) {
+  return elements(panel.dom.notices).find((node) => hasClass(node, className)) || null
+}
+
+function noticeIsHiddenFromSight(node, panel) {
+  const liveRegion = panel.dom.document.getElementById('session-status')
+  let current = node
+  while (current) {
+    if (current === liveRegion) return true
+    if (typeof current.getAttribute === 'function') {
+      if (current.getAttribute('aria-hidden') === 'true') return true
+      if (typeof current.hasAttribute === 'function' && current.hasAttribute('hidden')) return true
+    }
+    current = current.parentNode
+  }
+  return false
+}
+
 const ZZ_ID = 'table_group_zz_0001'
 const zzRunning = groupRecord(ZZ_ID, { 'ZZ-1': null })
 const zzLabel = groupRecord(ZZ_ID, { 'ZZ-1': 'label-left-behind' })
@@ -3087,8 +3105,19 @@ test('table: Back while starting or sending keeps the group and never reopens it
   await refused.press('batch-back')
   await refused.answerRun({ state: 'busy' })
   refused.expect('busy after Back', 'list', [], null, [])
+  const refusalNotice = batchNoticeIn(refused.panel, 'notice-batch-refusal')
+  assert.ok(refusalNotice, 'busy after Back: the reason is shown on the list')
+  assert.ok(
+    refusalNotice.textContent.includes('An approval is already running. Wait for it to finish'),
+    'busy after Back: the fixed reason sentence is visible',
+  )
   await refused.press('batch-entry-button')
   refused.expect('Approve several again', 'selecting', [], null, [])
+  assert.equal(
+    batchNoticeIn(refused.panel, 'notice-batch-refusal'),
+    null,
+    'Approve several again clears the reason',
+  )
 
   const lost = await tableWorld(t)
   await lost.answerRead({ state: 'unknown' })
@@ -3104,6 +3133,173 @@ test('table: Back while starting or sending keeps the group and never reopens it
   await lost.press('batch-offer-open')
   lost.expect('opening the offer', 'result', [], null, [])
   assert.match(lost.panel.dom.content.textContent, /No clear answer/)
+})
+
+test('table: starting a group while an earlier one was still running keeps a note naming its tickets', async (t) => {
+  const world = await tableWorld(t)
+  const capture = world.panel.windowListeners.pointerdown
+  assert.ok(capture && capture.length === 1, 'any press on the page is noticed')
+  capture[0]({ type: 'pointerdown' })
+  await world.answerRead(zzRunning)
+  world.expect('first read answers a running group', 'list', [], RUNNING_TEXT, [])
+  await world.press('batch-entry-button')
+  world.expect('Approve several', 'selecting', [], RUNNING_TEXT, [])
+  await world.select('AA-1')
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  const sent = await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('new group started', 'sending', [], null, [])
+  let note = batchNoticeIn(world.panel, 'notice-batch-unread')
+  assert.ok(note, 'the earlier group keeps a note')
+  assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
+  assert.match(note.textContent, /Earlier approval result not read/)
+  assert.match(note.textContent, /ZZ-1/)
+  assert.ok(note.textContent.includes('Check their pull requests before you approve them again.'))
+  await world.statusUpdate()
+  world.expect('status update keeps the note', 'sending', [], null, [])
+  assert.ok(batchNoticeIn(world.panel, 'notice-batch-unread'), 'the note stays after a status update')
+  await world.press('batch-back')
+  world.expect('Back keeps the note', 'list', [], RUNNING_TEXT, [])
+  assert.ok(batchNoticeIn(world.panel, 'notice-batch-unread'), 'the note stays after Back')
+  await world.tick()
+  assert.deepEqual(
+    await world.answerRead(groupRecord(sent.confirmationId, { 'AA-1': 'approved' })),
+    { confirmationId: sent.confirmationId },
+  )
+  world.expect('new group done', 'list', [], DONE_TEXT, [])
+  await world.press('batch-offer-open')
+  world.expect('opening the new result keeps the note', 'result', [], null, [])
+  note = batchNoticeIn(world.panel, 'notice-batch-unread')
+  assert.ok(note, 'the note stays on the new result')
+  await world.press('batch-unread-dismiss', world.panel.dom.notices)
+  assert.equal(batchNoticeIn(world.panel, 'notice-batch-unread'), null, 'Dismiss removes the note')
+  world.expect('dismissed note', 'result', [], null, [])
+  await world.statusUpdate()
+  assert.equal(
+    batchNoticeIn(world.panel, 'notice-batch-unread'),
+    null,
+    'the note does not come back after a status update',
+  )
+  await world.tick()
+  assert.equal(
+    batchNoticeIn(world.panel, 'notice-batch-unread'),
+    null,
+    'the note does not come back after a later poll',
+  )
+})
+
+test('table: the note is raised for an earlier group marked lost and not when it was done', async (t) => {
+  const lost = await offeredRunningWorld(t)
+  await lost.tick()
+  await lost.answerRead({ state: 'unknown' })
+  lost.expect('earlier group lost', 'selecting', ['AA-1'], LOST_TEXT, [])
+  await lost.toConfirm()
+  await lost.confirm()
+  lost.expectedRuns = 1
+  await lost.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  lost.expect('new group started after a lost group', 'sending', [], null, [])
+  const note = batchNoticeIn(lost.panel, 'notice-batch-unread')
+  assert.ok(note, 'the lost earlier group keeps a note')
+  assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
+  assert.match(note.textContent, /ZZ-1/)
+  assert.ok(note.textContent.includes('Check their pull requests before you approve them again.'))
+  assert.ok(
+    lost.panel.dom.document
+      .getElementById('session-status')
+      .textContent.includes('Earlier approval result not read'),
+    'the note is announced once',
+  )
+
+  const done = await tableWorld(t)
+  await done.answerRead(groupRecord(ZZ_ID, { 'ZZ-1': 'approved' }))
+  done.expect('earlier group done', 'result', [], null, [])
+  await done.press('batch-again')
+  await done.select('AA-1')
+  await done.toConfirm()
+  await done.confirm()
+  done.expectedRuns = 1
+  await done.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  done.expect('new group started after a done group', 'sending', [], null, [])
+  assert.equal(batchNoticeIn(done.panel, 'notice-batch-unread'), null, 'a shown done group keeps no note')
+
+  const many = kit.batchUnreadGroupText([
+    'AA-1',
+    'AA-2',
+    'AA-3',
+    'AA-4',
+    'AA-5',
+    'AA-6',
+    'AA-7',
+    'AA-8',
+    'AA-9',
+    'AA-10',
+    'AA-11',
+    'AA-12',
+  ])
+  assert.equal(many.title, 'Earlier approval result not read')
+  assert.equal(
+    many.body,
+    'The result for AA-1, AA-2, AA-3, AA-4, AA-5, AA-6, AA-7, AA-8, AA-9, AA-10 and 2 more could not be read. Check their pull requests before you approve them again.',
+  )
+})
+
+test('table: a refusal that arrives after Back shows the reason on the list in visible text', async (t) => {
+  const refusals = {
+    busy: 'An approval is already running. Wait for it to finish',
+    'bad-input': 'The approval request was not accepted, so nothing was sent.',
+    'already-used': 'This approval request was already used, so nothing was sent.',
+  }
+  for (const word of ['busy', 'bad-input', 'already-used']) {
+    const world = await tableWorld(t)
+    await world.answerRead({ state: 'unknown' })
+    await world.press('batch-entry-button')
+    await world.select('AA-1')
+    await world.toConfirm()
+    await world.confirm()
+    world.expectedRuns = 1
+    await world.press('batch-back')
+    await world.answerRun({ state: word })
+    world.expect(word + ' after Back', 'list', [], null, [])
+    const notice = batchNoticeIn(world.panel, 'notice-batch-refusal')
+    assert.ok(notice, word + ': the reason is on the list')
+    assert.ok(
+      notice.textContent.includes(refusals[word]),
+      word + ': the fixed reason sentence is visible',
+    )
+    assert.equal(notice.getAttribute('role'), 'status', word + ': the notice has its own status role')
+    assert.equal(
+      noticeIsHiddenFromSight(notice, world.panel),
+      false,
+      word + ': the reason is not hidden and not only in the announcement region',
+    )
+    assert.equal(
+      world.panel.dom.document.getElementById('session-status').textContent,
+      refusals[word],
+      word + ': the announcement still carries the reason',
+    )
+    await world.press('batch-refusal-dismiss', world.panel.dom.notices)
+    assert.equal(
+      batchNoticeIn(world.panel, 'notice-batch-refusal'),
+      null,
+      word + ': Dismiss clears the reason',
+    )
+
+    await world.press('batch-entry-button')
+    await world.select('AA-1')
+    await world.toConfirm()
+    world.expectedRuns = 2
+    await world.confirm()
+    await world.press('batch-back')
+    await world.answerRun({ state: word })
+    assert.ok(batchNoticeIn(world.panel, 'notice-batch-refusal'), word + ': the reason shows again')
+    await world.press('batch-entry-button')
+    assert.equal(
+      batchNoticeIn(world.panel, 'notice-batch-refusal'),
+      null,
+      word + ': Approve several clears the reason',
+    )
+  }
 })
 
 test('table: with the approve switch off the fixed reason replaces the button and the saved result keeps its own offer', async (t) => {
