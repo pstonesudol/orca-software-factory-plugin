@@ -266,6 +266,9 @@ export function reviewText(value, max) {
   if (hasLocalPath(cleaned)) return null
   const split = value.replace(TERMINAL_CODE, ' ')
   if (split !== value && hasLocalPath(cleanString(split))) return null
+  // A one byte CSI loses its leading bracket when controls are cleaned, so expand it.
+  const csi = value.replace(/\u009b/g, '\u001b[')
+  if (csi !== value && hasLocalPath(cleanString(csi))) return null
   if (cleaned.length === 0) return null
   if (cleaned.length <= max) return cleaned
   let cut = cleaned.slice(0, max)

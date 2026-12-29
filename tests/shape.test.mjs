@@ -893,6 +893,8 @@ test('reviewText hides private roots after letters, digits, dots and network pat
 test('reviewText hides local paths after a terminal code anywhere before the path', () => {
   const hidden = [
     'FAIL\u009b0m/home/alex/x',
+    '\u009b31mFAIL/home/alex/x',
+    'FAIL\u009b0mmore/home/alex/x',
     'FAIL\u001b[K/home/alex/x',
     'FAIL\u001b[0K/home/alex/x',
     'FAIL\u001b[2K/home/alex/x',
