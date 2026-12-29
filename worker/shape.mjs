@@ -204,7 +204,16 @@ function hasCodeInLocalPath(value) {
   for (const token of value.split(/\s+/)) {
     if (!token.includes('\u001b') && !token.includes('\u009b')) continue
     const bare = token.replace(TERMINAL_CODE, '')
-    if (hasLocalPath(bare) || bare.match(REVIEW_ROOT) !== null) return true
+    if (hasLocalPath(bare)) return true
+    if (bare.match(REVIEW_ROOT) === null) continue
+    // A code only after the path leaves safe relative paths and /api routes visible.
+    let removed = 0
+    TERMINAL_CODE.lastIndex = 0
+    for (const match of token.matchAll(TERMINAL_CODE)) {
+      const bareIndex = match.index - removed
+      removed += match[0].length
+      if (bareIndex < bare.length) return true
+    }
   }
   return false
 }
