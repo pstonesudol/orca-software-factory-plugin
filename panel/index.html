@@ -6927,34 +6927,43 @@
             : BATCH_OFFER_DONE_TEXT
         }
 
-        function batchFollowKnown() {
+        function batchFollowKnown(unreadText) {
           if (batchGroupIsRunning(batchLastRecord)) {
             batchFlow = 'sending'
-            return
+            return false
           }
           var finished = batchFlow === 'sending'
           batchFlow = 'result'
           batchResultEntries = batchSetResultEntries(batchLastRecord)
-          if (!finished) return
+          if (!finished) return false
           batchRefusal = null
           batchNotes = []
           batchSelection = []
-          if (!batchGroupShown()) return
-          announceSession(batchSummaryText(batchResultCounts(batchResultEntries)))
+          if (!batchGroupShown()) return false
+          var summary = batchSummaryText(batchResultCounts(batchResultEntries))
+          announceSession(
+            approveIsText(unreadText) ? summary + '. ' + unreadText : summary,
+          )
           pendingFocus = 'batch-result-heading'
           pendingFocusInfo = null
+          return true
         }
 
         function batchKnownChanged(mayOpen) {
+          var unreadText = batchUnreadAnnouncement
+          batchUnreadAnnouncement = null
           batchRaiseLeftBehindNoticesFromRecord(batchLastRecord)
+          var announced = false
           if (batchShowsKnown()) {
-            batchFollowKnown()
+            announced = batchFollowKnown(unreadText) === true
           } else if (mayOpen === true) {
             batchOpen = true
             batchLastSeenSnapshot = currentSnapshot
+            if (approveIsText(unreadText)) announceSession(unreadText)
             batchAdoptGroup()
             return
           }
+          if (approveIsText(unreadText) && !announced) announceSession(unreadText)
           batchRerenderAfterDiscovery()
         }
 
@@ -7851,6 +7860,8 @@
           })
           if (issues.length === 0) return
           batchUnreadGroups[previousId] = { issues: issues }
+          var text = batchUnreadGroupText(issues)
+          batchUnreadAnnouncement = text.title + '. ' + text.body
         }
 
         function renderBatchUnreadGroupNotices() {
@@ -7860,7 +7871,6 @@
             var text = batchUnreadGroupText(entry.issues)
             var box = el('div', 'notice notice-batch-unread')
             box.setAttribute('data-batch-unread', key)
-            box.setAttribute('role', 'status')
             box.appendChild(el('p', 'notice-title', text.title))
             box.appendChild(el('p', null, text.body))
             var dismiss = el('button', 'batch-unread-dismiss', 'Dismiss')
@@ -9760,6 +9770,7 @@
         var batchLastRecord = null
         var batchLastLost = false
         var batchUnreadGroups = {}
+        var batchUnreadAnnouncement = null
         var batchUnreadDismissed = {}
         var batchListRefusal = null
         var batchPendingId = null

@@ -2579,6 +2579,28 @@ function batchNoticeIn(panel, className) {
   return elements(panel.dom.notices).find((node) => hasClass(node, className)) || null
 }
 
+function recordSessionStatusWrites(panel) {
+  const node = panel.dom.sessionStatus
+  const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'textContent')
+  const writes = []
+  Object.defineProperty(node, 'textContent', {
+    configurable: true,
+    get() {
+      return descriptor.get.call(node)
+    },
+    set(value) {
+      writes.push(String(value))
+      descriptor.set.call(node, value)
+    },
+  })
+  return writes
+}
+
+function fullUnreadNoteText(issues) {
+  const text = kit.batchUnreadGroupText(issues)
+  return text.title + '. ' + text.body
+}
+
 function noticeIsHiddenFromSight(node, panel) {
   const liveRegion = panel.dom.document.getElementById('session-status')
   let current = node
@@ -3204,18 +3226,16 @@ test('table: the note is raised for an earlier group marked lost and not when it
   assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
   assert.match(note.textContent, /ZZ-1/)
   assert.ok(note.textContent.includes('Check their pull requests before you approve them again.'))
-  assert.equal(note.getAttribute('role'), 'status', 'the note has its own polite status role')
+  assert.equal(note.getAttribute('role'), null, 'the note has no live role of its own')
   assert.equal(
     noticeIsHiddenFromSight(note, lost.panel),
     false,
     'the note is visible on the page',
   )
   assert.equal(
-    lost.panel.dom.document
-      .getElementById('session-status')
-      .textContent.includes('Earlier approval result not read'),
-    false,
-    'the note is not announced a second time through the summary region',
+    lost.panel.dom.document.getElementById('session-status').textContent,
+    fullUnreadNoteText(['ZZ-1']),
+    'the note is announced once through the announcement line',
   )
 
   const done = await tableWorld(t)
@@ -3274,14 +3294,15 @@ test('table: a read that proves a lost new group started keeps the note for the 
   assert.ok(note, 'the earlier group keeps a note when the read proves the new group started')
   assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
   assert.match(note.textContent, /ZZ-1/)
-  assert.equal(note.getAttribute('role'), 'status', 'the note has its own polite status role')
+  assert.equal(note.getAttribute('role'), null, 'the note has no live role of its own')
   assert.equal(noticeIsHiddenFromSight(note, world.panel), false, 'the note is visible')
-  const summary = world.panel.dom.document.getElementById('session-status').textContent
-  assert.ok(summary.length > 0, 'the result summary is announced')
+  const summaryText = world.panel.dom.document.getElementById('session-status').textContent
   assert.equal(
-    summary.includes('Earlier approval result not read'),
-    false,
-    'the note is not announced a second time through the summary region',
+    summaryText,
+    kit.batchSummaryText({ approved: 1, changed: 0, failed: 0 }) +
+      '. ' +
+      fullUnreadNoteText(['ZZ-1']),
+    'the announcement line holds the result summary followed by the note',
   )
 })
 
@@ -3302,6 +3323,136 @@ test('table: the note names every ticket of the earlier group, including one wit
     note.textContent.includes('The result for ZZ-1, ZZ-2 could not be read.'),
     'the note names both the ticket with a result and the pending one',
   )
+})
+
+test('table: the earlier group note is announced once and not again on later redraws', async (t) => {
+  const world = await offeredRunningWorld(t)
+  const writes = recordSessionStatusWrites(world.panel)
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  const sent = await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('new group started', 'sending', [], null, [])
+  const noteText = fullUnreadNoteText(['ZZ-1'])
+  let noteWrites = writes.filter((text) => text.includes('Earlier approval result not read'))
+  assert.equal(noteWrites.length, 1, 'the note is announced exactly once')
+  assert.equal(noteWrites[0], noteText, 'the announcement is the full note text')
+  await world.statusUpdate()
+  world.expect('status update keeps the note', 'sending', [], null, [])
+  await world.press('batch-back')
+  world.expect('Back keeps the note', 'list', [], RUNNING_TEXT, [])
+  await world.tick()
+  assert.deepEqual(
+    await world.answerRead(groupRecord(sent.confirmationId, { 'AA-1': 'approved' })),
+    { confirmationId: sent.confirmationId },
+  )
+  world.expect('new group done', 'list', [], DONE_TEXT, [])
+  noteWrites = writes.filter((text) => text.includes('Earlier approval result not read'))
+  assert.equal(noteWrites.length, 1, 'later status updates, Back and a poll never announce it again')
+})
+
+test('table: the earlier group note and a result summary are announced in one write', async (t) => {
+  const world = await offeredRunningWorld(t)
+  const writes = recordSessionStatusWrites(world.panel)
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  const sentId = world.panel.batchRunRequests[0].args.confirmationId
+  await world.answerRun(new Error('start answer lost'))
+  world.expect('lost start answer', 'sending', [], null, [])
+  assert.deepEqual(
+    await world.answerRead(groupRecord(sentId, { 'AA-1': 'approved' })),
+    { confirmationId: sentId },
+    'the pending group is read by its own id',
+  )
+  world.expect('read proves the new group started and finished', 'result', [], null, [])
+  const noteText = fullUnreadNoteText(['ZZ-1'])
+  const summaryText = kit.batchSummaryText({ approved: 1, changed: 0, failed: 0 })
+  const noteWrites = writes.filter((text) => text.includes('Earlier approval result not read'))
+  assert.equal(noteWrites.length, 1, 'the note is announced exactly once')
+  assert.equal(noteWrites[0], summaryText + '. ' + noteText, 'the summary then the note in one write')
+  const summaryWrites = writes.filter((text) => text.includes('Approved: 1.'))
+  assert.equal(summaryWrites.length, 1, 'the result summary is announced exactly once')
+  await world.statusUpdate()
+  await world.statusUpdate()
+  const noteWritesAfter = writes.filter((text) => text.includes('Earlier approval result not read'))
+  assert.equal(noteWritesAfter.length, 1, 'later status updates never announce the note again')
+})
+
+test('table: focus on the unread note Dismiss survives a status redraw and moves to a control after Dismiss', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('new group started', 'sending', [], null, [])
+  const dismissBefore = elements(world.panel.dom.notices).find((node) =>
+    hasClass(node, 'batch-unread-dismiss'),
+  )
+  assert.ok(dismissBefore, 'the note has a Dismiss button')
+  dismissBefore.focus()
+  assert.equal(world.panel.dom.document.activeElement, dismissBefore)
+  await world.statusUpdate()
+  const dismissAfter = elements(world.panel.dom.notices).find((node) =>
+    hasClass(node, 'batch-unread-dismiss'),
+  )
+  assert.ok(dismissAfter)
+  assert.notEqual(dismissAfter, dismissBefore, 'the status redraw replaces the button node')
+  assert.equal(world.panel.dom.document.activeElement, dismissAfter, 'focus stays on the Dismiss button')
+  assert.equal(
+    dismissAfter.getAttribute('data-focus-id'),
+    dismissBefore.getAttribute('data-focus-id'),
+  )
+  dismissAfter.click()
+  await flush(100)
+  assert.equal(batchNoticeIn(world.panel, 'notice-batch-unread'), null, 'Dismiss removes the note')
+  const active = world.panel.dom.document.activeElement
+  assert.ok(active, 'a control takes focus after Dismiss')
+  assert.notEqual(active, dismissAfter)
+  assert.notEqual(active, world.panel.dom.document.body)
+  assert.equal(walk(world.panel.dom.document.body).includes(active), true)
+  assert.equal(active.disabled, false, 'the new focus target is enabled')
+  assert.match(active.getAttribute('data-focus-id') || '', /\S/)
+})
+
+test('table: focus on the refusal Dismiss survives a status redraw and moves to a control after Dismiss', async (t) => {
+  const world = await tableWorld(t)
+  await world.answerRead({ state: 'unknown' })
+  await world.press('batch-entry-button')
+  await world.select('AA-1')
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  await world.press('batch-back')
+  await world.answerRun({ state: 'busy' })
+  world.expect('busy after Back', 'list', [], null, [])
+  const dismissBefore = elements(world.panel.dom.notices).find((node) =>
+    hasClass(node, 'batch-refusal-dismiss'),
+  )
+  assert.ok(dismissBefore, 'the refusal notice has a Dismiss button')
+  dismissBefore.focus()
+  assert.equal(world.panel.dom.document.activeElement, dismissBefore)
+  await world.statusUpdate()
+  const dismissAfter = elements(world.panel.dom.notices).find((node) =>
+    hasClass(node, 'batch-refusal-dismiss'),
+  )
+  assert.ok(dismissAfter)
+  assert.notEqual(dismissAfter, dismissBefore, 'the status redraw replaces the button node')
+  assert.equal(world.panel.dom.document.activeElement, dismissAfter, 'focus stays on the Dismiss button')
+  assert.equal(
+    dismissAfter.getAttribute('data-focus-id'),
+    dismissBefore.getAttribute('data-focus-id'),
+  )
+  dismissAfter.click()
+  await flush(100)
+  assert.equal(batchNoticeIn(world.panel, 'notice-batch-refusal'), null, 'Dismiss removes the refusal')
+  const active = world.panel.dom.document.activeElement
+  assert.ok(active, 'a control takes focus after Dismiss')
+  assert.notEqual(active, dismissAfter)
+  assert.notEqual(active, world.panel.dom.document.body)
+  assert.equal(walk(world.panel.dom.document.body).includes(active), true)
+  assert.equal(active.disabled, false, 'the new focus target is enabled')
+  assert.match(active.getAttribute('data-focus-id') || '', /\S/)
 })
 
 test('table: a refusal that arrives after Back shows the reason on the list in visible text', async (t) => {
