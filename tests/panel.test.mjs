@@ -13174,6 +13174,10 @@ test('README describes the shared list and board columns, the header wording and
     /\| `panel-board-some-empty` \| `http:\/\/127\.0\.0\.1:8765\/panel\/index\.html\?demo=1&width=900&state=board-some-empty` \| light, dark \|/,
   )
   assert.match(readme, /For DEV-806/)
+  assert.match(
+    readme,
+    /only an idea ticket leaves the steps out, and a ticket without a claim shows all six as `Not known`/,
+  )
 })
 
 function questionRow(overrides = {}) {
@@ -19254,6 +19258,22 @@ function stepPairs(steps) {
   return steps.map((step) => [step.label, step.state])
 }
 
+function queueOnlySnapshot(overrides = {}) {
+  return baseSnapshot({
+    claims: [],
+    ownerQueue: [
+      {
+        type: 'decision',
+        issue: 'QQ-1',
+        title: 'Choose the date',
+        since: '2026-02-01T11:00:00Z',
+        url: 'https://linear.app/example/issue/QQ-1',
+      },
+    ],
+    ...overrides,
+  })
+}
+
 test('ticketSteps maps each stage group to Now with Done before and To come after', () => {
   const cases = [
     [['claimed', 'triage', 'architect', 'spec'], 0],
@@ -19450,6 +19470,83 @@ test('ticketSteps marks Merged Done only with recorded merge data and Not known 
   )
   const ideaTicket = ticketFromModel(ideaModel, 'AA-1')
   assert.equal(viewModel.ticketSteps(ideaModel, ideaTicket), null)
+
+  const missingKindModel = viewModel.buildViewModel(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-2', kind: null, stage: 'dev', status: 'working' })],
+    }),
+    '',
+  )
+  const missingKindTicket = ticketFromModel(missingKindModel, 'AA-2')
+  assert.ok(missingKindTicket)
+  assert.equal(missingKindTicket.kind, null)
+  const missingKindSteps = viewModel.ticketSteps(missingKindModel, missingKindTicket)
+  assert.deepEqual(stepPairs(missingKindSteps), [
+    ['Planned', 'Not known'],
+    ['Built', 'Not known'],
+    ['Checked', 'Not known'],
+    ['Reviewed', 'Not known'],
+    ['Your OK', 'Not known'],
+    ['Merged', 'Not known'],
+  ])
+
+  const missingKindReleased = viewModel.buildViewModel(
+    baseSnapshot({
+      claims: [claim({ issue: 'AA-3', kind: null, stage: 'released', status: 'done' })],
+      recent: [{ time: '2026-02-01T11:00:00Z', issue: 'AA-3', type: 'merged' }],
+    }),
+    '',
+  )
+  const missingKindReleasedTicket = ticketFromModel(missingKindReleased, 'AA-3')
+  assert.ok(missingKindReleasedTicket)
+  assert.deepEqual(
+    stepPairs(viewModel.ticketSteps(missingKindReleased, missingKindReleasedTicket)),
+    [
+      ['Planned', 'Not known'],
+      ['Built', 'Not known'],
+      ['Checked', 'Not known'],
+      ['Reviewed', 'Not known'],
+      ['Your OK', 'Not known'],
+      ['Merged', 'Not known'],
+    ],
+  )
+})
+
+test('ticketSteps shows all six steps as Not known for a ticket without a claim', () => {
+  const labels = ['Planned', 'Built', 'Checked', 'Reviewed', 'Your OK', 'Merged']
+  const snapshots = [
+    queueOnlySnapshot(),
+    queueOnlySnapshot({ recent: undefined }),
+    queueOnlySnapshot({
+      ownerQueue: [
+        {
+          type: 'approve-merge',
+          issue: 'QQ-1',
+          title: 'Approve the change',
+          since: '2026-02-01T11:00:00Z',
+          url: 'https://linear.app/example/issue/QQ-1',
+        },
+      ],
+    }),
+  ]
+  for (const snapshot of snapshots) {
+    const model = viewModel.buildViewModel(snapshot, '')
+    const ticket = ticketFromModel(model, 'QQ-1')
+    assert.ok(ticket)
+    assert.equal(ticket.kind, null)
+    assert.equal(ticket.stage, null)
+    const steps = viewModel.ticketSteps(snapshot, ticket)
+    assert.ok(Array.isArray(steps))
+    assert.equal(steps.length, 6)
+    assert.deepEqual(
+      steps.map((step) => step.label),
+      labels,
+    )
+    steps.forEach((step) => {
+      assert.equal(step.state, 'Not known')
+      assert.equal(step.word, 'Not known')
+    })
+  }
 })
 
 test('the ticket panel shows steps with words, keeps the role list below them and explains missing history or ideas', async () => {
@@ -19528,6 +19625,37 @@ test('the ticket panel shows steps with words, keeps the role list below them an
   assert.equal(elements(ideaDetails).some((node) => hasClass(node, 'ticket-steps')), false)
   assert.match(ideaDetails.textContent, /Developer is working on it/)
   assert.match(ideaDetails.textContent, /Earlier steps are not recorded\./)
+})
+
+test('the ticket panel shows all six Not known steps for a ticket without a claim', async () => {
+  const panel = await startPanel({ payload: okPayload(queueOnlySnapshot()), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'QQ-1').click()
+  await flush(3)
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const stepsList = elements(details).find((node) => hasClass(node, 'ticket-steps'))
+  assert.ok(stepsList)
+  const stepItems = elements(stepsList).filter((node) => hasClass(node, 'ticket-step'))
+  assert.deepEqual(
+    stepItems.map((item) => item.getAttribute('data-step-state')),
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
+  )
+  assert.deepEqual(
+    stepItems.map((item) => elements(item).find((node) => hasClass(node, 'step-word')).textContent),
+    ['Not known', 'Not known', 'Not known', 'Not known', 'Not known', 'Not known'],
+  )
+  assert.match(details.textContent, /Earlier steps are not recorded\./)
+  assert.equal(elements(details).some((node) => hasClass(node, 'ticket-idea-role')), false)
+})
+
+test('a ticket without a worker shows the role line once in the ticket panel', async () => {
+  const panel = await startPanel({ payload: okPayload(queueOnlySnapshot()), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'QQ-1').click()
+  await flush(3)
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const matches = details.textContent.match(/No one is working on it/g) || []
+  assert.equal(matches.length, 1)
 })
 
 test('the ticket panel sections are in order with the links row last and clear missing information', async () => {
@@ -21716,6 +21844,40 @@ test('every card names its progress step and unknown or non implementation ticke
     false,
     'a merge line card without a claim has no progress line',
   )
+})
+
+test('a claimless or kindless ticket card shows no progress line and no invented step', async () => {
+  const panel = await startBoardPanel({
+    snapshot: baseSnapshot({
+      claims: [
+        claim({
+          issue: 'NK-1',
+          title: 'Missing kind',
+          kind: null,
+          stage: 'dev',
+          status: 'working',
+        }),
+      ],
+      ownerQueue: [
+        {
+          type: 'decision',
+          issue: 'QQ-1',
+          title: 'Choose the date',
+          since: '2026-02-01T11:00:00Z',
+          url: 'https://linear.app/example/issue/QQ-1',
+        },
+      ],
+    }),
+  })
+  for (const key of ['QQ-1', 'NK-1']) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card)
+    assert.equal(elements(card).some((node) => hasClass(node, 'card-progress-track')), false)
+    const progress = elements(card).find((node) => hasClass(node, 'card-progress'))
+    assert.ok(progress)
+    assert.equal(progress.getAttribute('aria-label'), 'Progress not known')
+    assert.match(progress.textContent, /Progress not known/)
+  }
 })
 
 test('the card progress segments use theme tokens and no invented progress', () => {

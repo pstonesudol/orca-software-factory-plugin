@@ -2593,7 +2593,7 @@
           }
           var entries = []
           if (limitedHistory) {
-            if (t.hasWorker === true) {
+            if (t.hasWorker === true || (kind !== 'impl' && kind !== 'idea')) {
               entries.push({
                 role: vmIsText(t.workerRole) ? t.workerRole : null,
                 label: vmTextOr(t.roleLine, 'No one is working on it'),
@@ -2734,7 +2734,8 @@
 
         function ticketSteps(snapshot, ticket) {
           var t = ticket && typeof ticket === 'object' ? ticket : {}
-          if (t.kind !== 'impl') return null
+          var kind = vmIsText(t.kind) ? t.kind : null
+          if (kind === 'idea') return null
           var stage = vmIsText(t.stage) ? t.stage : null
           var labels = TICKET_STEP_DEFS.map(function (def) {
             return def.label
@@ -2747,6 +2748,7 @@
               return stepEntry(label, word)
             })
           }
+          if (kind !== 'impl') return all('Not known')
           if (stage === null) return all('Not known')
           if (stage === 'released') {
             return all(ticketMergedEvidence(snapshot, t) ? 'Done' : 'Not known')
