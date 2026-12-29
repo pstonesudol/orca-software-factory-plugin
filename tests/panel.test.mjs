@@ -21577,3 +21577,369 @@ test('the board changes write no browser storage and keep the width and motion g
   await flush(4)
   assert.equal(panel.approveRequests.length, 0)
 })
+
+function twoApproveSnapshot() {
+  const snapshot = approveSnapshot()
+  snapshot.claims.push(
+    claim({
+      issue: 'BB-2',
+      title: 'A second invented ticket',
+      repository: 'alpha',
+      stage: 'awaiting-approval',
+      status: 'needs-you-approve-merge',
+      needsOwner: true,
+      ownerAction: 'Approve the merge',
+      review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+      pr: {
+        number: 43,
+        url: 'https://github.com/example-org/alpha/pull/43',
+        state: 'open',
+        checks: 'passing',
+      },
+    }),
+  )
+  return snapshot
+}
+
+test('an unchanged status update keeps the ready board read, focus and later tickets while refreshing', async () => {
+  const pendingLocal = deferred()
+  const pendingRemote = deferred()
+  let localCalls = 0
+  let remoteCalls = 0
+  const panel = await startBoardPanel({
+    snapshot: twoApproveSnapshot(),
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls <= 2) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      if (args.issue === 'AA-1') return pendingLocal.promise
+      return sampleReviewAnswer(args.issue, { prNumber: 43 })
+    },
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls <= 2) return approveRemoteAnswer(args.issue)
+      if (args.issue === 'AA-1') return pendingRemote.promise
+      return approveRemoteAnswer(args.issue)
+    },
+  })
+  const first = moveHandleFor(panel.dom.content, 'AA-1')
+  const second = moveHandleFor(panel.dom.content, 'BB-2')
+  assert.ok(first)
+  assert.ok(second)
+  first.focus()
+  assert.equal(panel.dom.document.activeElement, first)
+
+  panel.handlers['status.changed'](okPayload(twoApproveSnapshot()))
+  await flush(3)
+  const firstDuring = moveHandleFor(panel.dom.content, 'AA-1')
+  const secondDuring = moveHandleFor(panel.dom.content, 'BB-2')
+  assert.ok(firstDuring, 'the ready handle stays while its refresh read is pending')
+  assert.ok(secondDuring, 'a later ticket is not reset while it waits in the queue')
+  assert.equal(panel.dom.document.activeElement, firstDuring, 'focus stays on Move to Merging')
+  assert.equal(localCalls, 3, 'only the first refresh read started')
+
+  pendingLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  pendingRemote.resolve(approveRemoteAnswer('AA-1'))
+  await flush(8)
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'))
+  assert.ok(moveHandleFor(panel.dom.content, 'BB-2'))
+  assert.equal(localCalls, 4, 'the second refresh read then runs once')
+  assert.equal(remoteCalls, 4)
+})
+
+test('a drag released during an unchanged refresh opens the confirmation without a stale message', async () => {
+  const pendingLocal = deferred()
+  const pendingRemote = deferred()
+  let localCalls = 0
+  let remoteCalls = 0
+  const panel = await startBoardPanel({
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return pendingLocal.promise
+    },
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+      return pendingRemote.promise
+    },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(panel.window.__boardTest.getDrag(), 'the drag stays active while refreshing')
+  const current = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(current)
+  current.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  pendingLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  pendingRemote.resolve(approveRemoteAnswer('AA-1'))
+  await flush(8)
+  assert.ok(approveConfirmIn(panel.dom.content), 'the confirmation opens after the drop')
+  assert.equal(
+    elements(panel.dom.content).some((node) => hasClass(node, 'board-move-message')),
+    false,
+    'no stale details message is left on the card',
+  )
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('leaving Approve several queues board reads again and brings the move handles back', async () => {
+  const panel = await startBoardPanel({ snapshot: twoApproveSnapshot() })
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'))
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry)
+  entry.click()
+  await flush(6)
+  const back = elements(panel.dom.content).find((node) => hasClass(node, 'batch-back'))
+  assert.ok(back)
+  back.click()
+  await flush(8)
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'), 'the handle returns after leaving Approve several')
+  assert.ok(moveHandleFor(panel.dom.content, 'BB-2'))
+})
+
+test('Escape cancels a drag and suppresses the click the browser sends on release', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  handle.click()
+  await flush(4)
+  assert.equal(detailsIn(panel.dom.content), undefined, 'the release click opens nothing')
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 0)
+  handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content), 'only the next click is suppressed')
+})
+
+test('a narrow side panel opened at 320 pixels shows the move button and refreshes it before ten minutes', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({ surface: 'panel', now: () => nowValue })
+  resizePanelWidth(panel, 320)
+  await flush(5)
+  assert.equal(elements(panel.dom.content).some((node) => hasClass(node, 'board')), false)
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle, 'the narrow list has the move button without ever being wide')
+  assert.ok(panel.reviewRequests.length >= 1)
+  assert.ok(panel.reviewRemoteRequests.length >= 1)
+
+  nowValue += 11 * 60 * 1000
+  const refreshed = okPayload(approveSnapshot())
+  refreshed.readAt = new Date(nowValue).toISOString()
+  refreshed.snapshot.generatedAt = refreshed.readAt
+  refreshed.lastGood = { snapshot: refreshed.snapshot, readAt: refreshed.readAt }
+  panel.handlers['status.changed'](refreshed)
+  await flush(8)
+  assert.ok(moveHandleFor(panel.dom.content, 'AA-1'), 'the list refresh keeps the handle fresh')
+})
+
+test('the board makes no detail or GitHub reads while approving is switched off or unsupported', async () => {
+  const off = await startBoardPanel({ snapshot: approveSnapshot({ actions: { approve: false } }) })
+  await flush(4)
+  assert.equal(off.reviewRequests.length, 0)
+  assert.equal(off.reviewRemoteRequests.length, 0)
+  assert.equal(moveHandleFor(off.dom.content, 'AA-1'), null)
+
+  const featureSets = [
+    ['ticket-detail', 'ticket-detail-remote'],
+    ['ticket-detail', 'owner-approve'],
+    ['ticket-detail-remote', 'owner-approve'],
+  ]
+  for (const features of featureSets) {
+    const unsupported = await startBoardPanel({
+      snapshot: approveSnapshot({ features }),
+    })
+    await flush(4)
+    assert.equal(unsupported.reviewRequests.length, 0, features.join('+'))
+    assert.equal(unsupported.reviewRemoteRequests.length, 0, features.join('+'))
+    assert.equal(moveHandleFor(unsupported.dom.content, 'AA-1'), null)
+  }
+
+  const on = await startBoardPanel()
+  assert.equal(on.reviewRequests.length, 1, 'one local read for one waiting ticket')
+  assert.equal(on.reviewRemoteRequests.length, 1, 'one remote read for one waiting ticket')
+})
+
+test('a folded Needs you stays folded when the repository filter changes and changes back', async () => {
+  const snapshot = foldingSnapshot({
+    claims: [
+      claim({
+        issue: 'N-1',
+        title: 'An alpha needs you ticket',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+      claim({
+        issue: 'N-2',
+        title: 'A beta needs you ticket',
+        repository: 'beta',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+      claim({ issue: 'B-1', title: 'A building ticket', repository: 'alpha', stage: 'dev', status: 'working' }),
+    ],
+  })
+  const panel = await startBoardPanel({ snapshot })
+  foldButtonFor(panel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'false')
+
+  panel.dom.select.value = 'beta'
+  panel.dom.select.dispatchEvent('change')
+  await flush(3)
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'false')
+  panel.dom.select.value = ''
+  panel.dom.select.dispatchEvent('change')
+  await flush(3)
+  assert.equal(
+    foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same tickets do not reopen the column',
+  )
+
+  const withNew = foldingSnapshot({
+    claims: [
+      ...snapshot.claims,
+      claim({
+        issue: 'N-3',
+        title: 'A new needs you ticket',
+        repository: 'alpha',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+    ],
+  })
+  panel.handlers['status.changed'](okPayload(withNew))
+  await flush(4)
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'true')
+})
+
+test('a kept ready read is dropped for a changed ticket, a changed read answer or an old read', async () => {
+  let localCalls = 0
+  let remoteCalls = 0
+  const pendingLocal = deferred()
+  const pendingRemote = deferred()
+  const panel = await startBoardPanel({
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return pendingLocal.promise
+    },
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+      return pendingRemote.promise
+    },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  const changed = approveSnapshot()
+  changed.claims[0].title = 'The ticket changed its title'
+  panel.handlers['status.changed'](okPayload(changed))
+  await flush(3)
+  assert.equal(moveHandleFor(panel.dom.content, 'AA-1'), null, 'the old ready read is not used for a changed ticket')
+  pendingLocal.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  pendingRemote.resolve(approveRemoteAnswer('AA-1'))
+  await flush(5)
+
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let ageLocal = 0
+  let ageRemote = 0
+  const ageLocalPending = deferred()
+  const ageRemotePending = deferred()
+  const agePanel = await startBoardPanel({
+    now: () => nowValue,
+    reviewRead: (args) => {
+      ageLocal += 1
+      if (ageLocal === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return ageLocalPending.promise
+    },
+    reviewRemoteRead: (args) => {
+      ageRemote += 1
+      if (ageRemote === 1) return approveRemoteAnswer(args.issue)
+      return ageRemotePending.promise
+    },
+  })
+  assert.ok(moveHandleFor(agePanel.dom.content, 'AA-1'))
+  nowValue += 11 * 60 * 1000
+  agePanel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.equal(
+    moveHandleFor(agePanel.dom.content, 'AA-1'),
+    null,
+    'the kept read is too old to keep the button during a refresh',
+  )
+  ageLocalPending.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  ageRemotePending.resolve(approveRemoteAnswer('AA-1'))
+  await flush(5)
+
+  let noLocal = 0
+  let noRemote = 0
+  const noLocalPending = deferred()
+  const noRemotePending = deferred()
+  const noPanel = await startBoardPanel({
+    reviewRead: (args) => {
+      noLocal += 1
+      if (noLocal === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return noLocalPending.promise
+    },
+    reviewRemoteRead: (args) => {
+      noRemote += 1
+      if (noRemote === 1) return approveRemoteAnswer(args.issue)
+      return noRemotePending.promise
+    },
+  })
+  assert.ok(moveHandleFor(noPanel.dom.content, 'AA-1'))
+  noPanel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(moveHandleFor(noPanel.dom.content, 'AA-1'), 'the ready handle stays while the refresh read is pending')
+  noLocalPending.resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  noRemotePending.resolve(
+    approveRemoteAnswer('AA-1', {
+      approval: { ready: false, reason: 'checks are failing', headMatches: true },
+    }),
+  )
+  await flush(6)
+  assert.equal(
+    moveHandleFor(noPanel.dom.content, 'AA-1'),
+    null,
+    'a refresh read that now says no removes the button',
+  )
+})
+
+test('a changed ticket title ends an active drag with a plain message and sends nothing', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  const changed = approveSnapshot()
+  changed.claims[0].title = 'A changed invented ticket'
+  panel.handlers['status.changed'](okPayload(changed))
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  const message = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'board-move-message'),
+  )
+  assert.ok(message)
+  assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
+  assert.equal(panel.approveRequests.length, 0)
+})

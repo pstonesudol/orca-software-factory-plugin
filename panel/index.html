@@ -6145,11 +6145,22 @@
               continue
             }
             var title = approveIsText(claim.title) ? claim.title : null
+            var claimPr =
+              claim.pr && typeof claim.pr === 'object' ? claim.pr : {}
             list.push({
               key: claim.issue,
               title: title,
               titleLabel: title !== null ? title : claim.issue,
               repository: approveIsText(claim.repository) ? claim.repository : '',
+              stage: approveIsText(claim.stage) ? claim.stage : null,
+              status: approveIsText(claim.status) ? claim.status : null,
+              prNumber:
+                claimPr.number !== null && claimPr.number !== undefined
+                  ? claimPr.number
+                  : null,
+              prState: approveIsText(claimPr.state) ? claimPr.state : null,
+              ownerAction: approveIsText(claim.ownerAction) ? claim.ownerAction : null,
+              needsOwner: claim.needsOwner === true,
               fromOwnerQueue: false,
             })
           }
@@ -6376,7 +6387,9 @@
           batchReadGeneration += 1
           batchReadQueue = []
           batchReadActive = null
+          batchReadActiveIdentity = null
           batchReads = {}
+          boardLastSeenSnapshot = null
         }
 
         function batchReadableTicket(snapshot, ticket) {
@@ -6421,7 +6434,7 @@
           })
         }
 
-        function batchReadTicket(issue, generation) {
+        function batchReadTicket(issue, generation, boardIdentity) {
           var localPromise = batchRequestBusyRetry('review.read', { issue: issue }, 60000, false)
           var remotePromise = batchRequestBusyRetry(
             'review.remote.read',
@@ -6450,17 +6463,21 @@
               }
               var localAt = localAnswer.state === 'ok' ? nowMs() : null
               var remoteAt = remoteAnswer.state === 'ok' ? nowMs() : null
-              batchReads[issue] = batchReadFromAnswers(localAnswer, remoteAnswer, localAt, remoteAt)
+              var nextRead = batchReadFromAnswers(localAnswer, remoteAnswer, localAt, remoteAt)
+              if (approveIsText(boardIdentity)) nextRead.boardIdentity = boardIdentity
+              batchReads[issue] = nextRead
               return issue
             })
             .catch(function () {
               if (generation !== batchReadGeneration) return null
-              batchReads[issue] = batchReadFromAnswers(
+              var failedRead = batchReadFromAnswers(
                 { state: 'failed' },
                 { state: 'failed' },
                 null,
                 null,
               )
+              if (approveIsText(boardIdentity)) failedRead.boardIdentity = boardIdentity
+              batchReads[issue] = failedRead
               return issue
             })
         }
@@ -6472,14 +6489,18 @@
           var issue = next.issue
           var generation = batchReadGeneration
           batchReadActive = issue
+          batchReadActiveIdentity = approveIsText(next.boardIdentity) ? next.boardIdentity : null
           if (next.keepReady !== true) {
             batchReads[issue] = { status: 'checking' }
           }
           if ((batchOpen || boardReadsWanted()) && currentSnapshot !== null && !renderingSnapshot) {
             renderCurrentSnapshot()
           }
-          batchReadTicket(issue, generation).then(function (done) {
-            if (batchReadActive === issue) batchReadActive = null
+          batchReadTicket(issue, generation, batchReadActiveIdentity).then(function (done) {
+            if (batchReadActive === issue) {
+              batchReadActive = null
+              batchReadActiveIdentity = null
+            }
             if (done === null) return
             if ((batchOpen || boardReadsWanted()) && currentSnapshot !== null) {
               if (batchOpen) batchReconcileSelection(currentSnapshot)
@@ -6492,18 +6513,43 @@
         function batchQueueIssue(issue, options) {
           if (!approveIsText(issue)) return
           var opts = approveIsObject(options) ? options : {}
+          var boardIdentity = approveIsText(opts.boardIdentity) ? opts.boardIdentity : null
           if (opts.keepReady !== true) {
             batchReads[issue] = { status: 'checking' }
           }
-          var inQueue = false
+          var queueIndex = -1
           for (var index = 0; index < batchReadQueue.length; index += 1) {
             if (batchReadQueue[index] && batchReadQueue[index].issue === issue) {
-              inQueue = true
+              queueIndex = index
               break
             }
           }
-          if (batchReadActive !== issue && !inQueue) {
-            batchReadQueue.push({ issue: issue, keepReady: opts.keepReady === true })
+          if (batchReadActive === issue) {
+            var identityChanged =
+              boardIdentity !== null && batchReadActiveIdentity !== boardIdentity
+            if (queueIndex === -1 && identityChanged) {
+              batchReadQueue.push({
+                issue: issue,
+                keepReady: opts.keepReady === true,
+                boardIdentity: boardIdentity,
+              })
+            } else if (queueIndex !== -1) {
+              if (boardIdentity !== null) {
+                batchReadQueue[queueIndex].boardIdentity = boardIdentity
+                batchReadQueue[queueIndex].keepReady = opts.keepReady === true
+              }
+            }
+          } else if (queueIndex === -1) {
+            batchReadQueue.push({
+              issue: issue,
+              keepReady: opts.keepReady === true,
+              boardIdentity: boardIdentity,
+            })
+          } else {
+            if (boardIdentity !== null) {
+              batchReadQueue[queueIndex].boardIdentity = boardIdentity
+            }
+            if (opts.keepReady !== true) batchReadQueue[queueIndex].keepReady = false
           }
           Promise.resolve().then(function () {
             batchPumpReads()
@@ -9469,6 +9515,7 @@
         var batchReads = {}
         var batchReadQueue = []
         var batchReadActive = null
+        var batchReadActiveIdentity = null
         var batchReadGeneration = 0
         var batchNotes = []
         var batchConfirmReadyAt = 0
@@ -10616,6 +10663,22 @@
           return null
         }
 
+        function boardTicketIdentity(ticket) {
+          if (!approveIsObject(ticket)) return ''
+          return [
+            approveIsText(ticket.key) ? ticket.key : '',
+            approveIsText(ticket.repository) ? ticket.repository : '',
+            ticket.prNumber === null || ticket.prNumber === undefined
+              ? ''
+              : String(ticket.prNumber),
+            approveIsText(ticket.prState) ? ticket.prState : '',
+            approveIsText(ticket.stage) ? ticket.stage : '',
+            approveIsText(ticket.status) ? ticket.status : '',
+            approveIsText(ticket.title) ? ticket.title : '',
+            approveIsText(ticket.ownerAction) ? ticket.ownerAction : '',
+          ].join('|')
+        }
+
         function boardAvailabilityFor(ticket, snapshot) {
           var snap = snapshot || currentSnapshot
           var candidate = boardCandidateTicket(snap, ticket)
@@ -10628,7 +10691,22 @@
               pullRequestNumber: null,
             }
           }
-          var state = batchRowState(candidate, snap, batchReads[candidate.key])
+          var read = batchReads[candidate.key]
+          if (
+            approveIsObject(read) &&
+            read.status === 'done' &&
+            approveIsText(read.boardIdentity) &&
+            read.boardIdentity !== boardTicketIdentity(candidate)
+          ) {
+            return {
+              available: false,
+              reason: boardMoveUpdatedReason(),
+              readAgain: false,
+              headSha: null,
+              pullRequestNumber: null,
+            }
+          }
+          var state = batchRowState(candidate, snap, read)
           return {
             available: state.selectable === true,
             reason: state.reason,
@@ -10654,11 +10732,23 @@
           return moves
         }
 
+        function boardApprovalGate(snapshot) {
+          if (!approveIsObject(snapshot)) return false
+          var features = Array.isArray(snapshot.features) ? snapshot.features : []
+          if (
+            features.indexOf('ticket-detail') === -1 ||
+            features.indexOf('ticket-detail-remote') === -1 ||
+            features.indexOf('owner-approve') === -1
+          ) {
+            return false
+          }
+          return !!(snapshot.actions && snapshot.actions.approve === true)
+        }
+
         function boardReadsWanted() {
           if (!approveIsObject(currentSnapshot)) return false
           if (settingsOpen || batchOpen) return false
-          if (currentSurface === 'editor') return true
-          return panelViewMode() === 'board'
+          return true
         }
 
         function boardMaybeQueueReads(snapshot) {
@@ -10666,10 +10756,21 @@
           if (currentOptions && currentOptions.demo === true) return
           if (boardLastSeenSnapshot === snapshot) return
           boardLastSeenSnapshot = snapshot
+          if (!boardApprovalGate(snapshot)) return
           var candidates = batchCandidates(snapshot)
           candidates.forEach(function (candidate) {
             if (!batchReadableTicket(snapshot, candidate)) return
-            batchQueueIssue(candidate.key, { keepReady: false })
+            var identity = boardTicketIdentity(candidate)
+            var existing = batchReads[candidate.key]
+            var keepReady = approveIsObject(existing) && existing.status === 'done'
+            if (keepReady && existing.boardIdentity !== identity) {
+              delete batchReads[candidate.key]
+              keepReady = false
+            }
+            batchQueueIssue(candidate.key, {
+              keepReady: keepReady,
+              boardIdentity: identity,
+            })
           })
         }
 
@@ -10700,8 +10801,23 @@
           return identities
         }
 
+        function boardUnfilteredNeedsYouTickets(column) {
+          var model = currentModel
+          if (currentSnapshot !== null && repoFilter && model && model.filter) {
+            model = buildViewModel(currentSnapshot, '')
+          }
+          if (model && Array.isArray(model.columns)) {
+            for (var index = 0; index < model.columns.length; index += 1) {
+              if (model.columns[index] && model.columns[index].key === 'needs-you') {
+                return model.columns[index].tickets
+              }
+            }
+          }
+          return column && column.tickets
+        }
+
         function boardUpdateNeedsYouFold(column) {
-          var identities = boardNeedsYouIdentities(column && column.tickets)
+          var identities = boardNeedsYouIdentities(boardUnfilteredNeedsYouTickets(column))
           var hasNew = identities.some(function (identity) {
             return foldedNeedsYouSeen[identity] !== true
           })
@@ -11105,6 +11221,7 @@
               repository: ticket.repository,
               pullRequestNumber: startAvailability.pullRequestNumber,
               headSha: startAvailability.headSha,
+              identity: boardTicketIdentity(ticket),
             },
           }
           if (
@@ -11244,6 +11361,7 @@
           if (boardDrag === null && boardPendingPointer === null) return
           if (event.preventDefault) event.preventDefault()
           if (event.stopPropagation) event.stopPropagation()
+          boardSuppressClick = true
           boardDragEnd()
         }
 
@@ -11389,6 +11507,12 @@
           }
           var expected = drag.expected
           if (approveIsObject(expected)) {
+            if (
+              approveIsText(expected.identity) &&
+              expected.identity !== boardTicketIdentity(ticket)
+            ) {
+              return { state: 'drop', reason: boardMoveUpdatedReason(), ticket: ticket }
+            }
             if (
               expected.repository !== ticket.repository ||
               expected.pullRequestNumber !== availability.pullRequestNumber ||
@@ -12904,10 +13028,15 @@
               ? capturedInfo
               : focusInfoFromFocusId(focusId)
           if (!requested || !isText(requested.key)) return null
+          var requestedIsMoveButton =
+            requested.kind === 'button' &&
+            isText(requested.id) &&
+            requested.id.indexOf('card-move|') === 0
           if (
             requested.kind !== 'title' &&
             requested.kind !== 'ticket' &&
-            requested.kind !== 'pr'
+            requested.kind !== 'pr' &&
+            !requestedIsMoveButton
           ) {
             return null
           }
@@ -12947,7 +13076,9 @@
           })
           for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
             var card = candidates[candidateIndex].card
-            var sameControl = focusControlOnCard(card, requested.kind)
+            var sameControl = requestedIsMoveButton
+              ? null
+              : focusControlOnCard(card, requested.kind)
             if (sameControl) return sameControl
             var titleControl = focusControlOnCard(card, 'title')
             if (titleControl) return titleControl
