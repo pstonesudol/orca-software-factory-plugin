@@ -895,6 +895,8 @@ test('reviewText hides local paths after a terminal code anywhere before the pat
     'FAIL\u009b0m/home/alex/x',
     '\u009b31mFAIL/home/alex/x',
     'FAIL\u009b0mmore/home/alex/x',
+    'FAIL\u009bK/home/alex/x',
+    'FAIL\u009b0K/home/alex/x',
     'FAIL\u001b[K/home/alex/x',
     'FAIL\u001b[0K/home/alex/x',
     'FAIL\u001b[2K/home/alex/x',
