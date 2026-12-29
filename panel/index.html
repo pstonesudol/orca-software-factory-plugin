@@ -10803,15 +10803,20 @@
           return identities
         }
 
-        function boardUnfilteredNeedsYouTickets(column) {
+        function boardUnfilteredModel() {
           var model = currentModel
           if (currentSnapshot !== null && repoFilter && model && model.filter) {
             model = buildViewModel(currentSnapshot, '')
           }
-          if (model && Array.isArray(model.columns)) {
-            for (var index = 0; index < model.columns.length; index += 1) {
-              if (model.columns[index] && model.columns[index].key === 'needs-you') {
-                return model.columns[index].tickets
+          return model
+        }
+
+        function boardUnfilteredNeedsYouTickets(column, model) {
+          var viewModel = model || boardUnfilteredModel()
+          if (viewModel && Array.isArray(viewModel.columns)) {
+            for (var index = 0; index < viewModel.columns.length; index += 1) {
+              if (viewModel.columns[index] && viewModel.columns[index].key === 'needs-you') {
+                return viewModel.columns[index].tickets
               }
             }
           }
@@ -10819,7 +10824,13 @@
         }
 
         function boardUpdateNeedsYouFold(column) {
-          var identities = boardNeedsYouIdentities(boardUnfilteredNeedsYouTickets(column))
+          var model = boardUnfilteredModel()
+          var identities = boardNeedsYouIdentities(boardUnfilteredNeedsYouTickets(column, model))
+          var sourceUnreadable =
+            !model ||
+            model.claimsReadable === false ||
+            model.ownerQueueReadable === false ||
+            model.questionsState !== 'ok'
           var hasNew = identities.some(function (identity) {
             return foldedNeedsYouSeen[identity] !== true
           })
@@ -10828,6 +10839,11 @@
             announceSession('Needs you is open')
           }
           var nextSeen = {}
+          if (sourceUnreadable) {
+            Object.keys(foldedNeedsYouSeen).forEach(function (identity) {
+              if (foldedNeedsYouSeen[identity] === true) nextSeen[identity] = true
+            })
+          }
           identities.forEach(function (identity) {
             nextSeen[identity] = true
           })

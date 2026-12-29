@@ -21349,6 +21349,79 @@ test('Needs you reopens for a new ticket or question but not for the same ones a
   assert.equal(withQuestion.dom.sessionStatus.textContent, 'Needs you is open')
 })
 
+test('a folded Needs you keeps its seen set across an unreadable question or owner queue read', async () => {
+  const questionOne = {
+    botId: 'factory-lead',
+    number: 11,
+    title: 'An invented question',
+    text: 'Should this stay folded?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  }
+  const questionsPanel = await startBoardPanel({
+    snapshot: questionSnapshot([questionOne]),
+  })
+  foldButtonFor(questionsPanel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(
+    foldButtonFor(questionsPanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+  )
+  const questionsUnreadable = questionSnapshot([questionOne])
+  questionsUnreadable.questions = null
+  questionsUnreadable.ownerNeeds = ownerNeedsFor(questionsUnreadable)
+  questionsPanel.handlers['status.changed'](okPayload(questionsUnreadable))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(questionsPanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the unreadable question update keeps the column folded',
+  )
+  questionsPanel.handlers['status.changed'](okPayload(questionSnapshot([questionOne])))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(questionsPanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same question does not count as new when it returns',
+  )
+  assert.equal(questionsPanel.dom.sessionStatus.textContent, 'Needs you is closed')
+
+  const queueItem = {
+    type: 'decision',
+    issue: 'O-1',
+    title: 'An invented owner queue item',
+    since: '2026-02-01T11:00:00Z',
+    url: null,
+  }
+  const queuePanel = await startBoardPanel({
+    snapshot: foldingSnapshot({ ownerQueue: [queueItem] }),
+  })
+  foldButtonFor(queuePanel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(
+    foldButtonFor(queuePanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+  )
+  queuePanel.handlers['status.changed'](okPayload(foldingSnapshot({ ownerQueue: null })))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(queuePanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the unreadable owner queue update keeps the column folded',
+  )
+  queuePanel.handlers['status.changed'](
+    okPayload(foldingSnapshot({ ownerQueue: [queueItem] })),
+  )
+  await flush(4)
+  assert.equal(
+    foldButtonFor(queuePanel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same owner queue item does not count as new when it returns',
+  )
+  assert.equal(queuePanel.dom.sessionStatus.textContent, 'Needs you is closed')
+})
+
 test('every card names its progress step and unknown or non implementation tickets invent none', async () => {
   const snapshot = baseSnapshot({
     features: ['merge-line'],
