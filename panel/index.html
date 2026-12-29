@@ -7842,18 +7842,13 @@
             batchLastRecord && Array.isArray(batchLastRecord.entries)
               ? batchLastRecord.entries
               : []
-          var unclear = []
-          var all = []
+          var issues = []
           rows.forEach(function (row) {
             if (!approveIsObject(row) || !approveIsText(row.issue)) return
-            all.push(row.issue)
-            if (row.word === null || row.word === 'unclear') unclear.push(row.issue)
+            issues.push(row.issue)
           })
-          var issues = unclear.length > 0 ? unclear : all
           if (issues.length === 0) return
           batchUnreadGroups[previousId] = { issues: issues }
-          var text = batchUnreadGroupText(issues)
-          announceSession(text.title + '. ' + text.body)
         }
 
         function renderBatchUnreadGroupNotices() {
@@ -7863,6 +7858,7 @@
             var text = batchUnreadGroupText(entry.issues)
             var box = el('div', 'notice notice-batch-unread')
             box.setAttribute('data-batch-unread', key)
+            box.setAttribute('role', 'status')
             box.appendChild(el('p', 'notice-title', text.title))
             box.appendChild(el('p', null, text.body))
             var dismiss = el('button', 'batch-unread-dismiss', 'Dismiss')

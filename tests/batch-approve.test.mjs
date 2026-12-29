@@ -3204,11 +3204,18 @@ test('table: the note is raised for an earlier group marked lost and not when it
   assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
   assert.match(note.textContent, /ZZ-1/)
   assert.ok(note.textContent.includes('Check their pull requests before you approve them again.'))
-  assert.ok(
+  assert.equal(note.getAttribute('role'), 'status', 'the note has its own polite status role')
+  assert.equal(
+    noticeIsHiddenFromSight(note, lost.panel),
+    false,
+    'the note is visible on the page',
+  )
+  assert.equal(
     lost.panel.dom.document
       .getElementById('session-status')
       .textContent.includes('Earlier approval result not read'),
-    'the note is announced once',
+    false,
+    'the note is not announced a second time through the summary region',
   )
 
   const done = await tableWorld(t)
@@ -3241,6 +3248,59 @@ test('table: the note is raised for an earlier group marked lost and not when it
   assert.equal(
     many.body,
     'The result for AA-1, AA-2, AA-3, AA-4, AA-5, AA-6, AA-7, AA-8, AA-9, AA-10 and 2 more could not be read. Check their pull requests before you approve them again.',
+  )
+})
+
+test('table: a read that proves a lost new group started keeps the note for the earlier group', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  const sentId = world.panel.batchRunRequests[0].args.confirmationId
+  await world.answerRun(new Error('start answer lost'))
+  world.expect('lost start answer', 'sending', [], null, [])
+  assert.equal(
+    batchNoticeIn(world.panel, 'notice-batch-unread'),
+    null,
+    'a lost start answer alone keeps no note',
+  )
+  assert.deepEqual(
+    await world.answerRead(groupRecord(sentId, { 'AA-1': 'approved' })),
+    { confirmationId: sentId },
+    'the pending group is read by its own id',
+  )
+  world.expect('read proves the new group started and finished', 'result', [], null, [])
+  const note = batchNoticeIn(world.panel, 'notice-batch-unread')
+  assert.ok(note, 'the earlier group keeps a note when the read proves the new group started')
+  assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
+  assert.match(note.textContent, /ZZ-1/)
+  assert.equal(note.getAttribute('role'), 'status', 'the note has its own polite status role')
+  assert.equal(noticeIsHiddenFromSight(note, world.panel), false, 'the note is visible')
+  const summary = world.panel.dom.document.getElementById('session-status').textContent
+  assert.ok(summary.length > 0, 'the result summary is announced')
+  assert.equal(
+    summary.includes('Earlier approval result not read'),
+    false,
+    'the note is not announced a second time through the summary region',
+  )
+})
+
+test('table: the note names every ticket of the earlier group, including one with a result', async (t) => {
+  const world = await offeredRunningWorld(t)
+  await world.tick()
+  await world.answerRead(groupRecord(ZZ_ID, { 'ZZ-1': 'changed', 'ZZ-2': null }))
+  world.expect('earlier group still has one pending ticket', 'selecting', ['AA-1'], RUNNING_TEXT, [])
+  await world.toConfirm()
+  await world.confirm()
+  world.expectedRuns = 1
+  await world.answerRun((args) => ({ state: 'started', confirmationId: args.confirmationId }))
+  world.expect('new group started', 'sending', [], null, [])
+  const note = batchNoticeIn(world.panel, 'notice-batch-unread')
+  assert.ok(note, 'the earlier group keeps a note')
+  assert.equal(note.getAttribute('data-batch-unread'), ZZ_ID)
+  assert.ok(
+    note.textContent.includes('The result for ZZ-1, ZZ-2 could not be read.'),
+    'the note names both the ticket with a result and the pending one',
   )
 })
 
