@@ -20689,3 +20689,891 @@ test('the ticket height uses the real stage position below notices and does not 
     },
   )
 })
+
+function boardColumnByKey(content, key) {
+  return boardColumns(content).find((column) => column.getAttribute('data-column') === key) || null
+}
+
+function moveHandleFor(content, key) {
+  const card = cardByKey(content, key)
+  if (!card) return null
+  return elements(card).find((node) => hasClass(node, 'card-move-handle')) || null
+}
+
+function foldButtonFor(content, key) {
+  const column = boardColumnByKey(content, key)
+  if (!column) return null
+  return elements(column).find((node) => hasClass(node, 'column-fold')) || null
+}
+
+function pointerEvent(type, props = {}) {
+  return {
+    type,
+    pointerId: 1,
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+    preventDefault() {},
+    stopPropagation() {},
+    ...props,
+  }
+}
+
+const BOARD_TEST_SCRIPT = [
+  'window.__boardTest = {',
+  '  setDrop: function (name) { boardDropColumnAt = function () { return name; }; },',
+  '  getDrag: function () { return boardDrag; },',
+  '  getIntent: function () { return boardMoveIntent; },',
+  '  getMessage: function (key) { return boardMoveMessages[key] || null; },',
+  '  getMoves: function (ticket, columnKey) { return boardMovesFor(ticket, columnKey); },',
+  '  getBoardMoves: function () { return BOARD_MOVES.slice(); },',
+  '  pushMove: function (move) { BOARD_MOVES.push(move); },',
+  '  startMove: function (move, ticket) { boardMoveStart(move, ticket); },',
+  '};',
+].join('\n')
+
+async function startBoardPanel(options = {}) {
+  const snapshot = options.snapshot || approveSnapshot()
+  const panel = await startPanel({
+    payload: options.payload || okPayload(snapshot),
+    surface: options.surface || 'editor',
+    reviewRead: options.reviewRead || ((args) => sampleReviewAnswer(args.issue, { prNumber: 42 })),
+    reviewRemoteRead: options.reviewRemoteRead || ((args) => approveRemoteAnswer(args.issue)),
+    approveRun: options.approveRun,
+    appendScript: options.appendScript === undefined ? BOARD_TEST_SCRIPT : options.appendScript,
+    ...(typeof options.now === 'function' ? { now: options.now } : {}),
+  })
+  await flush(4)
+  return panel
+}
+
+function dragPointerTo(handle, start, move, end) {
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', start))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', move))
+  if (end) handle.dispatchEvent('pointerup', pointerEvent('pointerup', end))
+}
+
+test('a board drop on Merging opens the existing confirmation and sends one approve.run after confirm', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({ now: () => nowValue })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle, 'ready card has a move handle')
+  assert.equal(handle.textContent, 'Move to Merging')
+  assert.equal(handle.getAttribute('aria-label'), 'Move AA-1 to Merging')
+  assert.equal(handle.getAttribute('data-focus-id'), 'card-move|AA-1|approve')
+
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(handle, { clientX: 10, clientY: 10 }, { clientX: 24, clientY: 14 })
+  assert.ok(panel.window.__boardTest.getDrag(), 'pointer movement past four pixels starts a drag')
+  const draggedCard = cardByKey(panel.dom.content, 'AA-1')
+  assert.equal(hasClass(draggedCard, 'card-dragging'), true)
+  assert.match(draggedCard.textContent, /Picked up/)
+  const marked = boardColumns(panel.dom.content).filter((column) =>
+    hasClass(column, 'board-column-drop-ready'),
+  )
+  assert.equal(marked.length, 1)
+  assert.equal(marked[0].getAttribute('data-column'), 'merging')
+  assert.match(marked[0].textContent, /Drop here to approve/)
+  const dropRule = styleSource.match(/\.board-column-drop-ready\s*\{([^}]*)\}/s)
+  assert.ok(dropRule)
+  assert.match(dropRule[1], /border:\s*2px dashed var\(--sf-warn\)/)
+
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  assert.ok(detailsIn(panel.dom.content), 'the ticket panel opened')
+  assert.ok(approveConfirmIn(panel.dom.content), 'the existing confirmation opened')
+  assert.equal(panel.approveRequests.length, 0, 'the drop alone sends nothing')
+  assert.ok(boardColumnByKey(panel.dom.content, 'needs-you'))
+  assert.ok(cardByKey(panel.dom.content, 'AA-1'), 'the card stays until a factory snapshot moves it')
+
+  handle.click()
+  await flush(2)
+  assert.equal(
+    elements(approveSectionIn(panel.dom.content)).filter((node) =>
+      hasClass(node, 'approve-confirm'),
+    ).length,
+    1,
+    'a second drop keeps the one confirmation',
+  )
+
+  nowValue += 1000
+  const confirmButton = approveConfirmButtonIn(panel.dom.content)
+  assert.ok(confirmButton)
+  confirmButton.click()
+  confirmButton.click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 1, 'a double confirm sends one approve request')
+  assert.deepEqual(panel.approveRequests[0].args, {
+    issue: 'AA-1',
+    head: '0123456789abcdef0123456789abcdef01234567',
+  })
+})
+
+test('cancel, Escape, a lost pointer and a drop elsewhere send nothing', async () => {
+  async function boardWithHandle() {
+    const panel = await startBoardPanel()
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    assert.ok(handle)
+    return { panel, handle }
+  }
+
+  const elsewhere = await boardWithHandle()
+  elsewhere.panel.window.__boardTest.setDrop('building')
+  dragPointerTo(
+    elsewhere.handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 24, clientY: 14 },
+  )
+  await flush(3)
+  assert.equal(elsewhere.panel.approveRequests.length, 0)
+  assert.equal(detailsIn(elsewhere.panel.dom.content), undefined)
+  assert.equal(approveConfirmIn(elsewhere.panel.dom.content), null)
+  assert.equal(elsewhere.panel.window.__boardTest.getDrag(), null)
+
+  for (const mode of ['cancel', 'escape']) {
+    const item = await boardWithHandle()
+    item.panel.window.__boardTest.setDrop('merging')
+    dragPointerTo(
+      item.handle,
+      { clientX: 10, clientY: 10 },
+      { clientX: 24, clientY: 14 },
+      { clientX: 24, clientY: 14 },
+    )
+    await flush(4)
+    assert.ok(approveConfirmIn(item.panel.dom.content), `${mode} starts from the confirmation`)
+    if (mode === 'cancel') {
+      approveCancelButtonIn(item.panel.dom.content).click()
+    } else {
+      passEventThroughNodeThenWindow(
+        focusNodeIn(item.panel.dom.content, 'approve-confirm-heading|AA-1'),
+        item.panel.windowListeners,
+        { type: 'keydown', key: 'Escape' },
+      )
+    }
+    await flush(3)
+    assert.equal(approveConfirmIn(item.panel.dom.content), null, `${mode} closes the confirmation`)
+    assert.equal(item.panel.approveRequests.length, 0, `${mode} sends nothing`)
+  }
+
+  const lost = await boardWithHandle()
+  lost.panel.window.__boardTest.setDrop('merging')
+  lost.handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  lost.handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(lost.panel.window.__boardTest.getDrag())
+  lost.handle.dispatchEvent('pointercancel', pointerEvent('pointercancel', { pointerId: 1 }))
+  assert.equal(lost.panel.window.__boardTest.getDrag(), null)
+  lost.handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.equal(lost.panel.approveRequests.length, 0)
+  assert.equal(detailsIn(lost.panel.dom.content), undefined)
+
+  const escapeDrag = await boardWithHandle()
+  escapeDrag.panel.window.__boardTest.setDrop('merging')
+  escapeDrag.handle.dispatchEvent(
+    'pointerdown',
+    pointerEvent('pointerdown', { clientX: 10, clientY: 10 }),
+  )
+  escapeDrag.handle.dispatchEvent(
+    'pointermove',
+    pointerEvent('pointermove', { clientX: 24, clientY: 14 }),
+  )
+  passEventThroughNodeThenWindow(escapeDrag.handle, escapeDrag.panel.windowListeners, {
+    type: 'keydown',
+    key: 'Escape',
+  })
+  assert.equal(escapeDrag.panel.window.__boardTest.getDrag(), null)
+  escapeDrag.handle.dispatchEvent(
+    'pointerup',
+    pointerEvent('pointerup', { clientX: 24, clientY: 14 }),
+  )
+  await flush(3)
+  assert.equal(escapeDrag.panel.approveRequests.length, 0)
+  assert.equal(detailsIn(escapeDrag.panel.dom.content), undefined)
+})
+
+test('only a card whose fresh board read says available has a move handle', async () => {
+  const ready = await startBoardPanel()
+  assert.ok(moveHandleFor(ready.dom.content, 'AA-1'))
+  assert.equal(ready.window.__boardTest.getMoves({ key: 'AA-1', repository: 'alpha' }, 'needs-you').length, 1)
+
+  const notReady = await startBoardPanel({
+    reviewRemoteRead: (args) =>
+      approveRemoteAnswer(args.issue, {
+        approval: { ready: false, reason: 'checks are failing', headMatches: true },
+      }),
+  })
+  assert.equal(moveHandleFor(notReady.dom.content, 'AA-1'), null)
+  assert.ok(cardByKey(notReady.dom.content, 'AA-1'))
+
+  const reading = await startBoardPanel({ reviewRead: 'PENDING', reviewRemoteRead: 'PENDING' })
+  assert.equal(moveHandleFor(reading.dom.content, 'AA-1'), null)
+
+  const stale = await startBoardPanel({
+    payload: {
+      state: 'timed-out',
+      reason: 'sample-timeout',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot: approveSnapshot(), readAt: '2026-02-01T12:00:00Z' },
+    },
+  })
+  assert.equal(moveHandleFor(stale.dom.content, 'AA-1'), null)
+
+  const off = await startBoardPanel({
+    snapshot: approveSnapshot({ actions: { approve: false } }),
+  })
+  assert.equal(moveHandleFor(off.dom.content, 'AA-1'), null)
+
+  const questionOnlySnapshot = baseSnapshot({
+    features: ['questions', 'ticket-detail', 'ticket-detail-remote', 'owner-approve'],
+    actions: { approve: true },
+    claims: [],
+    questions: [
+      {
+        botId: 'factory-lead',
+        number: 7,
+        title: 'An invented question',
+        text: 'Should this be plain text?',
+        askCount: 1,
+        issue: null,
+        since: null,
+      },
+    ],
+  })
+  questionOnlySnapshot.ownerNeeds = ownerNeedsFor(questionOnlySnapshot)
+  const questionOnly = await startBoardPanel({ snapshot: questionOnlySnapshot })
+  const questionOnlyCard = cardsIn(questionOnly.dom.content).find((card) =>
+    card.textContent.includes('An invented question'),
+  )
+  assert.ok(questionOnlyCard, 'the question only card is drawn')
+  assert.equal(
+    elements(questionOnlyCard).some((node) => hasClass(node, 'card-move-handle')),
+    false,
+  )
+  assert.equal(
+    elements(questionOnlyCard).some((node) => hasClass(node, 'question-open-panel')),
+    false,
+    'a question only card keeps its old controls',
+  )
+
+  const mergeLine = await startBoardPanel({
+    snapshot: baseSnapshot({
+      features: ['merge-line', 'ticket-detail', 'ticket-detail-remote', 'owner-approve'],
+      actions: { approve: true },
+      claims: [],
+      mergeLine: [
+        {
+          place: 1,
+          status: 'merging',
+          issue: 'M-9',
+          repository: 'alpha',
+          pr: 9,
+          waitingSince: null,
+        },
+      ],
+    }),
+  })
+  assert.equal(moveHandleFor(mergeLine.dom.content, 'M-9'), null)
+})
+
+test('a refresh during a drag ends it with a plain message and sends nothing', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  const changedClaim = claim({
+    issue: 'AA-1',
+    title: 'An invented ticket',
+    repository: 'beta',
+    stage: 'awaiting-approval',
+    status: 'needs-you-approve-merge',
+    needsOwner: true,
+    ownerAction: 'Approve the merge',
+    review: { route: 'bot', verdict: 'approved', approved: true, waitUntil: null },
+    pr: {
+      number: 42,
+      url: 'https://github.com/example-org/beta/pull/42',
+      state: 'open',
+      checks: 'passing',
+    },
+  })
+  panel.handlers['status.changed'](okPayload(approveSnapshot({ claims: [changedClaim] })))
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  assert.equal(detailsIn(panel.dom.content), undefined)
+  assert.equal(panel.approveRequests.length, 0)
+  const message = elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+    hasClass(node, 'board-move-message'),
+  )
+  assert.ok(message)
+  assert.equal(message.getAttribute('role'), 'status')
+  assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('a changed commit between the board read and panel reads drops the move intent', async () => {
+  const HEAD_B = 'b'.repeat(40)
+  let remoteCalls = 0
+  const panel = await startBoardPanel({
+    reviewRemoteRead: (args) => {
+      remoteCalls += 1
+      if (remoteCalls === 1) return approveRemoteAnswer(args.issue)
+      return approveRemoteAnswer(args.issue, {
+        pullRequest: {
+          number: 42,
+          state: 'open',
+          headSha: HEAD_B,
+          headShaShort: HEAD_B.slice(0, 12),
+        },
+      })
+    },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(
+    handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 100, clientY: 100 },
+  )
+  await flush(5)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+  assert.equal(panel.approveRequests.length, 0)
+  const message = approveMessageIn(panel.dom.content)
+  assert.ok(message)
+  assert.equal(message.textContent, 'This change was updated. Look at it again before you approve.')
+})
+
+test('a failed approval leaves the card in Needs you with the fixed reason and clears on a ticket change', async () => {
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startBoardPanel({
+    now: () => nowValue,
+    approveRun: { state: 'claim-busy', issue: 'AA-1' },
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  panel.window.__boardTest.setDrop('merging')
+  dragPointerTo(
+    handle,
+    { clientX: 10, clientY: 10 },
+    { clientX: 24, clientY: 14 },
+    { clientX: 100, clientY: 100 },
+  )
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content))
+  nowValue += 1000
+  approveConfirmButtonIn(panel.dom.content).click()
+  await flush(5)
+  assert.equal(panel.approveRequests.length, 1)
+  assert.match(
+    approveMessageIn(panel.dom.content).textContent,
+    /The factory is working on this ticket/,
+  )
+  assert.ok(
+    elements(boardColumnByKey(panel.dom.content, 'needs-you')).some((node) =>
+      hasClass(node, 'card') && node.getAttribute('data-ticket-key') === 'AA-1',
+    ),
+    'the card stays in Needs you',
+  )
+  const cardMessage = () =>
+    elements(cardByKey(panel.dom.content, 'AA-1')).find((node) =>
+      hasClass(node, 'board-move-message'),
+    )
+  assert.ok(cardMessage())
+  assert.equal(cardMessage().getAttribute('role'), 'status')
+  assert.equal(cardMessage().textContent, 'The factory is working on this ticket. Try again in a moment')
+
+  panel.handlers['status.changed'](okPayload(approveSnapshot()))
+  await flush(3)
+  assert.ok(cardMessage(), 'the same ticket keeps the message after a refresh')
+  const changed = approveSnapshot()
+  changed.claims[0].title = 'An invented ticket with a changed title'
+  panel.handlers['status.changed'](okPayload(changed))
+  await flush(3)
+  assert.equal(cardMessage(), undefined, 'a changed ticket clears the message')
+})
+
+function foldingSnapshot(overrides = {}) {
+  const snapshot = baseSnapshot({
+    features: ['questions'],
+    claims: [
+      claim({
+        issue: 'N-1',
+        title: 'A needs you ticket',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+      claim({ issue: 'B-1', title: 'A building ticket', stage: 'dev', status: 'working' }),
+    ],
+    questions: overrides.questions || [],
+    ...overrides,
+  })
+  snapshot.ownerNeeds = ownerNeedsFor(snapshot)
+  return snapshot
+}
+
+test('columns fold by click, Enter and Space and keep name, count and focus', async () => {
+  const panel = await startBoardPanel({ snapshot: foldingSnapshot() })
+  for (const key of ['needs-you', 'planning', 'building', 'checking', 'merging']) {
+    const button = foldButtonFor(panel.dom.content, key)
+    assert.ok(button, `${key} has a fold button`)
+    assert.equal(button.getAttribute('aria-expanded'), 'true')
+    assert.equal(button.getAttribute('aria-controls'), 'board-column-list-' + key)
+    assert.ok(
+      elements(panel.dom.content).some(
+        (node) => node.id === 'board-column-list-' + key,
+      ),
+    )
+  }
+  const planning = boardColumnByKey(panel.dom.content, 'planning')
+  assert.ok(planning)
+  assert.equal(
+    elements(planning).some((node) => hasClass(node, 'column-empty')),
+    true,
+    'the empty column stays open on its own',
+  )
+
+  const heading = elements(boardColumnByKey(panel.dom.content, 'building')).find(
+    (node) => node.tagName === 'H2',
+  )
+  assert.equal(heading.textContent, 'Building')
+  assert.equal(foldButtonFor(panel.dom.content, 'building').tagName, 'BUTTON')
+  foldButtonFor(panel.dom.content, 'building').click()
+  await flush()
+  const closedButton = foldButtonFor(panel.dom.content, 'building')
+  assert.equal(closedButton.getAttribute('aria-expanded'), 'false')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Building is closed')
+  assert.equal(panel.dom.document.activeElement, closedButton)
+  const closedColumn = boardColumnByKey(panel.dom.content, 'building')
+  assert.match(closedColumn.textContent, /Building/)
+  assert.equal(
+    elements(closedColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '1',
+  )
+  assert.equal(cardByKey(closedColumn, 'B-1'), undefined, 'the folded card list is left out')
+  assert.equal(elements(closedColumn).some((node) => hasClass(node, 'column-empty')), false)
+  assert.equal(styleSource.includes('writing-mode'), false)
+
+  passEventThroughNodeThenWindow(closedButton, panel.windowListeners, {
+    type: 'keydown',
+    key: 'Enter',
+  })
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'building').getAttribute('aria-expanded'), 'true')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Building is open')
+  assert.ok(cardByKey(panel.dom.content, 'B-1'))
+
+  passEventThroughNodeThenWindow(foldButtonFor(panel.dom.content, 'building'), panel.windowListeners, {
+    type: 'keydown',
+    key: ' ',
+  })
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'building').getAttribute('aria-expanded'), 'false')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Building is closed')
+  assert.equal(foldButtonFor(panel.dom.content, 'planning').getAttribute('aria-expanded'), 'true')
+})
+
+test('Needs you reopens for a new ticket or question but not for the same ones after refresh', async () => {
+  const first = foldingSnapshot()
+  const panel = await startBoardPanel({ snapshot: first })
+  foldButtonFor(panel.dom.content, 'needs-you').click()
+  await flush()
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'false')
+  panel.handlers['status.changed'](okPayload(foldingSnapshot()))
+  await flush(4)
+  assert.equal(
+    foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+    'the same cards keep the column folded',
+  )
+  const withNewTicket = foldingSnapshot({
+    claims: [
+      ...foldingSnapshot().claims,
+      claim({
+        issue: 'N-2',
+        title: 'Another needs you ticket',
+        stage: 'dev',
+        status: 'working',
+        needsOwner: true,
+        ownerAction: 'Needs a decision',
+      }),
+    ],
+  })
+  panel.handlers['status.changed'](okPayload(withNewTicket))
+  await flush(4)
+  assert.equal(foldButtonFor(panel.dom.content, 'needs-you').getAttribute('aria-expanded'), 'true')
+  assert.equal(panel.dom.sessionStatus.textContent, 'Needs you is open')
+  assert.ok(cardByKey(panel.dom.content, 'N-2'))
+
+  const questionOne = {
+    botId: 'factory-lead',
+    number: 1,
+    title: 'An invented question',
+    text: 'Should this wait?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  }
+  const questionTwo = {
+    botId: 'factory-lead',
+    number: 2,
+    title: 'A second invented question',
+    text: 'Should this wait too?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  }
+  const withQuestion = await startBoardPanel({
+    snapshot: foldingSnapshot({ questions: [questionOne] }),
+  })
+  foldButtonFor(withQuestion.dom.content, 'needs-you').click()
+  await flush()
+  withQuestion.handlers['status.changed'](
+    okPayload(foldingSnapshot({ questions: [questionOne] })),
+  )
+  await flush(4)
+  assert.equal(
+    foldButtonFor(withQuestion.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'false',
+  )
+  withQuestion.handlers['status.changed'](
+    okPayload(foldingSnapshot({ questions: [questionOne, questionTwo] })),
+  )
+  await flush(4)
+  assert.equal(
+    foldButtonFor(withQuestion.dom.content, 'needs-you').getAttribute('aria-expanded'),
+    'true',
+  )
+  assert.equal(withQuestion.dom.sessionStatus.textContent, 'Needs you is open')
+})
+
+test('every card names its progress step and unknown or non implementation tickets invent none', async () => {
+  const snapshot = baseSnapshot({
+    features: ['merge-line'],
+    claims: [
+      claim({
+        issue: 'P-1',
+        title: 'A built ticket',
+        kind: 'impl',
+        stage: 'dev',
+        status: 'working',
+      }),
+      claim({
+        issue: 'U-1',
+        title: 'An unknown stage ticket',
+        kind: 'impl',
+        stage: 'mystery',
+        status: 'working',
+      }),
+      claim({
+        issue: 'I-1',
+        title: 'An idea ticket',
+        kind: 'idea',
+        stage: 'spec',
+        status: 'working',
+      }),
+    ],
+    mergeLine: [
+      {
+        place: 1,
+        status: 'merging',
+        issue: 'M-9',
+        repository: 'alpha',
+        pr: 9,
+        waitingSince: null,
+      },
+    ],
+  })
+  const panel = await startBoardPanel({ snapshot })
+  const built = elements(cardByKey(panel.dom.content, 'P-1')).find((node) =>
+    hasClass(node, 'card-progress'),
+  )
+  assert.ok(built)
+  assert.equal(built.getAttribute('role'), 'img')
+  assert.equal(built.getAttribute('aria-label'), 'Built, step 2 of 6')
+  assert.match(built.textContent, /Built, step 2 of 6/)
+  const segments = elements(built).filter((node) => hasClass(node, 'card-progress-segment'))
+  assert.equal(segments.length, 6)
+  assert.equal(
+    segments.filter((node) => hasClass(node, 'card-progress-segment-done')).length,
+    1,
+  )
+
+  for (const key of ['U-1', 'I-1']) {
+    const progress = elements(cardByKey(panel.dom.content, key)).find((node) =>
+      hasClass(node, 'card-progress'),
+    )
+    assert.ok(progress)
+    assert.equal(progress.getAttribute('aria-label'), 'Progress not known')
+    assert.match(progress.textContent, /Progress not known/)
+    assert.equal(
+      elements(progress).some((node) => hasClass(node, 'card-progress-segment')),
+      false,
+      `${key} shows no invented segments`,
+    )
+  }
+  const mergeCard = cardByKey(panel.dom.content, 'M-9')
+  assert.ok(mergeCard)
+  assert.equal(
+    elements(mergeCard).some((node) => hasClass(node, 'card-progress')),
+    false,
+    'a merge line card without a claim has no progress line',
+  )
+})
+
+test('the card progress segments use theme tokens and no invented progress', () => {
+  const segment = tokenBlock(styleSource, '.card-progress-segment {')
+  assert.match(segment, /background:\s*var\(--sf-border\)/)
+  const done = tokenBlock(styleSource, '.card-progress-segment-done {')
+  assert.match(done, /background:\s*var\(--sf-text\)/)
+  const words = styleSource.match(/(?:^|\n)\s*\.card-progress-words\s*\{([^}]*)\}/s)
+  assert.ok(words)
+  assert.match(words[1], /color:\s*var\(--sf-card-muted\)/)
+})
+
+function questionSnapshot(questions) {
+  const snapshot = foldingSnapshot({ questions })
+  snapshot.ownerNeeds = ownerNeedsFor(snapshot)
+  return snapshot
+}
+
+const THREE_QUESTIONS = [
+  {
+    botId: 'factory-lead',
+    number: 101,
+    title: 'First invented question',
+    text: 'What should the first answer be?',
+    askCount: 1,
+    issue: 'N-1',
+    since: '2026-01-15T08:50:00Z',
+  },
+  {
+    botId: 'factory-lead',
+    number: 102,
+    title: 'Second invented question',
+    text: 'What should come next?',
+    askCount: 1,
+    issue: 'N-1',
+    since: '2026-01-15T09:10:00Z',
+  },
+  {
+    botId: 'factory-lead',
+    number: 103,
+    title: 'Third invented question',
+    text: 'What about the last one?',
+    askCount: 1,
+    issue: 'N-1',
+    since: null,
+  },
+]
+
+test('a waiting question opens read only in the panel and stays tied to its card number', async () => {
+  const panel = await startBoardPanel({
+    snapshot: questionSnapshot(THREE_QUESTIONS),
+  })
+  const card = cardByKey(panel.dom.content, 'N-1')
+  assert.ok(card)
+  const cardButtons = elements(card).filter((node) => node.tagName === 'BUTTON')
+  assert.ok(cardButtons.some((node) => node.textContent === 'Open the card in Orca'))
+  const openQuestionButton = elements(card).find((node) =>
+    hasClass(node, 'question-open-panel'),
+  )
+  assert.ok(openQuestionButton)
+  assert.equal(openQuestionButton.textContent, 'Open the question')
+  openQuestionButton.click()
+  await flush(4)
+  assert.equal(panel.dom.document.activeElement, focusNodeIn(panel.dom.content, 'questions-heading|N-1'))
+  const questionSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /First invented question/)
+  assert.match(questionSection.textContent, /What should the first answer be\?/)
+  assert.match(questionSection.textContent, /and 2 more/)
+  assert.match(questionSection.textContent, /Answering happens in Orca\./)
+  assert.match(detailsText(panel.dom.content), /N-1/)
+  assert.deepEqual(
+    elements(questionSection)
+      .filter((node) => node.tagName === 'BUTTON')
+      .map((node) => node.textContent),
+    ['Open the card in Orca'],
+    'there are no answer controls',
+  )
+  assert.equal(
+    elements(questionSection).some(
+      (node) => node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT',
+    ),
+    false,
+  )
+  assert.equal(
+    panel.requests.some((item) => item.method === 'card.open' || item.method === 'approve.run'),
+    false,
+  )
+
+  panel.handlers['status.changed'](okPayload(questionSnapshot(THREE_QUESTIONS.slice(1))))
+  await flush(4)
+  const afterQuestionSection = elements(panel.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(afterQuestionSection)
+  assert.match(afterQuestionSection.textContent, /This question is no longer waiting\./)
+  assert.doesNotMatch(afterQuestionSection.textContent, /What should come next\?/)
+})
+
+test('the five new demo states draw their finished picture on load without a worker', async () => {
+  async function demo(state, extra = '') {
+    const panel = await startPanel({
+      noOrca: true,
+      location: {
+        protocol: 'https:',
+        search: `?demo=1&surface=editor&width=1280&state=${state}${extra}`,
+      },
+    })
+    await flush(4)
+    return panel
+  }
+
+  const folded = await demo('board-folded')
+  const foldedColumn = boardColumnByKey(folded.dom.content, 'building')
+  assert.ok(foldedColumn)
+  assert.equal(foldButtonFor(folded.dom.content, 'building').getAttribute('aria-expanded'), 'false')
+  assert.match(foldedColumn.textContent, /Building/)
+  assert.ok(Number(elements(foldedColumn).find((node) => hasClass(node, 'count-badge')).textContent) > 0)
+  assert.equal(elements(foldedColumn).some((node) => hasClass(node, 'card')), false)
+
+  const drag = await demo('board-drag')
+  const draggedCard = cardByKey(drag.dom.content, 'ZZ-102')
+  assert.ok(draggedCard)
+  assert.equal(hasClass(draggedCard, 'card-dragging'), true)
+  assert.match(draggedCard.textContent, /Picked up/)
+  const marked = boardColumns(drag.dom.content).filter((column) =>
+    hasClass(column, 'board-column-drop-ready'),
+  )
+  assert.equal(marked.length, 1)
+  assert.equal(marked[0].getAttribute('data-column'), 'merging')
+  assert.match(marked[0].textContent, /Drop here to approve/)
+
+  const move = await demo('board-move')
+  const moveButton = elements(move.dom.content).find((node) =>
+    hasClass(node, 'demo-board-move-button'),
+  )
+  assert.ok(moveButton)
+  assert.equal(moveButton.getAttribute('data-demo-only'), 'true')
+  assert.ok(cardByKey(boardColumnByKey(move.dom.content, 'needs-you'), 'ZZ-102'))
+  moveButton.click()
+  await flush(4)
+  assert.equal(
+    elements(move.dom.content).some((node) => hasClass(node, 'demo-board-move-button')),
+    false,
+  )
+  assert.ok(cardByKey(boardColumnByKey(move.dom.content, 'merging'), 'ZZ-102'))
+  const movedCard = cardByKey(move.dom.content, 'ZZ-102')
+  assert.equal(hasClass(movedCard, 'card-moved'), true)
+  assert.notEqual(movedCard.style.getPropertyValue('--sf-move-from-x'), '')
+  assert.notEqual(movedCard.style.getPropertyValue('--sf-move-from-y'), '')
+
+  const failed = await demo('approve-failed')
+  assert.ok(cardByKey(boardColumnByKey(failed.dom.content, 'needs-you'), 'ZZ-102'))
+  const failedMessage = elements(cardByKey(failed.dom.content, 'ZZ-102')).find((node) =>
+    hasClass(node, 'board-move-message'),
+  )
+  assert.ok(failedMessage)
+  assert.equal(failedMessage.getAttribute('role'), 'status')
+  assert.match(failedMessage.textContent, /No clear answer\. Check the pull request/)
+
+  const question = await demo('question-open')
+  const questionSection = elements(question.dom.content).find((node) =>
+    hasClass(node, 'details-questions'),
+  )
+  assert.ok(questionSection)
+  assert.match(questionSection.textContent, /Should the total include tax\?/)
+  assert.match(questionSection.textContent, /and 2 more/)
+  assert.match(questionSection.textContent, /Answering happens in Orca\./)
+  assert.deepEqual(
+    elements(questionSection)
+      .filter((node) => node.tagName === 'BUTTON')
+      .map((node) => node.textContent),
+    ['Open the card in Orca'],
+  )
+  assert.equal(question.dom.document.activeElement, focusNodeIn(question.dom.content, 'questions-heading|ZZ-106'))
+})
+
+test('the board move list is one small entry that a second move can extend without changing drag code', async () => {
+  const panel = await startBoardPanel()
+  const moves = panel.window.__boardTest.getBoardMoves()
+  assert.equal(moves.length, 1)
+  assert.equal(moves[0].id, 'approve')
+  assert.equal(moves[0].from, 'needs-you')
+  assert.equal(moves[0].to, 'merging')
+  assert.equal(moves[0].label, 'Move to Merging')
+  assert.equal(moves[0].dropWords, 'Drop here to approve')
+  const calls = []
+  panel.window.__boardTest.pushMove({
+    id: 'start',
+    from: 'planning',
+    to: 'building',
+    label: 'Move to Building',
+    dropWords: 'Drop here to start',
+    can: () => true,
+    start: (key) => calls.push(key),
+  })
+  const custom = panel.window.__boardTest.getMoves({ key: 'P-1' }, 'planning')
+  assert.equal(custom.length, 1)
+  assert.equal(custom[0].id, 'start')
+  assert.equal(
+    panel.window.__boardTest.getMoves({ key: 'AA-1', repository: 'alpha' }, 'needs-you').length,
+    1,
+  )
+  panel.window.__boardTest.startMove(custom[0], { key: 'P-1' })
+  assert.deepEqual(calls, ['P-1'])
+})
+
+test('the move button works by keyboard and in the narrow side panel list where dragging is off', async () => {
+  const keyboard = await startBoardPanel()
+  const handle = moveHandleFor(keyboard.dom.content, 'AA-1')
+  passEventThroughNodeThenWindow(handle, keyboard.windowListeners, {
+    type: 'keydown',
+    key: 'Enter',
+  })
+  await flush(5)
+  assert.ok(approveConfirmIn(keyboard.dom.content))
+  assert.equal(keyboard.approveRequests.length, 0)
+
+  const narrow = await startBoardPanel({ surface: 'panel' })
+  resizePanelWidth(narrow, 700)
+  await flush(4)
+  assert.ok(boardIn(narrow.dom.content))
+  resizePanelWidth(narrow, 400)
+  await flush(3)
+  assert.equal(elements(narrow.dom.content).some((node) => hasClass(node, 'board')), false)
+  const listHandle = moveHandleFor(narrow.dom.content, 'AA-1')
+  assert.ok(listHandle, 'the narrow list has the move button')
+  listHandle.dispatchEvent(
+    'pointerdown',
+    pointerEvent('pointerdown', { clientX: 10, clientY: 10 }),
+  )
+  listHandle.dispatchEvent(
+    'pointermove',
+    pointerEvent('pointermove', { clientX: 24, clientY: 14 }),
+  )
+  assert.equal(narrow.window.__boardTest.getDrag(), null, 'the list does not start a drag')
+  listHandle.click()
+  await flush(5)
+  assert.ok(approveConfirmIn(narrow.dom.content))
+})
+
+test('the board changes write no browser storage and keep the width and motion guards', async () => {
+  assert.doesNotMatch(scriptSource, /localStorage|sessionStorage|document\.cookie/)
+  assert.doesNotMatch(scriptSource, /clientWidth|window\.innerWidth|matchMedia/)
+  const panel = await startBoardPanel()
+  moveHandleFor(panel.dom.content, 'AA-1').click()
+  await flush(4)
+  assert.equal(panel.approveRequests.length, 0)
+})

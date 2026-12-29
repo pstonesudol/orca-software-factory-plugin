@@ -525,6 +525,89 @@
       .card.selected .title {
         font-weight: 600;
       }
+      .card.card-dragging {
+        position: relative;
+        z-index: 1;
+        border-style: dashed;
+        border-color: var(--sf-hover-text);
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
+      }
+      .card.card-dragging .card-top,
+      .card.card-dragging .title,
+      .card.card-dragging .title.muted,
+      .card.card-dragging .link,
+      .card.card-dragging .meta,
+      .card.card-dragging .role-line,
+      .card.card-dragging .muted,
+      .card.card-dragging .card-progress-words {
+        color: var(--sf-hover-text);
+      }
+      .card-drag-words {
+        margin-top: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-warn);
+      }
+      .card-move-handle {
+        width: 100%;
+        min-height: 24px;
+        margin-top: 4px;
+        padding: 2px 6px;
+        font-size: 11px;
+        line-height: 1.25;
+        color: var(--sf-text);
+        background: var(--sf-bg);
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        touch-action: none;
+      }
+      .card-move-handle:hover {
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
+      }
+      .board-move-message {
+        margin-top: 4px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-warn);
+      }
+      .card-progress {
+        margin-top: 4px;
+      }
+      .card-progress-track {
+        display: flex;
+        gap: 2px;
+        height: 4px;
+        margin-bottom: 2px;
+        overflow: hidden;
+      }
+      .card-progress-segment {
+        flex: 1 1 0;
+        min-width: 0;
+        border-radius: var(--sf-radius);
+        background: var(--sf-border);
+      }
+      .card-progress-segment-done {
+        background: var(--sf-text);
+      }
+      .card-progress-words {
+        font-size: 11px;
+        line-height: 1.25;
+        color: var(--sf-card-muted);
+      }
+      .card:hover .card-progress-words,
+      .card.selected .card-progress-words {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .tickets .card .card-progress-words {
+        color: var(--sf-card-muted);
+      }
+      body.stale-data .tickets .card:hover .card-progress-words,
+      body.stale-data .tickets .card.selected .card-progress-words {
+        color: var(--sf-hover-text);
+      }
       body.stale-data .tickets .card {
         border-style: dashed;
         border-color: var(--sf-muted);
@@ -764,6 +847,46 @@
         line-height: 1.25;
         color: var(--sf-text);
         overflow-wrap: anywhere;
+        min-width: 0;
+      }
+      .column-fold {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 24px;
+        min-height: 24px;
+        padding: 0 2px;
+        border: 0;
+        border-radius: var(--sf-radius);
+        background: none;
+        color: var(--sf-text);
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.25;
+        text-align: left;
+        overflow-wrap: anywhere;
+      }
+      .column-fold::after {
+        content: "\25BE";
+        font-size: 11px;
+        line-height: 1;
+      }
+      .column-fold[aria-expanded="false"]::after {
+        content: "\25B8";
+      }
+      .column-fold:hover {
+        background: var(--sf-hover);
+        color: var(--sf-hover-text);
+      }
+      .column-drop-words {
+        margin: 0 0 4px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--sf-warn);
+      }
+      .board-column-drop-ready {
+        border: 2px dashed var(--sf-warn);
       }
       .column-empty {
         color: var(--sf-muted);
@@ -1611,11 +1734,18 @@
         font-size: 11px;
         line-height: 1.25;
       }
-      .question-open {
+      .question-open,
+      .question-open-panel {
         justify-self: start;
       }
       .question-fallback {
         line-height: 1.3;
+      }
+      .question-readonly,
+      .question-gone {
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-muted);
       }
       .question-answer {
         font-size: 11px;
@@ -1825,8 +1955,25 @@
             transform: translateX(0);
           }
         }
+        @keyframes card-glide-in {
+          from {
+            transform: translate(var(--sf-move-from-x, 0px), var(--sf-move-from-y, 0px));
+          }
+          to {
+            transform: translate(0px, 0px);
+          }
+        }
         .ticket-panel-slide {
           animation: ticket-panel-slide-in 180ms ease-out;
+        }
+        .card-moved {
+          animation: card-glide-in 220ms ease-out;
+        }
+        .card:hover {
+          transform: translateY(-1px);
+        }
+        .card.card-dragging {
+          transform: translate(var(--sf-drag-dx, 0px), var(--sf-drag-dy, 0px));
         }
       }
       @media (max-width: 420px) {
@@ -5466,6 +5613,16 @@
           if (word === 'approved' || word === 'already-approved') tone = 'ok'
           else if (word === 'label-left-behind' || word === 'unclear') tone = 'danger'
           if (approveIsText(issue)) {
+            if (word === 'approved' || word === 'already-approved') {
+              delete boardMoveMessages[issue]
+            } else {
+              var boardMessageTicket =
+                boardFindBoardTicketInColumn(issue, 'needs-you') ||
+                boardFindModelTicketByKey(issue)
+              if (boardMessageTicket) {
+                boardSetMoveMessage(issue, message, boardMessageTicket)
+              }
+            }
             approveLastAnswers[issue] = {
               text: message,
               state: tone,
@@ -5705,6 +5862,36 @@
           var remoteAnswer = reviewRemoteAnswerData()
           approveSyncKeptAnswer(key, remoteAnswer)
           var availability = approveAvailabilityFor(ticket, snapshot)
+          if (boardMoveIntent && boardMoveIntent.key !== key) {
+            boardMoveIntent = null
+          } else if (boardMoveIntent && boardMoveIntent.key === key) {
+            var boardIntentCheck = boardMoveCheckIntent(
+              boardMoveIntent,
+              ticket,
+              snapshot,
+              availability,
+              localAnswer,
+              remoteAnswer,
+            )
+            if (boardIntentCheck.state === 'drop') {
+              boardMoveIntent = null
+              approveNotice = { text: boardIntentCheck.reason, state: 'warn' }
+              pendingFocus = 'approve-message|' + key
+              pendingFocusInfo = null
+              announceSession(boardIntentCheck.reason)
+            } else if (boardIntentCheck.state === 'open') {
+              boardMoveIntent = null
+              if (approveFlow === 'idle' && !approveNotice) {
+                openApproveConfirm(
+                  ticket,
+                  availability,
+                  approveConfirmFacts(ticket, localAnswer, remoteAnswer),
+                )
+                pendingFocus = 'approve-confirm-heading|' + key
+                pendingFocusInfo = null
+              }
+            }
+          }
           if (
             currentOptions &&
             currentOptions.demo === true &&
@@ -6288,14 +6475,14 @@
           if (next.keepReady !== true) {
             batchReads[issue] = { status: 'checking' }
           }
-          if (batchOpen && currentSnapshot !== null && !renderingSnapshot) {
+          if ((batchOpen || boardReadsWanted()) && currentSnapshot !== null && !renderingSnapshot) {
             renderCurrentSnapshot()
           }
           batchReadTicket(issue, generation).then(function (done) {
             if (batchReadActive === issue) batchReadActive = null
             if (done === null) return
-            if (batchOpen && currentSnapshot !== null) {
-              batchReconcileSelection(currentSnapshot)
+            if ((batchOpen || boardReadsWanted()) && currentSnapshot !== null) {
+              if (batchOpen) batchReconcileSelection(currentSnapshot)
               if (!renderingSnapshot) renderCurrentSnapshot()
             }
             batchPumpReads()
@@ -9329,6 +9516,16 @@
         var renderingSnapshot = false
         var cardOpenBusy = {}
         var cardOpenResults = {}
+        var foldedColumns = {}
+        var foldedNeedsYouSeen = {}
+        var boardMoveMessages = {}
+        var boardMoveIntent = null
+        var boardDrag = null
+        var boardPendingPointer = null
+        var boardSuppressClick = false
+        var boardLastSeenSnapshot = null
+        var boardDemoStep = 0
+        var openQuestion = null
 
         var CARD_OPEN_MESSAGES = {
           sent: 'Orca was asked to open the card',
@@ -9439,6 +9636,24 @@
             requestCardOpen(question.botId, question.number, focusId)
           })
           item.appendChild(openButton)
+          if (board && board.openPanel === true) {
+            var openPanelButton = el('button', 'question-open-panel', 'Open the question')
+            openPanelButton.type = 'button'
+            var panelFocusId = 'open-question|' + ticket.key + '|' + key
+            openPanelButton.setAttribute('data-focus-id', panelFocusId)
+            markFocusControl(openPanelButton, 'button')
+            var openQuestionAction = function () {
+              openQuestionPanel(ticket.key, question, panelFocusId)
+            }
+            openPanelButton.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              openQuestionAction()
+            })
+            openPanelButton.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, openQuestionAction)
+            })
+            item.appendChild(openPanelButton)
+          }
           var fallback = el('p', 'question-fallback muted small')
           fallback.appendChild(el('span', 'visually-hidden', title + '. '))
           fallback.appendChild(
@@ -9455,18 +9670,19 @@
           return item
         }
 
-        function renderQuestionSummary(ticket, generatedAt) {
+        function renderQuestionSummary(ticket, generatedAt, opts) {
           var questions = Array.isArray(ticket.questions) ? ticket.questions : []
           if (questions.length === 0) return null
           var wrap = el('div', 'card-questions')
           var stale = currentFreshness !== null && currentFreshness.stale === true
+          var openPanel = !!(opts && opts.board === true && opts.dragBoard === true)
           if (ticket.selectable === true) {
             appendQuestionRow(
               wrap,
               questions[0],
               ticket,
               generatedAt,
-              { stale: stale },
+              { stale: stale, openPanel: openPanel },
               ticket.titleLabel,
             )
             var more = questionTotal(questions) - 1
@@ -10182,6 +10398,9 @@
             })
           }
           if (statusRow.childNodes.length > 0) card.appendChild(statusRow)
+          if (!(boardMergeLine && !isText(ticket.kind))) {
+            card.appendChild(renderCardProgress(ticket))
+          }
 
           var quiet = el('div', 'card-top')
           var quietAdded = false
@@ -10256,9 +10475,947 @@
             quietAdded = true
           }
           if (quietAdded) card.appendChild(quiet)
-          var questionSummary = renderQuestionSummary(ticket, generatedAt)
+          var questionSummary = renderQuestionSummary(ticket, generatedAt, opts)
           if (questionSummary) card.appendChild(questionSummary)
+          if (columnKey === 'needs-you') {
+            var moveMessage = boardMoveMessageTextFor(ticket)
+            if (isText(moveMessage)) {
+              var messageNode = el('p', 'board-move-message', moveMessage)
+              messageNode.setAttribute('role', 'status')
+              card.appendChild(messageNode)
+            }
+          }
+          renderCardMoveHandle(card, ticket, columnKey, opts)
           return card
+        }
+
+        var BOARD_MOVES = [
+          {
+            id: 'approve',
+            from: 'needs-you',
+            to: 'merging',
+            label: 'Move to Merging',
+            dropWords: 'Drop here to approve',
+            can: boardMoveCanApprove,
+            start: boardMoveStartApprove,
+          },
+        ]
+
+        function boardColumnTitle(key) {
+          for (var index = 0; index < COLUMN_DEFS.length; index += 1) {
+            if (COLUMN_DEFS[index].key === key) return COLUMN_DEFS[index].title
+          }
+          return isText(key) ? key : ''
+        }
+
+        function boardWalkElements(root, visit) {
+          if (!root) return
+          if (root.nodeType === 1) visit(root)
+          var children = root.childNodes ? root.childNodes : []
+          for (var index = 0; index < children.length; index += 1) {
+            boardWalkElements(children[index], visit)
+          }
+        }
+
+        function boardColumnAncestor(node) {
+          var current = node ? node.parentNode : null
+          while (current) {
+            if (
+              current.nodeType === 1 &&
+              typeof current.getAttribute === 'function' &&
+              isText(current.getAttribute('data-column'))
+            ) {
+              return current.getAttribute('data-column')
+            }
+            current = current.parentNode
+          }
+          return null
+        }
+
+        function boardCardIdentity(card) {
+          if (!card || typeof card.getAttribute !== 'function') return ''
+          var titleNode = findByClass(card, 'title')
+          return [
+            card.getAttribute('data-ticket-key') || '',
+            card.getAttribute('data-ticket-repository') || '',
+            card.getAttribute('data-ticket-pr') || '',
+            titleNode ? titleNode.textContent : '',
+          ].join('|')
+        }
+
+        function boardTicketSignature(ticket) {
+          if (!approveIsObject(ticket)) return ''
+          var questions = Array.isArray(ticket.questions)
+            ? ticket.questions
+                .map(function (question) {
+                  return String(question && question.botId) + '#' + String(question && question.number)
+                })
+                .join(',')
+            : ''
+          return [
+            ticket.key,
+            ticket.repository,
+            ticket.stage,
+            ticket.status,
+            ticket.prNumber,
+            ticket.prState,
+            ticket.title,
+            ticket.ownerAction,
+            ticket.needsYou === true ? '1' : '0',
+            ticket.word,
+            questions,
+          ].join('|')
+        }
+
+        function boardSetMoveMessage(key, text, ticket) {
+          if (!approveIsText(key) || !approveIsText(text)) return
+          boardMoveMessages[key] = {
+            text: text,
+            signature: approveIsObject(ticket) ? boardTicketSignature(ticket) : null,
+          }
+        }
+
+        function boardMoveMessageTextFor(ticket) {
+          if (!approveIsObject(ticket) || !approveIsText(ticket.key)) return null
+          var message = boardMoveMessages[ticket.key]
+          if (!approveIsObject(message)) return null
+          var signature = boardTicketSignature(ticket)
+          if (message.signature === null || message.signature === undefined) {
+            message.signature = signature
+            return message.text
+          }
+          if (message.signature !== signature) {
+            delete boardMoveMessages[ticket.key]
+            return null
+          }
+          return message.text
+        }
+
+        function boardCandidateTicket(snapshot, ticket) {
+          if (!approveIsObject(snapshot) || !approveIsObject(ticket)) return null
+          if (!approveIsText(ticket.key)) return null
+          if (
+            ticket.inMergeLine === true ||
+            ticket.mergeLineCard === true ||
+            ticket.fromQuestionOnly === true ||
+            ticket.fromOwnerQueue === true
+          ) {
+            return null
+          }
+          var candidates = batchCandidates(snapshot)
+          for (var index = 0; index < candidates.length; index += 1) {
+            if (candidates[index].key !== ticket.key) continue
+            if (
+              isText(ticket.repository) &&
+              candidates[index].repository !== ticket.repository
+            ) {
+              continue
+            }
+            return candidates[index]
+          }
+          return null
+        }
+
+        function boardAvailabilityFor(ticket, snapshot) {
+          var snap = snapshot || currentSnapshot
+          var candidate = boardCandidateTicket(snap, ticket)
+          if (!candidate) {
+            return {
+              available: false,
+              reason: 'This ticket is not ready to approve',
+              readAgain: false,
+              headSha: null,
+              pullRequestNumber: null,
+            }
+          }
+          var state = batchRowState(candidate, snap, batchReads[candidate.key])
+          return {
+            available: state.selectable === true,
+            reason: state.reason,
+            readAgain: state.readAgain === true,
+            headSha: state.headSha,
+            pullRequestNumber: state.pullRequestNumber,
+          }
+        }
+
+        function boardMoveCanApprove(ticket, columnKey) {
+          if (!approveIsText(columnKey)) return false
+          return boardAvailabilityFor(ticket, currentSnapshot).available === true
+        }
+
+        function boardMovesFor(ticket, columnKey) {
+          var moves = []
+          if (!approveIsText(columnKey) || !approveIsObject(ticket)) return moves
+          BOARD_MOVES.forEach(function (move) {
+            if (!approveIsObject(move) || move.from !== columnKey) return
+            if (typeof move.can !== 'function' || move.can(ticket, columnKey) !== true) return
+            moves.push(move)
+          })
+          return moves
+        }
+
+        function boardReadsWanted() {
+          if (!approveIsObject(currentSnapshot)) return false
+          if (settingsOpen || batchOpen) return false
+          if (currentSurface === 'editor') return true
+          return panelViewMode() === 'board'
+        }
+
+        function boardMaybeQueueReads(snapshot) {
+          if (!boardReadsWanted()) return
+          if (currentOptions && currentOptions.demo === true) return
+          if (boardLastSeenSnapshot === snapshot) return
+          boardLastSeenSnapshot = snapshot
+          var candidates = batchCandidates(snapshot)
+          candidates.forEach(function (candidate) {
+            if (!batchReadableTicket(snapshot, candidate)) return
+            batchQueueIssue(candidate.key, { keepReady: false })
+          })
+        }
+
+        function boardNeedsYouIdentities(tickets) {
+          var seen = {}
+          var identities = []
+          function add(identity) {
+            if (!isText(identity) || seen[identity] === true) return
+            seen[identity] = true
+            identities.push(identity)
+          }
+          var list = Array.isArray(tickets) ? tickets : []
+          list.forEach(function (ticket) {
+            if (!approveIsObject(ticket)) return
+            if (isText(ticket.key) && ticket.keyUnknown !== true) {
+              add('ticket|' + ticket.key)
+            }
+            var questions = Array.isArray(ticket.questions) ? ticket.questions : []
+            questions.forEach(function (question) {
+              if (!approveIsObject(question)) return
+              if (!approveIsText(question.botId) || typeof question.number !== 'number') return
+              add('question|' + question.botId + '#' + String(question.number))
+            })
+            if (ticket.fromQuestionOnly === true && questions.length === 0) {
+              add('card|' + String(ticket.key) + '|' + String(ticket.titleLabel))
+            }
+          })
+          return identities
+        }
+
+        function boardUpdateNeedsYouFold(column) {
+          var identities = boardNeedsYouIdentities(column && column.tickets)
+          var hasNew = identities.some(function (identity) {
+            return foldedNeedsYouSeen[identity] !== true
+          })
+          if (foldedColumns['needs-you'] === true && hasNew && identities.length > 0) {
+            foldedColumns['needs-you'] = false
+            announceSession('Needs you is open')
+          }
+          var nextSeen = {}
+          identities.forEach(function (identity) {
+            nextSeen[identity] = true
+          })
+          foldedNeedsYouSeen = nextSeen
+        }
+
+        function boardToggleColumnFold(key) {
+          if (!isText(key)) return
+          var title = boardColumnTitle(key)
+          foldedColumns[key] = foldedColumns[key] !== true
+          announceSession(title + (foldedColumns[key] ? ' is closed' : ' is open'))
+          pendingFocus = 'column-fold|' + key
+          pendingFocusInfo = focusInfoFromFocusId(pendingFocus)
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
+        function renderCardProgress(ticket) {
+          var wrapper = el('div', 'card-progress')
+          wrapper.setAttribute('role', 'img')
+          var steps = ticketSteps(currentSnapshot, ticket)
+          var text = 'Progress not known'
+          var currentIndex = -1
+          var allNotKnown = true
+          if (Array.isArray(steps)) {
+            steps.forEach(function (step, index) {
+              var word = step && (step.word || step.state)
+              if (word !== 'Not known') allNotKnown = false
+              if (word === 'Now' && currentIndex === -1) currentIndex = index
+            })
+            if (allNotKnown) {
+              steps = null
+            } else if (currentIndex === -1) {
+              var allDone = steps.every(function (step) {
+                return (step.word || step.state) === 'Done'
+              })
+              if (allDone) currentIndex = steps.length - 1
+            }
+          } else {
+            steps = null
+          }
+          if (Array.isArray(steps) && currentIndex !== -1) {
+            text = steps[currentIndex].label + ', step ' + (currentIndex + 1) + ' of ' + steps.length
+          }
+          wrapper.setAttribute('aria-label', text)
+          if (Array.isArray(steps)) {
+            var track = el('div', 'card-progress-track')
+            track.setAttribute('aria-hidden', 'true')
+            steps.forEach(function (step) {
+              var word = step && (step.word || step.state)
+              track.appendChild(
+                el(
+                  'span',
+                  'card-progress-segment' + (word === 'Done' ? ' card-progress-segment-done' : ''),
+                ),
+              )
+            })
+            wrapper.appendChild(track)
+          }
+          wrapper.appendChild(el('p', 'card-progress-words', text))
+          return wrapper
+        }
+
+        function boardFindBoardTicketInColumn(key, columnKey) {
+          if (!approveIsText(key) || !currentModel || !Array.isArray(currentModel.columns)) return null
+          for (var index = 0; index < currentModel.columns.length; index += 1) {
+            var column = currentModel.columns[index]
+            if (!column || (columnKey && column.key !== columnKey)) continue
+            var tickets = Array.isArray(column.tickets) ? column.tickets : []
+            for (var ticketIndex = 0; ticketIndex < tickets.length; ticketIndex += 1) {
+              if (tickets[ticketIndex] && tickets[ticketIndex].key === key) {
+                return tickets[ticketIndex]
+              }
+            }
+          }
+          return null
+        }
+
+        function boardFindModelTicketByKey(key) {
+          if (!approveIsText(key) || !currentModel || !Array.isArray(currentModel.groups)) return null
+          for (var groupIndex = 0; groupIndex < currentModel.groups.length; groupIndex += 1) {
+            var group = currentModel.groups[groupIndex]
+            var tickets = group && Array.isArray(group.tickets) ? group.tickets : []
+            for (var ticketIndex = 0; ticketIndex < tickets.length; ticketIndex += 1) {
+              if (tickets[ticketIndex] && tickets[ticketIndex].key === key) {
+                return tickets[ticketIndex]
+              }
+            }
+          }
+          return null
+        }
+
+        function boardMoveStart(move, ticket) {
+          if (!approveIsObject(move) || !approveIsObject(ticket)) return
+          if (!approveIsText(ticket.key)) return
+          if (typeof move.start !== 'function') return
+          move.start(ticket.key)
+        }
+
+        function boardMoveStartApprove(key) {
+          if (!approveIsText(key)) return
+          var snapshot = currentSnapshot
+          var ticket = boardFindBoardTicketInColumn(key, 'needs-you')
+          if (!snapshot || !ticket) {
+            boardSetMoveMessage(key, 'This ticket is not ready to approve', null)
+            announceSession('This ticket is not ready to approve')
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+            return
+          }
+          var availability = boardAvailabilityFor(ticket, snapshot)
+          if (availability.available !== true) {
+            var reason = approveIsText(availability.reason)
+              ? availability.reason
+              : 'This ticket is not ready to approve'
+            boardSetMoveMessage(key, reason, ticket)
+            announceSession(reason)
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+            return
+          }
+          boardMoveIntent = {
+            key: key,
+            repository: ticket.repository,
+            pullRequestNumber: availability.pullRequestNumber,
+            headSha: availability.headSha,
+            at: nowMs(),
+          }
+          chooseTicket(
+            key,
+            'title|' + key,
+            focusInfoFromFocusId('title|' + key),
+            'approve|' + key,
+            null,
+          )
+        }
+
+        function boardMoveUpdatedReason() {
+          return 'This change was updated. Look at it again before you approve.'
+        }
+
+        function boardMoveCheckIntent(intent, ticket, snapshot, availability, localAnswer, remoteAnswer) {
+          if (!approveIsObject(intent)) return { state: 'none' }
+          if (!approveIsObject(ticket) || intent.key !== ticket.key) {
+            return { state: 'drop', reason: boardMoveUpdatedReason() }
+          }
+          if (selectedKey !== intent.key) {
+            return { state: 'drop', reason: boardMoveUpdatedReason() }
+          }
+          if (!(nowMs() - intent.at <= APPROVE_MAX_AGE_MS) || nowMs() < intent.at) {
+            return {
+              state: 'drop',
+              reason: 'This data is more than 10 minutes old. Read the details again.',
+            }
+          }
+          var candidate = boardCandidateTicket(snapshot, ticket)
+          if (!candidate) {
+            return {
+              state: 'drop',
+              reason: 'The factory is not waiting for your approval yet',
+            }
+          }
+          if (
+            !isText(intent.repository) ||
+            ticket.repository !== intent.repository ||
+            candidate.repository !== intent.repository
+          ) {
+            return { state: 'drop', reason: boardMoveUpdatedReason() }
+          }
+          if (
+            ticket.prNumber !== null &&
+            ticket.prNumber !== undefined &&
+            Number(ticket.prNumber) !== intent.pullRequestNumber
+          ) {
+            return { state: 'drop', reason: boardMoveUpdatedReason() }
+          }
+          var localState = localAnswer && approveIsText(localAnswer.state) ? localAnswer.state : 'reading'
+          var remoteState = remoteAnswer && approveIsText(remoteAnswer.state) ? remoteAnswer.state : 'reading'
+          if (
+            localState === 'reading' ||
+            localState === 'idle' ||
+            remoteState === 'reading' ||
+            remoteState === 'idle'
+          ) {
+            return { state: 'pending' }
+          }
+          if (!availability || availability.available !== true) {
+            return {
+              state: 'drop',
+              reason:
+                availability && approveIsText(availability.reason)
+                  ? availability.reason
+                  : 'This ticket is not ready to approve',
+            }
+          }
+          if (
+            availability.headSha !== intent.headSha ||
+            availability.pullRequestNumber !== intent.pullRequestNumber
+          ) {
+            return { state: 'drop', reason: boardMoveUpdatedReason() }
+          }
+          return { state: 'open' }
+        }
+
+        function boardDropColumnAt(x, y) {
+          var node = null
+          try {
+            if (document && typeof document.elementFromPoint === 'function') {
+              node = document.elementFromPoint(x, y)
+            }
+          } catch (error) {
+            node = null
+          }
+          while (node) {
+            if (node.nodeType === 1 && typeof node.getAttribute === 'function') {
+              var fromPoint = node.getAttribute('data-column')
+              if (isText(fromPoint)) return fromPoint
+            }
+            node = node.parentNode
+          }
+          var columns = []
+          boardWalkElements(content || document.documentElement, function (element) {
+            if (
+              typeof element.getAttribute === 'function' &&
+              element.classList &&
+              element.classList.contains('board-column') &&
+              isText(element.getAttribute('data-column'))
+            ) {
+              columns.push(element)
+            }
+          })
+          for (var index = 0; index < columns.length; index += 1) {
+            var rect = columns[index].getBoundingClientRect()
+            if (
+              typeof x === 'number' &&
+              typeof y === 'number' &&
+              x >= rect.left &&
+              x <= rect.right &&
+              y >= rect.top &&
+              y <= rect.bottom
+            ) {
+              return columns[index].getAttribute('data-column')
+            }
+          }
+          return null
+        }
+
+        function boardDragClearPaint() {
+          boardWalkElements(content, function (element) {
+            if (element.classList) {
+              if (element.classList.contains('card-dragging')) {
+                element.classList.remove('card-dragging')
+                if (element.style) {
+                  element.style.removeProperty('--sf-drag-dx')
+                  element.style.removeProperty('--sf-drag-dy')
+                }
+              }
+              if (element.classList.contains('board-column-drop-ready')) {
+                element.classList.remove('board-column-drop-ready')
+              }
+              if (element.classList.contains('column-drop-words')) {
+                element.hidden = true
+                element.textContent = ''
+              }
+            }
+          })
+          var dragWords = []
+          boardWalkElements(content, function (element) {
+            if (element.classList && element.classList.contains('card-drag-words')) {
+              dragWords.push(element)
+            }
+          })
+          dragWords.forEach(function (node) {
+            if (node.parentNode) node.parentNode.removeChild(node)
+          })
+        }
+
+        function boardDragPaint(drag) {
+          if (!approveIsObject(drag) || drag.active !== true) return
+          boardDragClearPaint()
+          var card = null
+          var cards = []
+          boardWalkElements(content, function (element) {
+            if (
+              element.tagName === 'LI' &&
+              element.classList &&
+              element.classList.contains('card') &&
+              element.getAttribute('data-ticket-key') === drag.key
+            ) {
+              cards.push(element)
+            }
+          })
+          for (var cardIndex = 0; cardIndex < cards.length; cardIndex += 1) {
+            if (boardColumnAncestor(cards[cardIndex]) !== null) {
+              card = cards[cardIndex]
+              break
+            }
+          }
+          if (card) {
+            card.classList.add('card-dragging')
+            if (card.style) {
+              card.style.setProperty('--sf-drag-dx', String(drag.dx || 0) + 'px')
+              card.style.setProperty('--sf-drag-dy', String(drag.dy || 0) + 'px')
+            }
+            card.appendChild(el('p', 'card-drag-words', 'Picked up'))
+            if (drag.rebinding === true) {
+              var reboundHandle = findByClass(card, 'card-move-handle')
+              if (reboundHandle) drag.handle = reboundHandle
+              if (
+                reboundHandle &&
+                typeof reboundHandle.setPointerCapture === 'function' &&
+                drag.pointerId !== undefined &&
+                drag.pointerId !== null
+              ) {
+                try {
+                  reboundHandle.setPointerCapture(drag.pointerId)
+                } catch (error) {
+                  // The browser may have already released the old capture.
+                }
+              }
+              if (typeof setTimeout === 'function') {
+                setTimeout(function () {
+                  drag.rebinding = false
+                }, 0)
+              } else {
+                drag.rebinding = false
+              }
+            }
+          }
+          var targetColumn =
+            drag.targetColumn === drag.move.to ? drag.targetColumn : null
+          boardWalkElements(content, function (element) {
+            if (
+              element.tagName === 'SECTION' &&
+              element.classList &&
+              element.classList.contains('board-column') &&
+              isText(element.getAttribute('data-column'))
+            ) {
+              var marked = targetColumn !== null && element.getAttribute('data-column') === targetColumn
+              if (marked) element.classList.add('board-column-drop-ready')
+              var wordsNode = findByClass(element, 'column-drop-words')
+              if (wordsNode) {
+                if (marked) {
+                  wordsNode.hidden = false
+                  wordsNode.textContent = drag.move.dropWords
+                } else {
+                  wordsNode.hidden = true
+                  wordsNode.textContent = ''
+                }
+              }
+            }
+          })
+        }
+
+        function boardPointerPoint(event) {
+          var hasX = event && typeof event.clientX === 'number' && isFinite(event.clientX)
+          var hasY = event && typeof event.clientY === 'number' && isFinite(event.clientY)
+          return {
+            x: hasX ? event.clientX : 0,
+            y: hasY ? event.clientY : 0,
+            has: hasX && hasY,
+          }
+        }
+
+        function boardPointerIdMatches(pending, event) {
+          if (!pending || !event) return false
+          if (pending.pointerId === undefined || pending.pointerId === null) return true
+          if (event.pointerId === undefined || event.pointerId === null) return true
+          return pending.pointerId === event.pointerId
+        }
+
+        function boardPointerDown(event, ticket, move, columnKey, card, handle) {
+          if (!event) return
+          if (event.button !== undefined && event.button !== 0) return
+          if (boardDrag !== null) return
+          boardSuppressClick = false
+          var point = boardPointerPoint(event)
+          var startAvailability = boardAvailabilityFor(ticket, currentSnapshot)
+          boardPendingPointer = {
+            ticket: ticket,
+            key: ticket.key,
+            move: move,
+            sourceColumn: columnKey,
+            card: card,
+            handle: handle,
+            pointerId: event.pointerId,
+            startX: point.x,
+            startY: point.y,
+            lastX: point.x,
+            lastY: point.y,
+            dx: 0,
+            dy: 0,
+            active: false,
+            targetColumn: null,
+            expected: {
+              repository: ticket.repository,
+              pullRequestNumber: startAvailability.pullRequestNumber,
+              headSha: startAvailability.headSha,
+            },
+          }
+          if (
+            handle &&
+            typeof handle.setPointerCapture === 'function' &&
+            event.pointerId !== undefined &&
+            event.pointerId !== null
+          ) {
+            try {
+              handle.setPointerCapture(event.pointerId)
+            } catch (error) {
+              // Pointer capture is a best effort enhancement.
+            }
+          }
+        }
+
+        function boardDragUpdateTarget(drag, x, y) {
+          var target = boardDropColumnAt(x, y)
+          drag.targetColumn = target
+          if (
+            target !== null &&
+            target === drag.move.to &&
+            foldedColumns[target] === true
+          ) {
+            foldedColumns[target] = false
+            drag.rebinding = true
+            if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+          }
+        }
+
+        function boardPointerMove(event) {
+          if (!event) return
+          var pending = boardDrag || boardPendingPointer
+          if (!pending || !boardPointerIdMatches(pending, event)) return
+          var point = boardPointerPoint(event)
+          if (point.has) {
+            pending.lastX = point.x
+            pending.lastY = point.y
+          }
+          if (boardDrag === null) {
+            var dx = point.x - pending.startX
+            var dy = point.y - pending.startY
+            if (Math.sqrt(dx * dx + dy * dy) < 4) return
+            boardPendingPointer = null
+            pending.active = true
+            pending.dx = dx
+            pending.dy = dy
+            pending.targetColumn = boardDropColumnAt(point.x, point.y)
+            boardDrag = pending
+            announceSession('Picked up ' + pending.key)
+          } else {
+            boardDrag.dx = point.x - boardDrag.startX
+            boardDrag.dy = point.y - boardDrag.startY
+          }
+          boardDragUpdateTarget(boardDrag, point.x, point.y)
+          boardDragPaint(boardDrag)
+        }
+
+        function boardDragReleaseCapture(drag) {
+          if (
+            drag &&
+            drag.handle &&
+            typeof drag.handle.releasePointerCapture === 'function' &&
+            drag.pointerId !== undefined &&
+            drag.pointerId !== null
+          ) {
+            try {
+              drag.handle.releasePointerCapture(drag.pointerId)
+            } catch (error) {
+              // Releasing a capture that is already gone is safe.
+            }
+          }
+        }
+
+        function boardDragEnd() {
+          var drag = boardDrag
+          boardPendingPointer = null
+          boardDrag = null
+          if (!drag) return
+          boardDragClearPaint()
+          boardDragReleaseCapture(drag)
+        }
+
+        function boardPointerUp(event) {
+          if (!event) return
+          var pending = boardDrag || boardPendingPointer
+          if (!pending || !boardPointerIdMatches(pending, event)) return
+          if (boardDrag === null) {
+            boardPendingPointer = null
+            return
+          }
+          var drag = boardDrag
+          var point = boardPointerPoint(event)
+          if (point.has) {
+            drag.lastX = point.x
+            drag.lastY = point.y
+            drag.dx = point.x - drag.startX
+            drag.dy = point.y - drag.startY
+          }
+          var target = boardDropColumnAt(drag.lastX, drag.lastY)
+          drag.targetColumn = target
+          boardDragEnd()
+          boardSuppressClick = true
+          if (target !== null && target === drag.move.to) {
+            var check = boardDragCurrentState(drag, currentSnapshot)
+            if (check.state === 'ok') {
+              boardMoveStart(drag.move, drag.ticket)
+            } else {
+              var reason =
+                check.state === 'pending'
+                  ? 'The details need to be read again. Look at them before you approve.'
+                  : check.reason
+              boardSetMoveMessage(drag.key, reason, check.ticket)
+              announceSession(reason)
+              if (currentSnapshot !== null) renderCurrentSnapshot()
+            }
+          }
+        }
+
+        function boardPointerCancel(event) {
+          var pending = boardDrag || boardPendingPointer
+          if (!pending) return
+          if (event && !boardPointerIdMatches(pending, event)) return
+          if (
+            event &&
+            event.type === 'lostpointercapture' &&
+            boardDrag &&
+            boardDrag.rebinding === true
+          ) {
+            return
+          }
+          boardDragEnd()
+        }
+
+        function boardDragKeydown(event) {
+          if (!event || event.key !== 'Escape') return
+          if (boardDrag === null && boardPendingPointer === null) return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          boardDragEnd()
+        }
+
+        function renderCardMoveHandle(card, ticket, columnKey, opts) {
+          var moves = boardMovesFor(ticket, columnKey)
+          moves.forEach(function (move) {
+            var handle = el('button', 'card-move-handle', move.label)
+            handle.type = 'button'
+            var focusId = 'card-move|' + ticket.key + '|' + move.id
+            handle.setAttribute('data-focus-id', focusId)
+            handle.setAttribute('aria-label', 'Move ' + ticket.key + ' to ' + boardColumnTitle(move.to))
+            markFocusControl(handle, 'button')
+            var startAction = function () {
+              boardMoveStart(move, ticket)
+            }
+            handle.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              if (boardSuppressClick === true) {
+                boardSuppressClick = false
+                return
+              }
+              startAction()
+            })
+            handle.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, startAction)
+            })
+            if (opts && opts.dragBoard === true) {
+              handle.addEventListener('pointerdown', function (event) {
+                boardPointerDown(event, ticket, move, columnKey, card, handle)
+              })
+              handle.addEventListener('pointermove', boardPointerMove)
+              handle.addEventListener('pointerup', boardPointerUp)
+              handle.addEventListener('pointercancel', boardPointerCancel)
+              handle.addEventListener('lostpointercapture', boardPointerCancel)
+            }
+            card.appendChild(handle)
+          })
+        }
+
+        function boardCapturePositions() {
+          var positions = {}
+          if (!content) return positions
+          boardWalkElements(content, function (element) {
+            if (
+              element.tagName !== 'LI' ||
+              !element.classList ||
+              !element.classList.contains('card')
+            ) {
+              return
+            }
+            var columnKey = boardColumnAncestor(element)
+            if (!isText(columnKey)) return
+            var identity = boardCardIdentity(element)
+            if (!identity) return
+            var rect = element.getBoundingClientRect()
+            positions[identity] = {
+              column: columnKey,
+              left: typeof rect.left === 'number' ? rect.left : 0,
+              top: typeof rect.top === 'number' ? rect.top : 0,
+            }
+          })
+          return positions
+        }
+
+        function boardApplyGlides(previous) {
+          if (!approveIsObject(previous) || !content) return
+          boardWalkElements(content, function (element) {
+            if (
+              element.tagName !== 'LI' ||
+              !element.classList ||
+              !element.classList.contains('card')
+            ) {
+              return
+            }
+            var columnKey = boardColumnAncestor(element)
+            if (!isText(columnKey)) return
+            var identity = boardCardIdentity(element)
+            var before = identity ? previous[identity] : null
+            if (!before || before.column === columnKey) return
+            var rect = element.getBoundingClientRect()
+            var left = typeof rect.left === 'number' ? rect.left : 0
+            var top = typeof rect.top === 'number' ? rect.top : 0
+            element.classList.add('card-moved')
+            if (element.style) {
+              element.style.setProperty('--sf-move-from-x', String(before.left - left) + 'px')
+              element.style.setProperty('--sf-move-from-y', String(before.top - top) + 'px')
+            }
+          })
+        }
+
+        function boardSeedDemoReads(snapshot) {
+          if (!approveIsObject(snapshot)) return
+          var candidates = batchCandidates(snapshot)
+          candidates.forEach(function (candidate) {
+            if (!batchReadableTicket(snapshot, candidate)) return
+            if (
+              approveIsObject(batchReads[candidate.key]) &&
+              batchReads[candidate.key].status === 'done'
+            ) {
+              return
+            }
+            var pair = demoBaseReview(candidate.key)
+            batchReads[candidate.key] = batchReadFromAnswers(
+              demoReviewClone(pair.local),
+              demoReviewClone(pair.remote),
+              nowMs(),
+              nowMs(),
+            )
+          })
+        }
+
+        function boardDragCurrentState(drag, snapshot) {
+          if (!approveIsObject(drag) || !approveIsObject(drag.ticket)) {
+            return { state: 'drop', reason: boardMoveUpdatedReason(), ticket: null }
+          }
+          var ticket = boardFindBoardTicketInColumn(drag.key, 'needs-you')
+          if (!ticket) {
+            return { state: 'drop', reason: boardMoveUpdatedReason(), ticket: null }
+          }
+          if (
+            ticket.repository !== drag.ticket.repository ||
+            ticket.prNumber !== drag.ticket.prNumber ||
+            ticket.status !== drag.ticket.status ||
+            ticket.stage !== drag.ticket.stage
+          ) {
+            return { state: 'drop', reason: boardMoveUpdatedReason(), ticket: ticket }
+          }
+          var availability = boardAvailabilityFor(ticket, snapshot)
+          if (
+            availability.reason === 'Checking...' ||
+            availability.reason === 'Reading the details...'
+          ) {
+            return { state: 'pending', reason: availability.reason, ticket: ticket }
+          }
+          if (availability.available !== true) {
+            return {
+              state: 'drop',
+              reason: approveIsText(availability.reason)
+                ? availability.reason
+                : 'This ticket is not ready to approve',
+              ticket: ticket,
+            }
+          }
+          var expected = drag.expected
+          if (approveIsObject(expected)) {
+            if (
+              expected.repository !== ticket.repository ||
+              expected.pullRequestNumber !== availability.pullRequestNumber ||
+              expected.headSha !== availability.headSha
+            ) {
+              return { state: 'drop', reason: boardMoveUpdatedReason(), ticket: ticket }
+            }
+          }
+          return { state: 'ok', reason: null, ticket: ticket, availability: availability }
+        }
+
+        function boardCheckDraggedTicketAfterRefresh(snapshot) {
+          if (!approveIsObject(boardDrag) || boardDrag.active !== true) return
+          var key = boardDrag.key
+          var check = boardDragCurrentState(boardDrag, snapshot)
+          if (check.state === 'drop') {
+            boardDragEnd()
+            boardSetMoveMessage(key, check.reason, check.ticket)
+            announceSession(check.reason)
+          }
+        }
+
+        if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+          window.addEventListener('keydown', boardDragKeydown)
+          window.addEventListener('pointermove', boardPointerMove)
+          window.addEventListener('pointerup', boardPointerUp)
+          window.addEventListener('pointercancel', boardPointerCancel)
         }
 
         function markFocusControl(node, kind) {
@@ -10622,6 +11779,8 @@
           visibleColumns.forEach(function (column) {
             var isNeedsYou = column.key === 'needs-you'
             var isMerging = column.key === 'merging'
+            if (isNeedsYou) boardUpdateNeedsYouFold(column)
+            var folded = foldedColumns[column.key] === true
             var hasMergeMessage =
               isMerging && !!(mergeColumnMessage && isText(mergeColumnMessage.text))
             var sourceUnreadable = columnHasUnreadSource(column.key)
@@ -10631,60 +11790,88 @@
             )
             section.setAttribute('data-column', column.key)
             var headingRow = el('div', 'column-heading-row')
-            var columnHeading = el('h2', 'column-heading', column.title)
+            var columnHeading = el('h2', 'column-heading')
             columnHeading.setAttribute('tabindex', '-1')
             columnHeading.setAttribute('data-focus-id', 'column-heading|' + column.key)
             columnHeading.setAttribute('data-focus-heading', '')
+            var listId = 'board-column-list-' + column.key
+            var foldButton = el('button', 'column-fold', column.title)
+            foldButton.type = 'button'
+            foldButton.setAttribute('aria-expanded', folded ? 'false' : 'true')
+            foldButton.setAttribute('aria-controls', listId)
+            foldButton.setAttribute('data-focus-id', 'column-fold|' + column.key)
+            markFocusControl(foldButton, 'button')
+            var foldAction = function () {
+              boardToggleColumnFold(column.key)
+            }
+            foldButton.addEventListener('click', function (event) {
+              if (event && event.repeat === true) return
+              foldAction()
+            })
+            foldButton.addEventListener('keydown', function (event) {
+              approveButtonKeydown(event, foldAction)
+            })
+            columnHeading.appendChild(foldButton)
             headingRow.appendChild(columnHeading)
             headingRow.appendChild(el('span', 'count-badge', String(column.count)))
             section.appendChild(headingRow)
-            if (isMerging && column.count > 0) {
-              section.appendChild(
-                el(
-                  'p',
-                  'column-note muted small merge-line-note',
-                  'Waiting time is counted from when the change was ready for approval.',
-                ),
-              )
-            }
-            var questionNotes = null
-            if (isNeedsYou) {
-              questionNotes = renderQuestionNotes(section, model, model.mergeLineNeedsCount, {
-                hideZeroCount: true,
-              })
-            }
-            var ownerCountUnknown = isNeedsYou && model.ownerNeedsKnown === false
-            if (ownerCountUnknown) {
-              section.appendChild(
-                el('p', 'muted small owner-needs-unknown', 'The Needs you count is not known'),
-              )
-            }
-            if (isMerging && hasMergeMessage) {
-              var columnNoteClass =
-                mergeColumnMessage.tone === 'unknown'
-                  ? 'column-note merge-line-unknown'
-                  : 'column-note muted small'
-              section.appendChild(el('p', columnNoteClass, mergeColumnMessage.text))
-            }
-            if (column.count > 0) {
-              section.appendChild(
-                renderTicketList(
-                  { key: column.key, tickets: column.tickets, tone: null },
-                  prAllowedHosts,
-                  stale,
-                  { board: true },
-                ),
-              )
-            }
-            var hasNotes = !!(questionNotes && questionNotes.childNodes.length > 0)
-            if (
-              column.count === 0 &&
-              !hasMergeMessage &&
-              !hasNotes &&
-              !ownerCountUnknown &&
-              !sourceUnreadable
-            ) {
-              section.appendChild(el('p', 'column-empty muted small', 'Nothing here right now'))
+            var dropWords = el('p', 'column-drop-words', '')
+            dropWords.hidden = true
+            section.appendChild(dropWords)
+            var columnBody = el('div', 'column-body')
+            columnBody.id = listId
+            section.appendChild(columnBody)
+            if (!folded) {
+              if (isMerging && column.count > 0) {
+                columnBody.appendChild(
+                  el(
+                    'p',
+                    'column-note muted small merge-line-note',
+                    'Waiting time is counted from when the change was ready for approval.',
+                  ),
+                )
+              }
+              var questionNotes = null
+              if (isNeedsYou) {
+                questionNotes = renderQuestionNotes(columnBody, model, model.mergeLineNeedsCount, {
+                  hideZeroCount: true,
+                })
+              }
+              var ownerCountUnknown = isNeedsYou && model.ownerNeedsKnown === false
+              if (ownerCountUnknown) {
+                columnBody.appendChild(
+                  el('p', 'muted small owner-needs-unknown', 'The Needs you count is not known'),
+                )
+              }
+              if (isMerging && hasMergeMessage) {
+                var columnNoteClass =
+                  mergeColumnMessage.tone === 'unknown'
+                    ? 'column-note merge-line-unknown'
+                    : 'column-note muted small'
+                columnBody.appendChild(el('p', columnNoteClass, mergeColumnMessage.text))
+              }
+              if (column.count > 0) {
+                columnBody.appendChild(
+                  renderTicketList(
+                    { key: column.key, tickets: column.tickets, tone: null },
+                    prAllowedHosts,
+                    stale,
+                    { board: true, dragBoard: true },
+                  ),
+                )
+              }
+              var hasNotes = !!(questionNotes && questionNotes.childNodes.length > 0)
+              if (
+                column.count === 0 &&
+                !hasMergeMessage &&
+                !hasNotes &&
+                !ownerCountUnknown &&
+                !sourceUnreadable
+              ) {
+                columnBody.appendChild(
+                  el('p', 'column-empty muted small', 'Nothing here right now'),
+                )
+              }
             }
             board.appendChild(section)
           })
@@ -11251,25 +12438,64 @@
           }
           nowSection.appendChild(el('p', 'muted small role-note', roles.note))
 
-          if (Array.isArray(ticket.questions) && ticket.questions.length > 0) {
+          var questionTarget =
+            openQuestion && openQuestion.ticketKey === ticket.key ? openQuestion : null
+          var hasQuestions = Array.isArray(ticket.questions) && ticket.questions.length > 0
+          if (hasQuestions || questionTarget) {
             var questionSection = el('section', 'details-questions')
-            questionSection.appendChild(el('h4', 'details-questions-title', 'Questions'))
+            var questionHeading = el('h4', 'details-questions-title', 'Questions')
+            questionHeading.setAttribute('tabindex', '-1')
+            questionHeading.setAttribute('data-focus-id', 'questions-heading|' + ticket.key)
+            questionSection.appendChild(questionHeading)
             var generatedAt =
               snapshot && isText(snapshot.generatedAt) ? snapshot.generatedAt : null
-            var questionList = el('div', 'question-list')
-            ticket.questions.forEach(function (question) {
-              appendQuestionRow(
-                questionList,
-                question,
-                ticket,
-                generatedAt,
-                {
-                  stale: stale,
-                },
-                isText(ticket.title) ? ticket.title : null,
+            var matchedQuestion = null
+            if (questionTarget) {
+              var questionRows = Array.isArray(ticket.questions) ? ticket.questions : []
+              for (var questionIndex = 0; questionIndex < questionRows.length; questionIndex += 1) {
+                var candidateQuestion = questionRows[questionIndex]
+                if (!approveIsObject(candidateQuestion)) continue
+                if (
+                  candidateQuestion.botId === questionTarget.botId &&
+                  candidateQuestion.number === questionTarget.number
+                ) {
+                  matchedQuestion = candidateQuestion
+                  break
+                }
+              }
+            }
+            if (questionTarget && matchedQuestion === null) {
+              questionSection.appendChild(
+                el('p', 'question-gone muted small', 'This question is no longer waiting.'),
               )
-            })
-            questionSection.appendChild(questionList)
+            } else {
+              var questionList = el('div', 'question-list')
+              var shownQuestions = matchedQuestion !== null ? [matchedQuestion] : ticket.questions
+              shownQuestions.forEach(function (question) {
+                appendQuestionRow(
+                  questionList,
+                  question,
+                  ticket,
+                  generatedAt,
+                  {
+                    stale: stale,
+                  },
+                  isText(ticket.title) ? ticket.title : null,
+                )
+              })
+              questionSection.appendChild(questionList)
+              if (matchedQuestion !== null) {
+                var questionMore = questionTotal(ticket.questions) - questionTotal([matchedQuestion])
+                if (questionMore > 0) {
+                  questionSection.appendChild(
+                    el('p', 'question-more muted small', 'and ' + questionMore + ' more'),
+                  )
+                }
+              }
+              questionSection.appendChild(
+                el('p', 'question-readonly muted small', 'Answering happens in Orca.'),
+              )
+            }
             nowSection.appendChild(questionSection)
           }
           container.appendChild(nowSection)
@@ -11312,8 +12538,33 @@
           return container
         }
 
-        function chooseTicket(key, focusId, focusInfo, reviewFocus) {
+        function openQuestionPanel(ticketKey, question, focusId) {
+          if (!isText(ticketKey) || !approveIsObject(question)) return
+          if (!isText(question.botId) || typeof question.number !== 'number') return
+          var target = {
+            ticketKey: ticketKey,
+            botId: question.botId,
+            number: question.number,
+          }
+          var startFocus = isText(focusId) ? focusId : 'title|' + ticketKey
+          chooseTicket(
+            ticketKey,
+            startFocus,
+            focusInfoFromFocusId(startFocus),
+            'questions-heading|' + ticketKey,
+            target,
+          )
+        }
+
+        function chooseTicket(key, focusId, focusInfo, reviewFocus, questionTarget) {
           if (!isText(key)) return
+          if (
+            boardMoveIntent &&
+            (boardMoveIntent.key !== key || approveIsObject(questionTarget))
+          ) {
+            boardMoveIntent = null
+          }
+          openQuestion = approveIsObject(questionTarget) ? questionTarget : null
           if (selectedKey !== key) discardTicketReads()
           selectedKey = key
           selectedFocusId = isText(focusId) ? focusId : 'title|' + key
@@ -11333,6 +12584,8 @@
 
         function returnToList() {
           batchOwnerActed = true
+          boardMoveIntent = null
+          openQuestion = null
           var key = selectedKey
           var focusId = selectedFocusId
           var focusInfo = selectedFocusInfo
@@ -11408,7 +12661,11 @@
               pr: '',
             }
           }
-          var headingPrefixes = ['column-heading|', 'group-heading|']
+          var headingPrefixes = [
+            'column-heading|',
+            'group-heading|',
+            'questions-heading|',
+          ]
           for (var headingIndex = 0; headingIndex < headingPrefixes.length; headingIndex += 1) {
             var headingPrefix = headingPrefixes[headingIndex]
             if (focusId.indexOf(headingPrefix) !== 0) continue
@@ -11484,6 +12741,33 @@
               id: focusId,
               kind: 'button',
               key: focusId,
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('column-fold|') === 0) {
+            return {
+              id: focusId,
+              kind: 'button',
+              key: focusId.slice('column-fold|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('card-move|') === 0) {
+            return {
+              id: focusId,
+              kind: 'button',
+              key: focusId.slice('card-move|'.length).split('|')[0] || '',
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('open-question|') === 0) {
+            return {
+              id: focusId,
+              kind: 'button',
+              key: focusId.slice('open-question|'.length).split('|')[0] || '',
               repository: '',
               pr: '',
             }
@@ -11891,9 +13175,11 @@
             surface === 'panel' &&
             previousPanelView !== null &&
             panelViewMode() !== previousPanelView
+          var previousBoardPositions = boardCapturePositions()
           currentSnapshot = snapshot
           currentFreshness = freshness
           batchMaybeRefreshSelected(snapshot)
+          boardMaybeQueueReads(snapshot)
           tabMessageNode = null
           tabButtonNode = null
           clear(content)
@@ -11903,11 +13189,14 @@
           repoFilter = model.filter
           populateFilter(snapshot, model.filter)
           currentModel = model
+          boardCheckDraggedTicketAfterRefresh(snapshot)
           if ((settingsOpen || batchOpen) && filterRow) filterRow.hidden = true
 
           var selectedTicket = findModelTicket(model, selectedKey)
           if (!selectedTicket) {
             if (selectedKey !== null) {
+              boardMoveIntent = null
+              openQuestion = null
               discardTicketReads()
               if (isText(selectedFocusId)) {
                 pendingFocus = selectedFocusId
@@ -11959,7 +13248,11 @@
               panelNode.appendChild(detailsView)
               stage.appendChild(panelNode)
             }
+            var demoMoveControl = renderDemoBoardMoveControl()
+            if (demoMoveControl) content.appendChild(demoMoveControl)
             content.appendChild(stage)
+            boardApplyGlides(previousBoardPositions)
+            if (boardDrag && boardDrag.active === true) boardDragPaint(boardDrag)
             var demoConfirmFollow =
               panelNode &&
               currentOptions &&
@@ -12773,10 +14066,10 @@
             {
               place: 1,
               status: 'merging',
-              issue: 'ZZ-102',
+              issue: 'ZZ-125',
               repository: 'example-site',
-              pr: 43,
-              waitingSince: '2026-01-15T08:00:00Z',
+              pr: 49,
+              waitingSince: '2026-01-15T09:00:00Z',
             },
             {
               place: 2,
@@ -14005,6 +15298,113 @@
           }
         }
 
+        function demoPrepareBoardState(stateName) {
+          if (stateName === 'board-folded') {
+            foldedColumns['building'] = true
+          }
+          if (stateName === 'board-drag') {
+            boardDrag = {
+              ticket: {
+                key: 'ZZ-102',
+                repository: 'example-site',
+                prNumber: 43,
+                status: 'needs-you-approve-merge',
+                stage: 'awaiting-approval',
+                title: 'Fix the footer link',
+              },
+              key: 'ZZ-102',
+              move: BOARD_MOVES[0],
+              sourceColumn: 'needs-you',
+              pointerId: null,
+              startX: 0,
+              startY: 0,
+              lastX: 18,
+              lastY: -12,
+              dx: 18,
+              dy: -12,
+              active: true,
+              targetColumn: 'merging',
+              handle: null,
+              card: null,
+            }
+          }
+          if (stateName === 'approve-failed') {
+            boardMoveMessages['ZZ-102'] = {
+              text: approveResultMessage('unclear', null),
+              signature: null,
+            }
+          }
+          if (stateName === 'question-open') {
+            selectedKey = 'ZZ-106'
+            openQuestion = {
+              ticketKey: 'ZZ-106',
+              botId: 'factory-lead',
+              number: 231,
+            }
+            pendingFocus = 'questions-heading|ZZ-106'
+            pendingFocusInfo = null
+          }
+        }
+
+        function demoMovedSnapshot() {
+          var snapshot = demoSnapshotClone()
+          snapshot.claims.forEach(function (claim) {
+            if (!claim || claim.issue !== 'ZZ-102') return
+            claim.stage = 'merging'
+            claim.status = 'merging'
+            claim.statusReason = 'merge is queued'
+            claim.needsOwner = false
+            claim.ownerAction = null
+          })
+          snapshot.ownerQueue = snapshot.ownerQueue.filter(function (item) {
+            return !(item && item.issue === 'ZZ-102')
+          })
+          snapshot.mergeLine = snapshot.mergeLine.concat([
+            {
+              place: 2,
+              status: 'merging',
+              issue: 'ZZ-102',
+              repository: 'example-site',
+              pr: 43,
+              waitingSince: '2026-01-15T08:00:00Z',
+            },
+          ])
+          snapshot.ownerNeeds = demoOwnerNeedsFor(snapshot)
+          return snapshot
+        }
+
+        function renderDemoBoardMoveControl() {
+          if (!currentOptions || currentOptions.demo !== true) return null
+          if (currentOptions.demoState !== 'board-move' || boardDemoStep !== 0) return null
+          if (settingsOpen || batchOpen) return null
+          var button = el('button', 'demo-board-move-button', 'Next demo step')
+          button.type = 'button'
+          button.setAttribute('data-demo-only', 'true')
+          button.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            demoBoardMoveNext()
+          })
+          return button
+        }
+
+        function demoBoardMoveNext() {
+          if (!currentOptions || currentOptions.demo !== true) return
+          if (currentOptions.demoState !== 'board-move' || boardDemoStep !== 0) return
+          boardDemoStep = 1
+          var snapshot = demoMovedSnapshot()
+          boardSeedDemoReads(snapshot)
+          renderDataPayload(
+            {
+              state: 'ok',
+              reason: null,
+              readAt: '2026-01-15T10:00:00Z',
+              snapshot: snapshot,
+              lastGood: { snapshot: snapshot, readAt: '2026-01-15T10:00:00Z' },
+            },
+            { demo: true, demoState: 'board-move' },
+          )
+        }
+
         function renderDemo() {
           applyDemoPreferences()
           demoBanner.hidden = false
@@ -14026,7 +15426,12 @@
           if (isText(stateName) && stateName.indexOf('batch-') === 0) {
             demoPrepareBatchState(stateName)
           }
-          renderDataPayload(demoPayloadFor(stateName), { demo: true, demoState: stateName })
+          demoPrepareBoardState(stateName)
+          var payload = demoPayloadFor(stateName)
+          if (payload && payload.state === 'ok' && payload.snapshot) {
+            boardSeedDemoReads(payload.snapshot)
+          }
+          renderDataPayload(payload, { demo: true, demoState: stateName })
         }
 
         function requestedDemoSurface() {
