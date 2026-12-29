@@ -7829,6 +7829,8 @@
           if (!ownOffScreen && batchLastConfirmationId === null) return
           if (settingsOpen) closeSettingsPage()
           if (selectedKey !== null) {
+            boardMoveIntent = null
+            openQuestion = null
             discardTicketReads()
             selectedKey = null
             selectedFocusId = null

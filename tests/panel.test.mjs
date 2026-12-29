@@ -21967,6 +21967,49 @@ test('leaving Approve several queues board reads again and brings the move handl
   assert.ok(moveHandleFor(panel.dom.content, 'BB-2'))
 })
 
+test('opening the last approval result from a ticket clears a pending move intent', async () => {
+  const pending = deferred()
+  let localCalls = 0
+  const appendScript =
+    BOARD_TEST_SCRIPT +
+    '\nwindow.__batchOfferTest = {' +
+    '  show: function () {' +
+    '    batchLastConfirmationId = \'conf-offer-1\';' +
+    '    batchShownId = \'conf-offer-1\';' +
+    '    batchLastRecord = { state: \'done\', confirmationId: \'conf-offer-1\', running: false, total: 0, done: 0, entries: [] };' +
+    '    batchFlow = \'result\';' +
+    '    batchOpen = false;' +
+    '    batchLastLost = false;' +
+    '    renderCurrentSnapshot();' +
+    '  },' +
+    '  getOpenQuestion: function () { return openQuestion; },' +
+    '};\n'
+  const panel = await startBoardPanel({
+    reviewRead: (args) => {
+      localCalls += 1
+      if (localCalls === 1) return sampleReviewAnswer(args.issue, { prNumber: 42 })
+      return pending.promise
+    },
+    appendScript,
+  })
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  handle.click()
+  await flush(5)
+  assert.ok(panel.window.__boardTest.getIntent(), 'the move intent waits for the fresh detail reads')
+  panel.window.__batchOfferTest.show()
+  const open = elements(panel.dom.content).find((node) => hasClass(node, 'batch-offer-open'))
+  assert.ok(open)
+  open.click()
+  await flush(5)
+  assert.equal(
+    panel.window.__boardTest.getIntent(),
+    null,
+    'the pending move intent does not survive opening the last approval result',
+  )
+  assert.equal(panel.window.__batchOfferTest.getOpenQuestion(), null)
+})
+
 test('an old board read finishing does not clear the active Approve several read', async () => {
   function reader() {
     const calls = {}
