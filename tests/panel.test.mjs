@@ -21801,6 +21801,60 @@ test('the real board drop ignores the dragged card and its handle returned by el
   assert.match(draggingRule[1], /pointer-events:\s*none/)
 })
 
+test('after Escape with no release click the next mouse, Enter and Space presses work first time', async () => {
+  async function cancelledDrag() {
+    const panel = await startBoardPanel()
+    const handle = moveHandleFor(panel.dom.content, 'AA-1')
+    panel.window.__boardTest.setDrop('merging')
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+    handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+    assert.ok(panel.window.__boardTest.getDrag())
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+    assert.equal(panel.window.__boardTest.getDrag(), null)
+    return { panel, handle }
+  }
+
+  const mouse = await cancelledDrag()
+  mouse.handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  mouse.handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  mouse.handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(mouse.panel.dom.content), 'a mouse press works the first time')
+  assert.equal(mouse.panel.approveRequests.length, 0)
+
+  const enter = await cancelledDrag()
+  passEventThroughNodeThenWindow(enter.handle, enter.panel.windowListeners, {
+    type: 'keydown',
+    key: 'Enter',
+  })
+  await flush(4)
+  assert.ok(approveConfirmIn(enter.panel.dom.content), 'Enter works the first time')
+  assert.equal(enter.panel.approveRequests.length, 0)
+
+  const space = await cancelledDrag()
+  passEventThroughNodeThenWindow(space.handle, space.panel.windowListeners, {
+    type: 'keydown',
+    key: ' ',
+  })
+  await flush(4)
+  assert.ok(approveConfirmIn(space.panel.dom.content), 'Space works the first time')
+  assert.equal(space.panel.approveRequests.length, 0)
+
+  const keyboardClick = await cancelledDrag()
+  keyboardClick.handle.dispatchEvent('click', {
+    type: 'click',
+    detail: 0,
+    preventDefault() {},
+    stopPropagation() {},
+  })
+  await flush(4)
+  assert.ok(
+    approveConfirmIn(keyboardClick.panel.dom.content),
+    'a keyboard generated click works the first time',
+  )
+  assert.equal(keyboardClick.panel.approveRequests.length, 0)
+})
+
 test('a narrow side panel opened at 320 pixels shows the move button and refreshes it before ten minutes', async () => {
   let nowValue = Date.parse('2026-02-01T12:00:00Z')
   const panel = await startBoardPanel({ surface: 'panel', now: () => nowValue })

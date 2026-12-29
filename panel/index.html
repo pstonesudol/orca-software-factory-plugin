@@ -11409,12 +11409,19 @@
             handle.addEventListener('click', function (event) {
               if (event && event.repeat === true) return
               if (boardSuppressClick === true) {
+                var keyboardClick = !!(event && event.detail === 0)
                 boardSuppressClick = false
-                return
+                if (!keyboardClick) return
               }
               startAction()
             })
             handle.addEventListener('keydown', function (event) {
+              if (
+                event &&
+                (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar')
+              ) {
+                boardSuppressClick = false
+              }
               approveButtonKeydown(event, startAction)
             })
             if (opts && opts.dragBoard === true) {
