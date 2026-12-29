@@ -22320,6 +22320,124 @@ test('a kept ready read is dropped for a changed ticket, a changed read answer o
   )
 })
 
+test('a board read replaced by an opened ticket waits for it and never replaces it', async () => {
+  const snapshot = twoApproveSnapshot()
+  snapshot.claims.push(
+    claim({
+      issue: 'X-1',
+      title: 'A third read still running',
+      repository: 'alpha',
+      stage: 'dev',
+      status: 'working',
+    }),
+    claim({
+      issue: 'T-1',
+      title: 'A ticket opened while waiting',
+      repository: 'alpha',
+      stage: 'dev',
+      status: 'working',
+    }),
+  )
+  function createLane() {
+    let active = null
+    let waiting = null
+    const calls = []
+    function makeEntry(key) {
+      let resolve
+      const promise = new Promise((done) => {
+        resolve = done
+      })
+      return { key, resolve, promise }
+    }
+    function schedule(key) {
+      calls.push(key)
+      if (active && active.key === key) return active.promise
+      if (active) {
+        if (waiting && waiting.key === key) return waiting.promise
+        if (waiting) {
+          const superseded = waiting
+          waiting = null
+          superseded.resolve({ state: 'busy', issue: superseded.key })
+        }
+        waiting = makeEntry(key)
+        return waiting.promise
+      }
+      active = makeEntry(key)
+      return active.promise
+    }
+    function finish(key, answer) {
+      assert.ok(active && active.key === key, `the lane is running ${key}, not ${active && active.key}`)
+      const done = active
+      active = waiting
+      waiting = null
+      done.resolve(answer)
+    }
+    return {
+      schedule,
+      finish,
+      calls,
+      activeKey: () => (active ? active.key : null),
+      waitingKey: () => (waiting ? waiting.key : null),
+    }
+  }
+
+  const lane = createLane()
+  const panel = await startBoardPanel({
+    snapshot,
+    reviewRead: (args) => lane.schedule(args.issue),
+    reviewRemoteRead: (args) => approveRemoteAnswer(args.issue),
+  })
+  assert.equal(lane.activeKey(), 'AA-1', 'the first board read is running')
+
+  titleButtonIn(panel.dom.content, 'X-1').click()
+  await flush(3)
+  assert.equal(lane.activeKey(), 'AA-1')
+  assert.equal(lane.waitingKey(), 'X-1', 'the opened ticket waits behind the running read')
+
+  lane.finish('AA-1', sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  await flush(6)
+  assert.equal(lane.activeKey(), 'X-1', 'the opened ticket read starts next')
+  assert.equal(
+    lane.waitingKey(),
+    null,
+    'the next board read waits in the panel while the opened ticket is reading',
+  )
+
+  buttonByText(panel.dom.content, 'Close').click()
+  await flush(5)
+  assert.equal(lane.activeKey(), 'X-1', 'the third read is still running')
+  assert.equal(lane.waitingKey(), 'BB-2', 'the next board read waits behind it')
+
+  titleButtonIn(panel.dom.content, 'T-1').click()
+  await flush(4)
+  assert.equal(lane.activeKey(), 'X-1')
+  assert.equal(
+    lane.waitingKey(),
+    'T-1',
+    'the opened ticket keeps its place instead of being replaced by the board retry',
+  )
+  assert.equal(
+    lane.calls.filter((issue) => issue === 'BB-2').length,
+    1,
+    'the board read does not retry while the opened ticket is waiting',
+  )
+
+  lane.finish('X-1', sampleReviewAnswer('X-1'))
+  await flush(4)
+  assert.equal(lane.activeKey(), 'T-1')
+  lane.finish('T-1', sampleReviewAnswer('T-1'))
+  await flush(8)
+  assert.doesNotMatch(
+    reviewSectionText(panel.dom.content),
+    /could not be read/,
+    'the opened ticket review is not shown as failed',
+  )
+  assert.equal(lane.activeKey(), 'BB-2', 'the board read retries after the opened ticket finishes')
+  assert.equal(lane.calls.filter((issue) => issue === 'BB-2').length, 2)
+  lane.finish('BB-2', sampleReviewAnswer('BB-2', { prNumber: 43 }))
+  await flush(6)
+})
+
 test('a changed ticket title ends an active drag with a plain message and sends nothing', async () => {
   const panel = await startBoardPanel()
   const handle = moveHandleFor(panel.dom.content, 'AA-1')

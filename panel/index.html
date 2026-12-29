@@ -4671,6 +4671,7 @@
         }
 
         function refreshReviewView() {
+          batchNotifyTicketReads()
           if (renderingSnapshot) return
           if (currentSnapshot === null) return
           if (!isText(selectedKey)) return
@@ -4688,6 +4689,7 @@
           remoteData = null
           localReadAt = null
           remoteReadAt = null
+          batchNotifyTicketReads()
         }
 
         function discardTicketReads() {
@@ -6427,9 +6429,53 @@
             })
         }
 
+        function batchTicketReadInFlight(kind) {
+          if (!approveIsText(reviewKey)) return false
+          if (kind === 'remote') return remoteStatus === 'reading'
+          return reviewStatus === 'reading'
+        }
+
+        function batchWaitForTicketRead(kind) {
+          if (!batchTicketReadInFlight(kind)) return Promise.resolve()
+          return new Promise(function (resolve) {
+            batchTicketReadWaiters.push({ kind: kind, resolve: resolve })
+          })
+        }
+
+        function batchNotifyTicketReads() {
+          if (batchTicketReadWaiters.length > 0) {
+            var stillWaiting = []
+            var ready = []
+            batchTicketReadWaiters.forEach(function (waiter) {
+              if (batchTicketReadInFlight(waiter.kind)) stillWaiting.push(waiter)
+              else ready.push(waiter)
+            })
+            batchTicketReadWaiters = stillWaiting
+            ready.forEach(function (waiter) {
+              waiter.resolve()
+            })
+          }
+          if (
+            !batchTicketReadInFlight('local') &&
+            !batchTicketReadInFlight('remote') &&
+            batchReadQueue.length > 0 &&
+            batchReadActive === null
+          ) {
+            Promise.resolve().then(function () {
+              batchPumpReads()
+            })
+          }
+        }
+
         function batchRequestBusyRetry(method, args, timeoutMs, alreadyRetried) {
           return batchRequest(method, args, timeoutMs).then(function (result) {
             if (result.state === 'busy' && alreadyRetried !== true) {
+              var kind = method === 'review.remote.read' ? 'remote' : 'local'
+              if (batchTicketReadInFlight(kind)) {
+                return batchWaitForTicketRead(kind).then(function () {
+                  return batchRequestBusyRetry(method, args, timeoutMs, true)
+                })
+              }
               return batchRequestBusyRetry(method, args, timeoutMs, true)
             }
             return result
@@ -6487,7 +6533,14 @@
         function batchPumpReads() {
           if (batchReadActive !== null) return
           if (batchReadQueue.length === 0) return
-          var next = batchReadQueue.shift()
+          var next = batchReadQueue[0]
+          if (
+            approveIsText(next.boardIdentity) &&
+            (batchTicketReadInFlight('local') || batchTicketReadInFlight('remote'))
+          ) {
+            return
+          }
+          batchReadQueue.shift()
           var issue = next.issue
           var generation = batchReadGeneration
           batchReadActive = issue
@@ -9518,6 +9571,7 @@
         var batchReadQueue = []
         var batchReadActive = null
         var batchReadActiveIdentity = null
+        var batchTicketReadWaiters = []
         var batchReadGeneration = 0
         var batchNotes = []
         var batchConfirmReadyAt = 0
