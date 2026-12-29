@@ -2589,7 +2589,7 @@
           }
           var entries = []
           if (limitedHistory) {
-            if (t.hasWorker === true) {
+            if (t.hasWorker === true || (kind !== 'impl' && kind !== 'idea')) {
               entries.push({
                 role: vmIsText(t.workerRole) ? t.workerRole : null,
                 label: vmTextOr(t.roleLine, 'No one is working on it'),

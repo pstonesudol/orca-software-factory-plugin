@@ -19627,6 +19627,16 @@ test('the ticket panel shows all six Not known steps for a ticket without a clai
   assert.equal(elements(details).some((node) => hasClass(node, 'ticket-idea-role')), false)
 })
 
+test('a ticket without a worker shows the role line once in the ticket panel', async () => {
+  const panel = await startPanel({ payload: okPayload(queueOnlySnapshot()), surface: 'panel' })
+  titleButtonIn(panel.dom.content, 'QQ-1').click()
+  await flush(3)
+  const details = detailsIn(panel.dom.content)
+  assert.ok(details)
+  const matches = details.textContent.match(/No one is working on it/g) || []
+  assert.equal(matches.length, 1)
+})
+
 test('the ticket panel sections are in order with the links row last and clear missing information', async () => {
   const snapshot = baseSnapshot({
     claims: [
