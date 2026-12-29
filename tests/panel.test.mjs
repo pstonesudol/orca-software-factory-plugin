@@ -21967,6 +21967,59 @@ test('leaving Approve several queues board reads again and brings the move handl
   assert.ok(moveHandleFor(panel.dom.content, 'BB-2'))
 })
 
+test('an old board read finishing does not clear the active Approve several read', async () => {
+  function reader() {
+    const calls = {}
+    function next(issue) {
+      if (!calls[issue]) calls[issue] = []
+      const entry = deferred()
+      calls[issue].push(entry)
+      return entry.promise
+    }
+    return { calls, next }
+  }
+  const readerState = reader()
+  const appendScript =
+    BOARD_TEST_SCRIPT +
+    '\nwindow.__batchTest = { pump: batchPumpReads, active: function () { return batchReadActive; } };\n'
+  const panel = await startBoardPanel({
+    snapshot: twoApproveSnapshot(),
+    reviewRead: (args) => readerState.next(args.issue),
+    appendScript,
+  })
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'AA-1').length, 1)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length, 0)
+
+  const entry = elements(panel.dom.content).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(entry)
+  entry.click()
+  await flush(5)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'AA-1').length, 2)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length, 0)
+  assert.equal(panel.window.__batchTest.active(), 'AA-1')
+
+  readerState.calls['AA-1'][0].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  await flush(5)
+  assert.equal(
+    panel.window.__batchTest.active(),
+    'AA-1',
+    'the replaced board read does not clear the new active read',
+  )
+  panel.window.__batchTest.pump()
+  await flush(3)
+  assert.equal(
+    panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length,
+    0,
+    'the next read waits for the active read',
+  )
+
+  readerState.calls['AA-1'][1].resolve(sampleReviewAnswer('AA-1', { prNumber: 42 }))
+  await flush(6)
+  assert.equal(panel.reviewRequests.filter((request) => request.args.issue === 'BB-2').length, 1)
+  readerState.calls['BB-2'][0].resolve(sampleReviewAnswer('BB-2', { prNumber: 43 }))
+  await flush(6)
+})
+
 test('Escape cancels a drag and suppresses the click the browser sends on release', async () => {
   const panel = await startBoardPanel()
   const handle = moveHandleFor(panel.dom.content, 'AA-1')

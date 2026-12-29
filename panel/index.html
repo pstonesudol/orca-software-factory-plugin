@@ -6552,6 +6552,7 @@
             renderCurrentSnapshot()
           }
           batchReadTicket(issue, generation, batchReadActiveIdentity).then(function (done) {
+            if (generation !== batchReadGeneration) return
             if (batchReadActive === issue) {
               batchReadActive = null
               batchReadActiveIdentity = null
