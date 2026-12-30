@@ -725,7 +725,8 @@ test('reviewText and shapeReview handle long adversarial runs in under 500 ms', 
   }
   const pathRuns = [')', ':1', '\u001b[0m)', '\u001b[0m:1']
   for (const run of pathRuns) {
-    const input = 'src/home/x' + run.repeat(Math.ceil(200000 / run.length))
+    // The leading code makes hasCodeInLocalPath reach pathEnd for every run.
+    const input = 'src/home/x\u001b[0m' + run.repeat(Math.ceil(200000 / run.length))
     assert.ok(input.length >= 200000, `expected at least 200000 characters for ${JSON.stringify(run)}`)
     for (const [name, call] of [
       ['reviewText', () => reviewText(input, 2000)],
