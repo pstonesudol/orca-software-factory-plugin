@@ -304,8 +304,11 @@ function assertNoUnusedSfTokens(pageHtml) {
   const sfDark = Object.keys(dark).filter((name) => name.startsWith('--sf-'))
   assert.deepEqual(sfDark.sort(), sfLight.sort())
   assert.doesNotMatch(pageStyle, /--sf-ring/)
+  const readablePage = pageHtml
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
   const isRead = (name) =>
-    pageHtml.includes(`var(${name})`) || pageHtml.includes(`var(${name},`)
+    readablePage.includes(`var(${name})`) || readablePage.includes(`var(${name},`)
   for (const name of definedSfTokens(pageHtml)) {
     if (allowedUnused.includes(name)) continue
     assert.ok(isRead(name), `${name} is defined but never read`)
@@ -346,6 +349,7 @@ test('the unused token check catches a token defined outside the theme blocks an
     'body { --sf-gap: 4px }',
     '@media (min-width: 1px) { body { --sf-gap: 4px } }',
     'body { /* gap */ --sf-gap: 4px }',
+    'body { --sf-gap: 4px } /* var(--sf-gap) */',
   ]) {
     assert.throws(
       () => assertNoUnusedSfTokens(unusedTokenPage(extraStyle)),
