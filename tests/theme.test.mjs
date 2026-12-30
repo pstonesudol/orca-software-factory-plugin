@@ -283,6 +283,17 @@ test('focus outlines and card hover borders reach at least 3 to 1 against all fo
   }
 })
 
+function definedSfTokens(pageHtml) {
+  const names = new Set()
+  for (const block of pageHtml.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)) {
+    const css = block[1].replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const match of css.matchAll(/(?:^|[{};])\s*(--sf-[\w-]+)\s*:/g)) {
+      names.add(match[1])
+    }
+  }
+  return Array.from(names)
+}
+
 function assertNoUnusedSfTokens(pageHtml) {
   const pageStyle = pageHtml.match(/<style>([\s\S]*?)<\/style>/)[1]
   // --sf-mono is the reserved monospace family; it stays defined even though no rule reads it yet.
@@ -293,9 +304,12 @@ function assertNoUnusedSfTokens(pageHtml) {
   const sfDark = Object.keys(dark).filter((name) => name.startsWith('--sf-'))
   assert.deepEqual(sfDark.sort(), sfLight.sort())
   assert.doesNotMatch(pageStyle, /--sf-ring/)
+  const readablePage = pageHtml
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
   const isRead = (name) =>
-    pageHtml.includes(`var(${name})`) || pageHtml.includes(`var(${name},`)
-  for (const name of sfLight) {
+    readablePage.includes(`var(${name})`) || readablePage.includes(`var(${name},`)
+  for (const name of definedSfTokens(pageHtml)) {
     if (allowedUnused.includes(name)) continue
     assert.ok(isRead(name), `${name} is defined but never read`)
   }
@@ -318,6 +332,49 @@ test('the unused token check catches a digit token defined in both themes and ne
   assert.throws(
     () => assertNoUnusedSfTokens(pageHtml),
     /--sf-space-2 is defined but never read/,
+  )
+})
+
+function unusedTokenPage(extraStyle) {
+  return `<style>
+  :root { --sf-mono: var(--orca-font-mono, monospace); --sf-text: var(--orca-foreground, #000); }
+  html.dark { --sf-mono: var(--orca-font-mono, monospace); --sf-text: var(--orca-foreground, #fff); }
+  ${extraStyle}
+</style>
+<p style="color: var(--sf-text)">x</p>`
+}
+
+test('the unused token check catches a token defined outside the theme blocks and never read', () => {
+  for (const extraStyle of [
+    'body { --sf-gap: 4px }',
+    '@media (min-width: 1px) { body { --sf-gap: 4px } }',
+    'body { /* gap */ --sf-gap: 4px }',
+    'body { --sf-gap: 4px } /* var(--sf-gap) */',
+  ]) {
+    assert.throws(
+      () => assertNoUnusedSfTokens(unusedTokenPage(extraStyle)),
+      /--sf-gap is defined but never read/,
+      extraStyle,
+    )
+  }
+  const secondBlock = `<style>
+  :root { --sf-mono: var(--orca-font-mono, monospace); --sf-text: var(--orca-foreground, #000); }
+  html.dark { --sf-mono: var(--orca-font-mono, monospace); --sf-text: var(--orca-foreground, #fff); }
+</style>
+<style id="extra-tokens">body { --sf-gap: 4px }</style>
+<p style="color: var(--sf-text)">x</p>`
+  assert.throws(
+    () => assertNoUnusedSfTokens(secondBlock),
+    /--sf-gap is defined but never read/,
+  )
+})
+
+test('the unused token check accepts a token defined outside the theme blocks when it is read', () => {
+  assert.doesNotThrow(() =>
+    assertNoUnusedSfTokens(unusedTokenPage('body { --sf-gap: 4px; gap: var(--sf-gap) }')),
+  )
+  assert.doesNotThrow(() =>
+    assertNoUnusedSfTokens(unusedTokenPage('body { /* --sf-gap: 4px; */ }')),
   )
 })
 
