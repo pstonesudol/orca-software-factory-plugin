@@ -214,19 +214,32 @@ function pathEnd(bare) {
     }
   }
   let end = bare.length
-  while (end > start) {
-    const char = bare[end - 1]
-    // A closer that matches an opener in the path, as in [id], belongs to the path.
-    if (surplus[char] > 0) surplus[char]--
-    else if (!'.,;:!?"\'`'.includes(char)) break
-    end--
+  const stripTail = () => {
+    while (end > start) {
+      const char = bare[end - 1]
+      // A closer that matches an opener in the path, as in [id], belongs to the path.
+      if (surplus[char] > 0) surplus[char]--
+      else if (!'.,;:!?"\'`'.includes(char)) break
+      end--
+    }
   }
+  stripTail()
   for (let part = 0; part < 2; part++) {
     let digits = end
     while (digits > start && isDigit(bare[digits - 1])) digits--
-    if (digits === end || bare[digits - 1] !== ':') break
-    end = digits - 1
+    if (digits === end) break
+    let begin = digits
+    // A line range such as :12-20 is one suffix part.
+    if (begin > start && bare[begin - 1] === '-') {
+      let first = begin - 1
+      while (first > start && isDigit(bare[first - 1])) first--
+      if (first === begin - 1) break
+      begin = first
+    }
+    if (begin === 0 || bare[begin - 1] !== ':') break
+    end = begin - 1
   }
+  stripTail()
   return end
 }
 

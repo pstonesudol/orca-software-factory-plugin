@@ -961,6 +961,8 @@ test('reviewText keeps safe paths when a terminal code is followed by a line suf
     ['(see src/home/page.tsx\u001b[0m:12:5).', '(see src/home/page.tsx[0m:12:5).'],
     ['src/home/page.tsx\u001b[0m:\u001b[33m12\u001b[0m:\u001b[33m5\u001b[0m', 'src/home/page.tsx[0m:[33m12[0m:[33m5[0m'],
     ['app/home/[id]\u001b[0m:3', 'app/home/[id][0m:3'],
+    ['(src/home/page.tsx\u001b[0m):12', '(src/home/page.tsx[0m):12'],
+    ['src/home/page.tsx\u001b[0m:12-20', 'src/home/page.tsx[0m:12-20'],
   ]
   for (const [value, expected] of kept) {
     assert.equal(reviewText(value, 200), expected, `expected keep for ${JSON.stringify(value)}`)
