@@ -723,6 +723,23 @@ test('reviewText and shapeReview handle long adversarial runs in under 500 ms', 
       }
     }
   }
+  const pathRuns = [')', ':1', '\u001b[0m)', '\u001b[0m:1']
+  for (const run of pathRuns) {
+    const input = 'src/home/x' + run.repeat(Math.ceil(200000 / run.length))
+    assert.ok(input.length >= 200000, `expected at least 200000 characters for ${JSON.stringify(run)}`)
+    for (const [name, call] of [
+      ['reviewText', () => reviewText(input, 2000)],
+      ['shapeReview', () => shapeReview({ findings: [{ text: input }] })],
+    ]) {
+      const start = performance.now()
+      call()
+      const elapsed = performance.now() - start
+      assert.ok(
+        elapsed <= 500,
+        `expected ${name} under 500 ms for src/home/x + ${JSON.stringify(run)}, took ${elapsed.toFixed(1)} ms`,
+      )
+    }
+  }
 })
 
 test('reviewText drops real local paths, URLs with a scheme and Windows paths', () => {
@@ -929,6 +946,39 @@ test('reviewText keeps safe relative paths and API routes when a terminal code o
     'FAIL/\u001b[0mhome/alex/x',
     'FAIL\u001b[0m/home/alex/x',
     '/api/\u001b[31mhome/list',
+  ]
+  for (const value of hidden) {
+    assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)
+  }
+})
+
+test('reviewText keeps safe paths when a terminal code is followed by a line suffix or punctuation', () => {
+  const kept = [
+    ['src/home/page.tsx\u001b[2m:12:5\u001b[0m', 'src/home/page.tsx[2m:12:5[0m'],
+    ['src/home/page.tsx\u001b[0m:12', 'src/home/page.tsx[0m:12'],
+    ['(src/home/page.tsx\u001b[0m)', '(src/home/page.tsx[0m)'],
+    ['/api/home/list\u001b[0m.', '/api/home/list[0m.'],
+    ['(see src/home/page.tsx\u001b[0m:12:5).', '(see src/home/page.tsx[0m:12:5).'],
+    ['src/home/page.tsx\u001b[0m:\u001b[33m12\u001b[0m:\u001b[33m5\u001b[0m', 'src/home/page.tsx[0m:[33m12[0m:[33m5[0m'],
+    ['app/home/[id]\u001b[0m:3', 'app/home/[id][0m:3'],
+  ]
+  for (const [value, expected] of kept) {
+    assert.equal(reviewText(value, 200), expected, `expected keep for ${JSON.stringify(value)}`)
+  }
+  const hidden = [
+    '\u001b[0msrc/home/page.tsx:12',
+    'src\u001b[0m/home/page.tsx:12',
+    'src/home/\u001b[0mpage.tsx:12',
+    'src/home/page\u001b[0m.tsx:12',
+    'src/home/\u001b[0m12',
+    'app/home/[id\u001b[0m]',
+    '(src/home\u001b[0m/page.tsx)',
+    '/api/home/\u001b[0mlist.',
+    'src/home/a\u001b[0m.ts\u001b[0m:12',
+    'src/home/page.tsx\u001b[0m/home/alex/x',
+    'src/home/page.tsx\u001b[0m:/home/alex/x',
+    'src/home/page.tsx\u001b[0m:12/home/alex/x',
+    '/home/alex/x\u001b[0m:12',
   ]
   for (const value of hidden) {
     assert.equal(reviewText(value, 200), null, `expected drop for ${JSON.stringify(value)}`)

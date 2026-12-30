@@ -200,6 +200,36 @@ function hasLocalPath(value) {
   return false
 }
 
+const CLOSERS = { ')': '(', ']': '[', '}': '{', '>': '<' }
+
+// Finds where the path ends in a token, before closing punctuation and a :line:column suffix.
+function pathEnd(bare) {
+  const start = bare.length - bare.replace(OPENING, '').length
+  const surplus = {}
+  for (const [closer, opener] of Object.entries(CLOSERS)) {
+    surplus[closer] = 0
+    for (let i = start; i < bare.length; i++) {
+      if (bare[i] === closer) surplus[closer]++
+      else if (bare[i] === opener) surplus[closer]--
+    }
+  }
+  let end = bare.length
+  while (end > start) {
+    const char = bare[end - 1]
+    // A closer that matches an opener in the path, as in [id], belongs to the path.
+    if (surplus[char] > 0) surplus[char]--
+    else if (!'.,;:!?"\'`'.includes(char)) break
+    end--
+  }
+  for (let part = 0; part < 2; part++) {
+    let digits = end
+    while (digits > start && isDigit(bare[digits - 1])) digits--
+    if (digits === end || bare[digits - 1] !== ':') break
+    end = digits - 1
+  }
+  return end
+}
+
 function hasCodeInLocalPath(value) {
   for (const token of value.split(/\s+/)) {
     if (!token.includes('\u001b') && !token.includes('\u009b')) continue
@@ -207,12 +237,13 @@ function hasCodeInLocalPath(value) {
     if (hasLocalPath(bare)) return true
     if (bare.match(REVIEW_ROOT) === null) continue
     // A code only after the path leaves safe relative paths and /api routes visible.
+    const end = pathEnd(bare)
     let removed = 0
     TERMINAL_CODE.lastIndex = 0
     for (const match of token.matchAll(TERMINAL_CODE)) {
       const bareIndex = match.index - removed
       removed += match[0].length
-      if (bareIndex < bare.length) return true
+      if (bareIndex < end) return true
     }
   }
   return false
