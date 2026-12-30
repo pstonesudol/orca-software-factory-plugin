@@ -8893,6 +8893,104 @@ test('merge line entries without claims count as active work without double coun
   )
 })
 
+test('an owner queue entry for a finished ticket counts once as active work', () => {
+  const finished = claim({ issue: 'D-1', stage: 'done', status: 'done', repository: 'alpha' })
+  const queueEntry = (issue) => ({
+    type: 'needs-owner',
+    issue,
+    title: 'Queue ticket',
+    since: null,
+    url: null,
+  })
+  const cases = [
+    [
+      'finished claim only, empty owner queue',
+      baseSnapshot({ claims: [finished], ownerQueue: [] }),
+      0,
+    ],
+    [
+      'finished claim and two owner queue entries for D-1',
+      baseSnapshot({ claims: [finished], ownerQueue: [queueEntry('D-1'), queueEntry('D-1')] }),
+      1,
+    ],
+    [
+      'finished claim, owner queue entries for D-1 and unclaimed Q-9',
+      baseSnapshot({ claims: [finished], ownerQueue: [queueEntry('D-1'), queueEntry('Q-9')] }),
+      2,
+    ],
+    [
+      'finished claim, one owner queue entry and one merge line entry for D-1',
+      mergeLineSnapshot({
+        claims: [finished],
+        ownerQueue: [queueEntry('D-1')],
+        mergeLine: [
+          mergeLineEntry({ issue: 'D-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+        ],
+      }),
+      1,
+    ],
+  ]
+  for (const [label, snapshot, expected] of cases) {
+    const model = viewModel.buildViewModel(snapshot, '')
+    assert.equal(model.activeBeforeFilter, expected, `${label}: activeBeforeFilter`)
+    assert.equal(model.activeAfterFilter, expected, `${label}: activeAfterFilter`)
+  }
+})
+
+test('a missing status command with older data names the command in the banner and never says Factory not installed', async () => {
+  const now = Date.parse('2026-02-01T12:10:00Z')
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: 'Older ticket' })] })
+
+  const withLastGood = await startPanel({
+    payload: {
+      state: 'missing-command',
+      reason: 'spawn-failed',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now,
+  })
+  const refreshed = await startPanel({
+    payloads: [
+      okPayload(snapshot),
+      {
+        state: 'missing-command',
+        reason: 'missing',
+        readAt: '2026-02-01T12:05:00Z',
+        snapshot: null,
+        lastGood: null,
+      },
+    ],
+    now,
+  })
+  refreshed.dom.refresh.click()
+  await flush()
+
+  for (const [label, panel] of [
+    ['missing-command with lastGood', withLastGood],
+    ['missing-command after a good first read', refreshed],
+  ]) {
+    const staleBoxes = elements(panel.dom.notices).filter((node) => hasClass(node, 'notice-stale'))
+    assert.equal(staleBoxes.length, 1, `${label}: one notice-stale box`)
+    assert.match(
+      staleBoxes[0].textContent,
+      /^Out of date\. The factory's status command was not found\. Showing data from .+\.$/,
+      `${label}: banner wording`,
+    )
+    assert.doesNotMatch(panel.dom.notices.textContent, /Factory not installed/, `${label}: notices`)
+    assert.equal(
+      elements(panel.dom.notices).some((node) => hasClass(node, 'notice-not-installed')),
+      false,
+      `${label}: no notice-not-installed box`,
+    )
+    assert.ok(cardByKey(panel.dom.content, 'AA-1'), `${label}: older ticket card still shown`)
+  }
+
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.match(readme, /deliberately does not say/)
+})
+
 test('merge line and list cards keep separate focus ids without place and refresh and Back return to the card opened or focused', async () => {
   const claims = [
     claim({
