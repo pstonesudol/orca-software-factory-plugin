@@ -5241,7 +5241,7 @@ test('sessions pure helpers word facts and fixed answer messages', () => {
   )
   assert.equal(
     sessionsKit.sessionOpenMessage('session-not-listed'),
-    'This session is no longer listed. Refresh and try again.',
+    'This session is no longer listed. Close and reopen the details to update the list.',
   )
   assert.equal(
     sessionsKit.sessionOpenMessage('workspace-ambiguous'),
@@ -5643,7 +5643,8 @@ test('Open workspace sends exactly issue and dispatch id, disables one press at 
   const entries = {
     opened: 'Opened the workspace',
     'opened-session-ended': 'This session has ended. Opened its workspace.',
-    'session-not-listed': 'This session is no longer listed. Refresh and try again.',
+    'session-not-listed':
+      'This session is no longer listed. Close and reopen the details to update the list.',
     'workspace-missing': 'This workspace no longer exists',
     'workspace-ambiguous': 'More than one workspace matches this ticket',
     'workspace-unchecked': 'The workspace could not be checked',
@@ -5959,7 +5960,8 @@ test('ticket wide workspace errors keep every button, show one section message a
 test('session only answers stay on the pressed session card and keep every button', async () => {
   const snapshot = workspaceSnapshot()
   const cases = {
-    'session-not-listed': 'This session is no longer listed. Refresh and try again.',
+    'session-not-listed':
+      'This session is no longer listed. Close and reopen the details to update the list.',
     'opened-session-ended': 'This session has ended. Opened its workspace.',
   }
   for (const [word, message] of Object.entries(cases)) {
@@ -6001,6 +6003,73 @@ test('session only answers stay on the pressed session card and keep every butto
     )
     assert.equal(panel.dom.document.activeElement, refocused)
   }
+})
+
+test('a session that left the list says to close and reopen the details, and reopening drops its card', async () => {
+  const snapshot = workspaceSnapshot()
+  const both = sampleSessionsAnswer('AA-1')
+  let listed = true
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    sessionOpen: 'session-not-listed',
+    sessionsRead() {
+      if (listed) return both
+      return {
+        ...both,
+        sessions: both.sessions.filter((session) => session.dispatchId === 'ctx_sample_done'),
+      }
+    },
+  })
+  const message =
+    'This session is no longer listed. Close and reopen the details to update the list.'
+  const focusIdOf = (id) => (node) => node.getAttribute('data-focus-id') === id
+  const entries = () =>
+    elements(panel.dom.content).filter((node) => hasClass(node, 'session-entry'))
+
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(entries().length, 2)
+  const button = elements(panel.dom.content).find(
+    focusIdOf('session-open|AA-1|ctx_sample_run'),
+  )
+  assert.ok(button)
+
+  listed = false
+  button.click()
+  await flush(3)
+  const result = elements(panel.dom.content).find(
+    focusIdOf('session-result|AA-1|ctx_sample_run'),
+  )
+  assert.ok(result)
+  assert.equal(result.textContent, message)
+  assert.doesNotMatch(result.textContent, /refresh/i)
+  const live = panel.dom.document.getElementById('session-status')
+  assert.equal(live.textContent, message)
+  assert.doesNotMatch(live.textContent, /refresh/i)
+
+  panel.dom.refresh.click()
+  await flush(3)
+  assert.equal(panel.sessionsRequests.length, 1)
+  assert.ok(elements(panel.dom.content).some(focusIdOf('session-open|AA-1|ctx_sample_run')))
+  assert.ok(elements(panel.dom.content).some(focusIdOf('session-result|AA-1|ctx_sample_run')))
+
+  backButtonIn(panel.dom.content).click()
+  await flush(3)
+  titleButtonIn(panel.dom.content, 'AA-1').click()
+  await flush(3)
+  assert.equal(panel.sessionsRequests.length, 2)
+  assert.equal(entries().length, 1)
+  assert.equal(
+    elements(panel.dom.content).some(focusIdOf('session-open|AA-1|ctx_sample_run')),
+    false,
+  )
+  assert.equal(
+    elements(panel.dom.content).some(focusIdOf('session-result|AA-1|ctx_sample_run')),
+    false,
+  )
+  assert.ok(elements(panel.dom.content).some(focusIdOf('session-open|AA-1|ctx_sample_done')))
+  assert.equal(sessionsSectionText(panel.dom.content).includes(message), false)
+  assert.equal(panel.dom.document.getElementById('session-status').textContent.includes(message), false)
 })
 
 test('out of date data mutes the sessions section and keeps Open workspace working', async () => {
@@ -8822,6 +8891,104 @@ test('merge line entries without claims count as active work without double coun
     readme,
     /merge line entries without a claim count as active work/i,
   )
+})
+
+test('an owner queue entry for a finished ticket counts once as active work', () => {
+  const finished = claim({ issue: 'D-1', stage: 'done', status: 'done', repository: 'alpha' })
+  const queueEntry = (issue) => ({
+    type: 'needs-owner',
+    issue,
+    title: 'Queue ticket',
+    since: null,
+    url: null,
+  })
+  const cases = [
+    [
+      'finished claim only, empty owner queue',
+      baseSnapshot({ claims: [finished], ownerQueue: [] }),
+      0,
+    ],
+    [
+      'finished claim and two owner queue entries for D-1',
+      baseSnapshot({ claims: [finished], ownerQueue: [queueEntry('D-1'), queueEntry('D-1')] }),
+      1,
+    ],
+    [
+      'finished claim, owner queue entries for D-1 and unclaimed Q-9',
+      baseSnapshot({ claims: [finished], ownerQueue: [queueEntry('D-1'), queueEntry('Q-9')] }),
+      2,
+    ],
+    [
+      'finished claim, one owner queue entry and one merge line entry for D-1',
+      mergeLineSnapshot({
+        claims: [finished],
+        ownerQueue: [queueEntry('D-1')],
+        mergeLine: [
+          mergeLineEntry({ issue: 'D-1', repository: 'alpha', pr: 10, place: 1, status: 'merging' }),
+        ],
+      }),
+      1,
+    ],
+  ]
+  for (const [label, snapshot, expected] of cases) {
+    const model = viewModel.buildViewModel(snapshot, '')
+    assert.equal(model.activeBeforeFilter, expected, `${label}: activeBeforeFilter`)
+    assert.equal(model.activeAfterFilter, expected, `${label}: activeAfterFilter`)
+  }
+})
+
+test('a missing status command with older data names the command in the banner and never says Factory not installed', async () => {
+  const now = Date.parse('2026-02-01T12:10:00Z')
+  const snapshot = baseSnapshot({ claims: [claim({ issue: 'AA-1', title: 'Older ticket' })] })
+
+  const withLastGood = await startPanel({
+    payload: {
+      state: 'missing-command',
+      reason: 'spawn-failed',
+      readAt: '2026-02-01T12:05:00Z',
+      snapshot: null,
+      lastGood: { snapshot, readAt: '2026-02-01T12:00:00Z' },
+    },
+    now,
+  })
+  const refreshed = await startPanel({
+    payloads: [
+      okPayload(snapshot),
+      {
+        state: 'missing-command',
+        reason: 'missing',
+        readAt: '2026-02-01T12:05:00Z',
+        snapshot: null,
+        lastGood: null,
+      },
+    ],
+    now,
+  })
+  refreshed.dom.refresh.click()
+  await flush()
+
+  for (const [label, panel] of [
+    ['missing-command with lastGood', withLastGood],
+    ['missing-command after a good first read', refreshed],
+  ]) {
+    const staleBoxes = elements(panel.dom.notices).filter((node) => hasClass(node, 'notice-stale'))
+    assert.equal(staleBoxes.length, 1, `${label}: one notice-stale box`)
+    assert.match(
+      staleBoxes[0].textContent,
+      /^Out of date\. The factory's status command was not found\. Showing data from .+\.$/,
+      `${label}: banner wording`,
+    )
+    assert.doesNotMatch(panel.dom.notices.textContent, /Factory not installed/, `${label}: notices`)
+    assert.equal(
+      elements(panel.dom.notices).some((node) => hasClass(node, 'notice-not-installed')),
+      false,
+      `${label}: no notice-not-installed box`,
+    )
+    assert.ok(cardByKey(panel.dom.content, 'AA-1'), `${label}: older ticket card still shown`)
+  }
+
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  assert.match(readme, /deliberately does not say/)
 })
 
 test('merge line and list cards keep separate focus ids without place and refresh and Back return to the card opened or focused', async () => {

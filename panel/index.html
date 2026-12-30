@@ -2955,19 +2955,6 @@
               if (seenQueueIssues[issue]) return
               seenQueueIssues[issue] = true
               if (activeIssueKeys[issue]) return
-              var matchingDone = claims.some(function (claim) {
-                return (
-                  claim &&
-                  typeof claim === 'object' &&
-                  claim.issue === issue &&
-                  groupForClaim(claim) === 'done'
-                )
-              })
-              if (matchingDone) {
-                activeBeforeFilter += 1
-                if (issue) countedQueueBeforeIssues[issue] = true
-                return
-              }
             }
             activeBeforeFilter += 1
             if (issue) countedQueueBeforeIssues[issue] = true
@@ -3942,7 +3929,8 @@
         var SESSION_OPEN_MESSAGES = {
           opened: 'Opened the workspace',
           'opened-session-ended': 'This session has ended. Opened its workspace.',
-          'session-not-listed': 'This session is no longer listed. Refresh and try again.',
+          'session-not-listed':
+            'This session is no longer listed. Close and reopen the details to update the list.',
           'workspace-missing': 'This workspace no longer exists',
           'workspace-ambiguous': 'More than one workspace matches this ticket',
           'workspace-unchecked': 'The workspace could not be checked',
