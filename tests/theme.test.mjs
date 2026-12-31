@@ -1329,3 +1329,38 @@ test('all board movement sits inside prefers-reduced-motion no-preference', () =
   assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transform:/s)
   assert.match(motion, /@keyframes ticket-panel-slide-in/)
 })
+
+test('the release column text and background pairs reach 4.5 to 1 in all four themes', () => {
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    const pairs = [
+      ['release count on the column', hexFor('--sf-text'), hexFor('--sf-bg')],
+      ['release message on the column', hexFor('--sf-muted'), hexFor('--sf-bg')],
+      ['release reading note on the column', hexFor('--sf-muted'), hexFor('--sf-bg')],
+      ['release result on its card', hexFor('--sf-card-text'), hexFor('--sf-card')],
+      ['release ok result on its card', hexFor('--sf-ok'), hexFor('--sf-card')],
+      ['release warn result on its card', hexFor('--sf-warn'), hexFor('--sf-card')],
+      ['release question on a card', hexFor('--sf-card-muted'), hexFor('--sf-card')],
+      ['release question on a hover card', hexFor('--sf-hover-text'), hexFor('--sf-hover')],
+      ['release blockers on a card', hexFor('--sf-card-muted'), hexFor('--sf-card')],
+      ['release blockers on a hover card', hexFor('--sf-hover-text'), hexFor('--sf-hover')],
+      ['release filter label on the column', hexFor('--sf-muted'), hexFor('--sf-bg')],
+    ]
+    for (const [label, foreground, background] of pairs) {
+      const ratio = contrastRatio(foreground, background)
+      assert.ok(
+        ratio >= 4.5,
+        `${theme.name} ${label} (${foreground} on ${background}) is ${ratio.toFixed(2)} to 1`,
+      )
+    }
+  }
+})

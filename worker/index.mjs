@@ -8,6 +8,8 @@ import { ownerNeedsFor } from './owner-needs.mjs'
 import { batchProgressAnswer, validateBatchInput } from './batch-approve.mjs'
 import { botId as checkedBotId } from './shape.mjs'
 import { runOwnerApprove } from './run-approve.mjs'
+import { runReleaseList, runOwnerRelease } from './run-release.mjs'
+import { createReleaseStore } from './release-store.mjs'
 import { runTicketDetail } from './run-detail.mjs'
 import { runOwnerPause } from './run-pause.mjs'
 import { runSettingsSet, runSettingsShow } from './run-settings.mjs'
@@ -121,6 +123,7 @@ export default function activate(orca, deps = {}) {
   let hasPosted = false
   let remoteInFlight = null
   let shutDown = false
+  let releaseStore = null
   const remoteAbort = typeof AbortController === 'function' ? new AbortController() : null
   approvalRunning = false
   approvalAbortController = null
@@ -131,6 +134,7 @@ export default function activate(orca, deps = {}) {
     if (remoteAbort) remoteAbort.abort()
     if (approvalAbortController) approvalAbortController.abort()
     if (changeAbortController) changeAbortController.abort()
+    if (releaseStore) releaseStore.abort()
   }
 
   function buildPayload() {
@@ -305,6 +309,14 @@ export default function activate(orca, deps = {}) {
     return Boolean(
       snapshot && Array.isArray(snapshot.features) && snapshot.features.includes(name),
     )
+  }
+
+  function releaseFeatureSupported() {
+    const live = state.state === 'ok' && state.shaped ? state.shaped : null
+    if (live && Array.isArray(live.features)) return hasFeature(live, 'owner-release')
+    const lastGood =
+      state.lastGood && state.lastGood.shaped ? state.lastGood.shaped : null
+    return hasFeature(lastGood, 'owner-release')
   }
 
   function featureSupported(snapshot) {
@@ -1500,6 +1512,22 @@ export default function activate(orca, deps = {}) {
   orca.panels.handle('approve.run', (input) => approveRun(input))
   orca.panels.handle('approve.batch.run', (input) => approveBatchRun(input))
   orca.panels.handle('approve.batch.read', (input) => approveBatchRead(input))
+  releaseStore = createReleaseStore({
+    ...deps,
+    runReleaseList: deps.runReleaseList ?? runReleaseList,
+    runOwnerRelease: deps.runOwnerRelease ?? runOwnerRelease,
+    featureSupported: releaseFeatureSupported,
+    log: (message) => {
+      try {
+        orca.log(message)
+      } catch {
+        // Logging must never break a handler.
+      }
+    },
+  })
+  orca.panels.handle('release.list.start', (input) => releaseStore.listStart(input))
+  orca.panels.handle('release.run', (input) => releaseStore.releaseRun(input))
+  orca.panels.handle('release.read', (input) => releaseStore.read(input))
   orca.panels.handle('settings.read', (input) => readSettings(input))
   orca.panels.handle('settings.set', (input) => settingsSet(input))
   orca.panels.handle('pause.run', (input) => pauseRun(input))

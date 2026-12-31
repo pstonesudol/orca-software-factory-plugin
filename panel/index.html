@@ -791,6 +791,106 @@
       .column-note.merge-line-unknown {
         color: var(--sf-warn);
       }
+      .release-filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+        margin: 0 0 6px;
+      }
+      .release-filter {
+        display: flex;
+        flex: 1 1 90px;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .release-filter label {
+        font-size: 11px;
+        color: var(--sf-muted);
+      }
+      .release-filter select {
+        flex: none;
+        width: 100%;
+        min-width: 0;
+      }
+      .release-count {
+        margin: 0 0 2px;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1.3;
+        color: var(--sf-text);
+      }
+      .release-message,
+      .release-reading,
+      .release-age,
+      .release-hidden,
+      .release-more,
+      .release-note {
+        margin: 0 0 3px;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-muted);
+      }
+      .release-result {
+        margin: 0 0 6px;
+        padding: 6px 8px;
+        border: 1px solid var(--sf-border);
+        border-radius: var(--sf-radius);
+        background: var(--sf-card);
+        color: var(--sf-card-text);
+        font-size: 12px;
+        line-height: 1.35;
+      }
+      .release-result[data-state='ok'] {
+        color: var(--sf-ok);
+        border-color: var(--sf-ok);
+      }
+      .release-result[data-state='warn'] {
+        color: var(--sf-warn);
+        border-color: var(--sf-warn);
+      }
+      .release-question-list {
+        margin: 2px 0 0;
+        padding: 0 0 0 16px;
+        display: grid;
+        gap: 1px;
+      }
+      .release-question {
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-muted);
+      }
+      .card:hover .release-question,
+      .card.selected .release-question {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .tickets .card .release-question {
+        color: var(--sf-card-muted);
+      }
+      body.stale-data .tickets .card:hover .release-question,
+      body.stale-data .tickets .card.selected .release-question {
+        color: var(--sf-hover-text);
+      }
+      .release-card .title {
+        margin-top: 2px;
+      }
+      .release-blockers {
+        margin: 2px 0 0;
+        font-size: 11px;
+        line-height: 1.3;
+        color: var(--sf-card-muted);
+      }
+      .card:hover .release-blockers,
+      .card.selected .release-blockers {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .tickets .card .release-blockers {
+        color: var(--sf-card-muted);
+      }
+      body.stale-data .tickets .card:hover .release-blockers,
+      body.stale-data .tickets .card.selected .release-blockers {
+        color: var(--sf-hover-text);
+      }
       .wide-tab-row {
         display: flex;
         flex-wrap: wrap;
@@ -2127,6 +2227,255 @@
         function textOr(value, fallback) {
           return isText(value) ? value : fallback
         }
+
+        // BEGIN RELEASE
+        function releaseIsText(value) {
+          return typeof value === 'string' && value.length > 0
+        }
+
+        var RELEASE_KEY_PATTERN = /^[A-Z][A-Z0-9]*-[0-9]+$/
+        var RELEASE_UNKNOWN_VALUE = '\u0000'
+        var RELEASE_KNOWN_PREFIX = 'v:'
+        var RELEASE_CHANGED_TEXT =
+          'This ticket changed. Look at it again before you release it.'
+
+        function releaseIsKey(value) {
+          return (
+            typeof value === 'string' &&
+            value.length <= 64 &&
+            RELEASE_KEY_PATTERN.test(value)
+          )
+        }
+
+        function releaseOptionValue(name) {
+          if (name === null || name === undefined) return RELEASE_UNKNOWN_VALUE
+          return RELEASE_KNOWN_PREFIX + String(name)
+        }
+
+        function releaseOptionLabel(name, unknownLabel) {
+          return name === null || name === undefined ? unknownLabel : String(name)
+        }
+
+        function releaseMatchesFilter(name, value) {
+          if (!releaseIsText(value)) return true
+          if (value === RELEASE_UNKNOWN_VALUE) return name === null || name === undefined
+          if (value.indexOf(RELEASE_KNOWN_PREFIX) === 0) {
+            return String(name) === value.slice(RELEASE_KNOWN_PREFIX.length)
+          }
+          return false
+        }
+
+        function releaseFilterOptions(tickets, field) {
+          var seen = {}
+          var names = []
+          var unknown = false
+          var list = Array.isArray(tickets) ? tickets : []
+          list.forEach(function (ticket) {
+            if (!ticket || typeof ticket !== 'object') return
+            var value = ticket[field]
+            if (value === null || value === undefined) {
+              unknown = true
+              return
+            }
+            var name = String(value)
+            if (seen[name] === true) return
+            seen[name] = true
+            names.push(name)
+          })
+          names.sort()
+          var options = names.map(function (name) {
+            return { value: releaseOptionValue(name), label: name }
+          })
+          if (unknown) {
+            options.push({
+              value: RELEASE_UNKNOWN_VALUE,
+              label: field === 'project' ? 'Unknown project' : 'Unknown state',
+            })
+          }
+          return options
+        }
+
+        function releaseFilterValueAllowed(options, value) {
+          if (!releaseIsText(value)) return true
+          for (var index = 0; index < options.length; index += 1) {
+            if (options[index].value === value) return true
+          }
+          return false
+        }
+
+        function releaseFilterTickets(tickets, projectValue, stateValue) {
+          var list = Array.isArray(tickets) ? tickets : []
+          var visible = []
+          var hidden = 0
+          list.forEach(function (ticket) {
+            if (!ticket || typeof ticket !== 'object') return
+            if (
+              releaseMatchesFilter(ticket.project, projectValue) &&
+              releaseMatchesFilter(ticket.state, stateValue)
+            ) {
+              visible.push(ticket)
+            } else {
+              hidden += 1
+            }
+          })
+          return { visible: visible, hidden: hidden, total: list.length }
+        }
+
+        function releaseCountText(total) {
+          var count = typeof total === 'number' && isFinite(total) ? total : 0
+          return count === 1 ? '1 unreleased ticket' : String(count) + ' unreleased tickets'
+        }
+
+        function releaseHiddenText(hidden) {
+          if (typeof hidden !== 'number' || !isFinite(hidden) || hidden <= 0) return null
+          return String(hidden) + ' hidden by filters'
+        }
+
+        function releaseConfirmationSentence(blockers) {
+          var unknown =
+            'The blockers of this ticket could not be read. Paid work will start as soon as nothing blocks it.'
+          if (!Array.isArray(blockers)) return unknown
+          var keys = []
+          for (var index = 0; index < blockers.length; index += 1) {
+            var blocker = blockers[index]
+            if (!blocker || typeof blocker !== 'object' || !releaseIsKey(blocker.key)) {
+              return unknown
+            }
+            keys.push(blocker.key)
+          }
+          if (keys.length === 0) {
+            return 'Paid work on this ticket will start as soon as the factory has a free place.'
+          }
+          if (keys.length === 1) {
+            return 'Paid work on this ticket will start once ' + keys[0] + ' is done.'
+          }
+          if (keys.length <= 3) {
+            var joined =
+              keys.length === 2
+                ? keys[0] + ' and ' + keys[1]
+                : keys[0] + ', ' + keys[1] + ' and ' + keys[2]
+            return 'Paid work on this ticket will start once ' + joined + ' are done.'
+          }
+          var firstThree = keys.slice(0, 3).join(', ')
+          var more = keys.length - 3
+          return (
+            'Paid work on this ticket will start once ' +
+            firstThree +
+            ' and ' +
+            String(more) +
+            ' more are done.'
+          )
+        }
+
+        function releaseLabelSentence(answer) {
+          if (!answer || typeof answer !== 'object') return ''
+          var labels = Array.isArray(answer.remainingExcludedLabels)
+            ? answer.remainingExcludedLabels.filter(function (label) {
+                return releaseIsText(label)
+              })
+            : []
+          if (labels.length === 0) return ''
+          var omitted =
+            typeof answer.remainingExcludedLabelsOmitted === 'number' &&
+            isFinite(answer.remainingExcludedLabelsOmitted) &&
+            answer.remainingExcludedLabelsOmitted > 0
+              ? answer.remainingExcludedLabelsOmitted
+              : 0
+          var list = labels.join(', ')
+          if (omitted > 0) list += ' and ' + String(omitted) + ' more'
+          return ' The factory will not take it while it has these labels: ' + list + '.'
+        }
+
+        function releaseResultText(answer) {
+          var value = answer && typeof answer === 'object' ? answer : {}
+          var word = releaseIsText(value.state) ? value.state : ''
+          var key = releaseIsKey(value.ticket) ? value.ticket : 'This ticket'
+          if (word === 'released' || word === 'already-released') {
+            return (
+              key +
+              ' was released. It appears in Planning once the factory takes it.' +
+              releaseLabelSentence(value)
+            )
+          }
+          if (word === 'partly-released') {
+            return 'Only some steps worked. Releasing it again is safe.'
+          }
+          if (
+            word === 'unconfirmed' ||
+            word === 'timed-out' ||
+            word === 'timeout' ||
+            word === 'unclear' ||
+            word === 'lost' ||
+            word === 'lost-run'
+          ) {
+            return 'The result is not known. Refresh to check. Releasing it again is safe.'
+          }
+          if (word === 'release-failed') {
+            return 'The ticket was not released. Nothing changed.'
+          }
+          if (word === 'busy') {
+            return 'Another release is running. This one was not started.'
+          }
+          if (word === 'switch-off') return 'Releasing from the dashboard is off'
+          if (word === 'needs-human' || word === 'not-releasable') {
+            return 'This ticket needs an answer first. Read the ticket in Linear.'
+          }
+          if (word === 'idea') return 'Ideas cannot be released from here.'
+          if (word === 'already-started') return 'The factory already started this ticket.'
+          if (word === 'finished') return 'This ticket is already finished.'
+          if (
+            word === 'not-listed' ||
+            word === 'not-owner-ticket' ||
+            word === 'unknown-project'
+          ) {
+            return 'This ticket is not in the list of tickets you can release. Refresh to check.'
+          }
+          if (word === 'update-running') {
+            return 'The factory is being updated. Try again in a few minutes.'
+          }
+          if (word === 'unsupported') return 'Update the factory to use this'
+          return 'The factory could not release this ticket. Nothing changed.'
+        }
+
+        function releaseResultTone(answer) {
+          var word = answer && typeof answer === 'object' && releaseIsText(answer.state) ? answer.state : ''
+          if (word === 'released' || word === 'already-released') return 'ok'
+          if (word === 'partly-released' || word === 'release-failed') return 'warn'
+          return null
+        }
+
+        function releaseTicketSignature(ticket) {
+          if (!ticket || typeof ticket !== 'object') return ''
+          var blockers = null
+          if (Array.isArray(ticket.blockers)) {
+            blockers = ticket.blockers.map(function (blocker) {
+              if (!blocker || typeof blocker !== 'object') return null
+              return [blocker.key, blocker.state]
+            })
+          } else if (ticket.blockers === null || ticket.blockers === undefined) {
+            blockers = null
+          } else {
+            blockers = 'unknown'
+          }
+          return JSON.stringify([
+            ticket.title === undefined ? null : ticket.title,
+            ticket.state === undefined ? null : ticket.state,
+            blockers,
+            ticket.releasable === true,
+          ])
+        }
+
+        function releaseBlockerKeysText(blockers) {
+          if (!Array.isArray(blockers)) return 'Blockers unknown'
+          if (blockers.length === 0) return 'No blockers'
+          var keys = []
+          blockers.forEach(function (blocker) {
+            if (blocker && releaseIsKey(blocker.key)) keys.push(blocker.key)
+            else keys.push('Unknown')
+          })
+          return 'Blocked by ' + keys.join(', ')
+        }
+        // END RELEASE
 
         // BEGIN VIEW MODEL
         var STEP_NAMES = ['Architect', 'Spec Validator', 'Developer', 'QA Validator', 'Code Reviewer', 'Merging', 'You']
@@ -7947,6 +8296,9 @@
         }
 
         function batchOpenOfferedGroup() {
+          if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+            releaseDiscardConfirm()
+          }
           var ownOffScreen =
             (batchFlow === 'sending' || batchFlow === 'result') &&
             !batchShowsKnown() &&
@@ -7974,6 +8326,9 @@
 
         function openBatchView() {
           if (batchOpen) return
+          if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+            releaseDiscardConfirm()
+          }
           batchOpen = true
           batchLastSeenSnapshot = currentSnapshot
           if (batchFlow === 'sending' || batchFlow === 'result') {
@@ -7988,6 +8343,9 @@
         }
 
         function batchStartAgain() {
+          if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+            releaseDiscardConfirm()
+          }
           batchOpen = true
           batchLastSeenSnapshot = currentSnapshot
           batchBeginSelecting(currentSnapshot)
@@ -9274,6 +9632,9 @@
 
         function openSettingsPage() {
           if (settingsOpen) return
+          if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+            releaseDiscardConfirm()
+          }
           settingsOpen = true
           settingsReadToken += 1
           settingsReadState = 'loading'
@@ -9584,6 +9945,1015 @@
         }
         // END SETTINGS
 
+        // BEGIN RELEASE UI
+        function releaseUiIsDemo() {
+          return !!(currentOptions && currentOptions.demo === true)
+        }
+
+        function releaseSnapshotHasFeature(snapshot) {
+          if (!approveIsObject(snapshot)) return false
+          var features = Array.isArray(snapshot.features) ? snapshot.features : []
+          return features.indexOf('owner-release') !== -1
+        }
+
+        function releaseFeatureSupportedNow() {
+          return releaseSnapshotHasFeature(currentSnapshot)
+        }
+
+        function releaseCurrentAnswer() {
+          if (releaseUiIsDemo()) {
+            return demoReleaseAnswerFor(currentOptions ? currentOptions.demoState : null)
+          }
+          return releaseList
+        }
+
+        function releaseCurrentTickets() {
+          var answer = releaseCurrentAnswer()
+          if (
+            approveIsObject(answer) &&
+            answer.state === 'ok' &&
+            Array.isArray(answer.tickets)
+          ) {
+            return answer.tickets
+          }
+          return null
+        }
+
+        function releaseFindTicket(key) {
+          var tickets = releaseCurrentTickets()
+          if (!tickets || !isText(key)) return null
+          for (var index = 0; index < tickets.length; index += 1) {
+            var ticket = tickets[index]
+            if (ticket && ticket.key === key) return ticket
+          }
+          return null
+        }
+
+        function releaseHeadingCount() {
+          if (!releaseFeatureSupportedNow()) return null
+          var answer = releaseCurrentAnswer()
+          if (!approveIsObject(answer) || answer.state !== 'ok') return null
+          if (!Array.isArray(answer.tickets)) return null
+          if (typeof answer.total === 'number' && isFinite(answer.total)) return answer.total
+          return answer.tickets.length
+        }
+
+        function releaseIsBusy() {
+          return releaseSendingKey !== null || releaseRunActive
+        }
+
+        function releaseClearConfirmTimer() {
+          if (releaseConfirmTimer !== null) {
+            try {
+              clearTimeout(releaseConfirmTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            releaseConfirmTimer = null
+          }
+        }
+
+        function releaseScheduleConfirmTimer() {
+          releaseClearConfirmTimer()
+          if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+          var delay = Math.max(0, releaseConfirmReadyAt - nowMs())
+          releaseConfirmTimer = setTimeout(function () {
+            releaseConfirmTimer = null
+            if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+            releaseConfirmTimerFired = true
+            if (releaseConfirmNode) {
+              releaseConfirmNode.disabled = false
+              if (typeof releaseConfirmNode.removeAttribute === 'function') {
+                releaseConfirmNode.removeAttribute('disabled')
+              }
+            }
+          }, delay)
+          if (
+            releaseConfirmTimer &&
+            typeof releaseConfirmTimer.unref === 'function'
+          ) {
+            releaseConfirmTimer.unref()
+          }
+        }
+
+        function releaseDiscardConfirm() {
+          releaseClearConfirmTimer()
+          releaseConfirm = null
+          releaseConfirmReadyAt = 0
+          releaseConfirmTimerFired = false
+          releaseConfirmNode = null
+        }
+
+        function releaseCloseConfirm(returnFocus) {
+          if (!approveIsObject(releaseConfirm)) return
+          if (releaseSendingKey !== null) return
+          var key = releaseConfirm.key
+          releaseDiscardConfirm()
+          if (returnFocus === true && isText(key)) {
+            pendingFocus = 'card-move|' + key + '|release'
+            pendingFocusInfo = null
+          }
+          if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+        }
+
+        function releaseOpenConfirm(key) {
+          if (!isText(key) || releaseSendingKey !== null) return
+          var answer = releaseCurrentAnswer()
+          if (
+            !approveIsObject(answer) ||
+            answer.state !== 'ok' ||
+            answer.releaseEnabled !== true
+          ) {
+            return
+          }
+          var ticket = releaseFindTicket(key)
+          if (
+            !approveIsObject(ticket) ||
+            ticket.releasable !== true ||
+            ticket.needsHuman === true
+          ) {
+            return
+          }
+          if (approveIsObject(releaseConfirm) && releaseConfirm.key !== key) {
+            releaseClearConfirmTimer()
+          }
+          releaseConfirm = {
+            key: key,
+            title: ticket.title,
+            blockers: ticket.blockers,
+            signature: releaseTicketSignature(ticket),
+          }
+          releaseConfirmReadyAt = nowMs() + 1000
+          releaseConfirmTimerFired = false
+          releaseConfirmNode = null
+          releaseScheduleConfirmTimer()
+          pendingFocus = 'release-confirm-heading|' + key
+          pendingFocusInfo = null
+          if (currentSnapshot !== null) renderCurrentSnapshot()
+        }
+
+        function releaseValidateConfirm() {
+          if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+          var answer = releaseCurrentAnswer()
+          var ticket = releaseFindTicket(releaseConfirm.key)
+          var switchOn =
+            approveIsObject(answer) &&
+            answer.state === 'ok' &&
+            answer.releaseEnabled === true
+          if (!ticket || !switchOn || releaseTicketSignature(ticket) !== releaseConfirm.signature) {
+            releaseDiscardConfirm()
+            releaseResult = { text: RELEASE_CHANGED_TEXT, state: 'warn' }
+            pendingFocus = 'release-result'
+            pendingFocusInfo = null
+            announceSession(RELEASE_CHANGED_TEXT)
+          }
+        }
+
+        function releaseMoveRefuse(key, reason, ticket) {
+          if (!isText(reason)) return
+          releaseResult = { text: reason, state: 'warn' }
+          announceSession(reason)
+          if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+        }
+
+        function releaseRemoveTicketFromAnswer(answer, key) {
+          if (
+            !approveIsObject(answer) ||
+            answer.state !== 'ok' ||
+            !Array.isArray(answer.tickets)
+          ) {
+            return answer
+          }
+          var before = answer.tickets.length
+          var tickets = answer.tickets.filter(function (ticket) {
+            return !ticket || ticket.key !== key
+          })
+          if (tickets.length === before) return answer
+          var total =
+            typeof answer.total === 'number' && isFinite(answer.total)
+              ? Math.max(0, answer.total - (before - tickets.length))
+              : tickets.length
+          var next = {}
+          Object.keys(answer).forEach(function (name) {
+            next[name] = answer[name]
+          })
+          next.tickets = tickets
+          next.total = total
+          return next
+        }
+
+        function releaseStopPoll() {
+          if (releasePollTimer !== null) {
+            try {
+              clearTimeout(releasePollTimer)
+            } catch (error) {
+              // Clearing a timer that already stopped is safe.
+            }
+            releasePollTimer = null
+          }
+        }
+
+        function releaseShowResult(answer, key, options) {
+          releaseClearConfirmTimer()
+          releaseConfirm = null
+          releaseConfirmReadyAt = 0
+          releaseConfirmTimerFired = false
+          releaseConfirmNode = null
+          releaseSendingKey = null
+          releaseRunActive = false
+          releaseTrackedRunId = null
+          releaseTrackedIssue = null
+          var text = releaseResultText(answer)
+          var word = approveIsObject(answer) && isText(answer.state) ? answer.state : ''
+          var tone =
+            word === 'released' || word === 'already-released'
+              ? 'ok'
+              : word === 'partly-released' || word === 'release-failed'
+                ? 'warn'
+                : null
+          releaseResult = { text: text, state: tone }
+          if ((word === 'released' || word === 'already-released') && isText(key)) {
+            releaseList = releaseRemoveTicketFromAnswer(releaseList, key)
+          }
+          pendingFocus = 'release-result'
+          pendingFocusInfo = null
+          announceSession(text)
+          var startRead = !options || options.startRead !== false
+          if (!releaseUiIsDemo() && startRead) releaseStartList()
+          releaseSyncPoll()
+          if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+        }
+
+        function releaseStartList() {
+          if (releaseUiIsDemo()) return
+          if (!releaseFeatureSupportedNow()) {
+            releaseReading = false
+            releaseList = { state: 'unsupported' }
+            releaseStopPoll()
+            return
+          }
+          releasePollFailures = 0
+          releaseReading = true
+          if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+          releaseSyncPoll()
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request('release.list.start', null, {
+              timeoutMs: 15000,
+            })
+          } catch (error) {
+            releaseReading = false
+            releaseList = { state: 'read-failed', failedProjects: [] }
+            releaseStopPoll()
+            if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+            return
+          }
+          Promise.resolve(request).then(
+            function (result) {
+              if (result && typeof result === 'object' && result.state === 'unsupported') {
+                releaseReading = false
+                releaseList = { state: 'unsupported' }
+                releaseStopPoll()
+                if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+                return
+              }
+              releaseSyncPoll()
+            },
+            function () {
+              releaseReading = false
+              releaseList = { state: 'read-failed', failedProjects: [] }
+              releaseStopPoll()
+              if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+            },
+          )
+        }
+
+        function releasePollFailed() {
+          releasePollFailures += 1
+          if (releasePollFailures >= 3) {
+            releasePollFailures = 0
+            releaseStopPoll()
+            releaseReading = false
+            releaseList = { state: 'read-failed', failedProjects: [] }
+            if (
+              releaseSendingKey !== null ||
+              releaseRunActive ||
+              releaseTrackedRunId !== null
+            ) {
+              releaseClearConfirmTimer()
+              releaseConfirm = null
+              releaseConfirmReadyAt = 0
+              releaseConfirmTimerFired = false
+              releaseConfirmNode = null
+              releaseSendingKey = null
+              releaseRunActive = false
+              releaseTrackedRunId = null
+              releaseTrackedIssue = null
+              var text = releaseResultText({ state: 'unclear' })
+              releaseResult = { text: text, state: null }
+              pendingFocus = 'release-result'
+              pendingFocusInfo = null
+              announceSession(text)
+            }
+            if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+            return
+          }
+          releaseSyncPoll()
+        }
+
+        function releaseApplyPoll(result) {
+          if (!approveIsObject(result) || !approveIsObject(result.list)) {
+            releasePollFailed()
+            return
+          }
+          releasePollFailures = 0
+          var list = result.list
+          var nextReading = list.reading === true
+          var nextAnswer = approveIsObject(list.answer) ? list.answer : null
+          var changed = false
+          if (
+            nextReading !== releaseReading ||
+            JSON.stringify(nextAnswer) !== JSON.stringify(releaseList)
+          ) {
+            releaseReading = nextReading
+            releaseList = nextAnswer
+            changed = true
+          }
+          var run = approveIsObject(result.run) ? result.run : null
+          if (releaseTrackedRunId !== null) {
+            if (!run || run.runId !== releaseTrackedRunId) {
+              releaseShowResult({ state: 'lost-run' }, releaseTrackedIssue, {
+                startRead: false,
+              })
+              return
+            }
+            if (run.running === true) {
+              if (!releaseRunActive) {
+                releaseRunActive = true
+                changed = true
+              }
+            } else if (approveIsObject(run.answer)) {
+              releaseShowResult(run.answer, releaseTrackedIssue || run.issue, {
+                startRead: false,
+              })
+              return
+            } else {
+              releaseShowResult({ state: 'lost-run' }, releaseTrackedIssue, {
+                startRead: false,
+              })
+              return
+            }
+          } else if (run && run.running === true && isText(run.runId)) {
+            releaseTrackedRunId = run.runId
+            releaseTrackedIssue = isText(run.issue) ? run.issue : null
+            releaseRunActive = true
+            releaseSendingKey = null
+            changed = true
+          }
+          var signature = JSON.stringify({
+            list: nextAnswer,
+            reading: nextReading,
+            runId: releaseTrackedRunId,
+            active: releaseRunActive,
+          })
+          if (signature !== releasePollSignature) {
+            releasePollSignature = signature
+            changed = true
+          }
+          if (changed && currentSnapshot !== null && !renderingSnapshot) {
+            renderCurrentSnapshot()
+          }
+          releaseSyncPoll()
+        }
+
+        function releasePollOnce() {
+          if (releasePollInFlight || releaseUiIsDemo()) return
+          if (
+            !window.orca ||
+            !window.orca.plugin ||
+            typeof window.orca.plugin.request !== 'function'
+          ) {
+            releasePollFailed()
+            return
+          }
+          releasePollInFlight = true
+          var request
+          try {
+            request = window.orca.plugin.request('release.read', null, {
+              timeoutMs: 15000,
+            })
+          } catch (error) {
+            releasePollInFlight = false
+            releasePollFailed()
+            return
+          }
+          Promise.resolve(request).then(
+            function (result) {
+              releasePollInFlight = false
+              releaseApplyPoll(result)
+            },
+            function () {
+              releasePollInFlight = false
+              releasePollFailed()
+            },
+          )
+        }
+
+        function releaseSyncPoll() {
+          var wanted = !releaseUiIsDemo() && (releaseReading || releaseRunActive)
+          if (!wanted) {
+            releaseStopPoll()
+            return
+          }
+          if (releasePollTimer !== null || releasePollInFlight) return
+          releasePollTimer = setTimeout(function () {
+            releasePollTimer = null
+            releasePollOnce()
+          }, 2000)
+          if (releasePollTimer && typeof releasePollTimer.unref === 'function') {
+            releasePollTimer.unref()
+          }
+        }
+
+        function releaseHandleRunResponse(key, result) {
+          if (!approveIsObject(result)) {
+            releaseShowResult({ state: 'unclear' }, key)
+            return
+          }
+          if (result.state === 'started' && isText(result.runId)) {
+            releaseTrackedRunId = result.runId
+            releaseTrackedIssue = key
+            releaseRunActive = true
+            releaseSyncPoll()
+            if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+            return
+          }
+          releaseShowResult(
+            { state: isText(result.state) ? result.state : 'unclear' },
+            key,
+          )
+        }
+
+        function sendReleaseRun(key) {
+          if (releaseUiIsDemo()) return
+          var request
+          try {
+            if (
+              !window.orca ||
+              !window.orca.plugin ||
+              typeof window.orca.plugin.request !== 'function'
+            ) {
+              throw new Error('no worker')
+            }
+            request = window.orca.plugin.request('release.run', { issue: key }, {
+              timeoutMs: 15000,
+            })
+          } catch (error) {
+            releaseHandleRunResponse(key, { state: 'unclear' })
+            return
+          }
+          Promise.resolve(request).then(
+            function (result) {
+              releaseHandleRunResponse(key, result)
+            },
+            function () {
+              releaseHandleRunResponse(key, { state: 'unclear' })
+            },
+          )
+        }
+
+        function releaseControlKeydown(event, action) {
+          if (!event) return
+          if (event.repeat === true) {
+            if (event.preventDefault) event.preventDefault()
+            return
+          }
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+            if (event.preventDefault) event.preventDefault()
+            action()
+          }
+        }
+
+        function releaseConfirmKeydown(event) {
+          if (!event) return
+          if (event.repeat === true) {
+            if (event.preventDefault) event.preventDefault()
+            if (event.stopPropagation) event.stopPropagation()
+            return
+          }
+          if (event.key !== 'Escape') return
+          if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          releaseCloseConfirm(true)
+        }
+
+        function releaseWindowKeydown(event) {
+          if (!event || event.key !== 'Escape' || event.repeat === true) return
+          if (event.defaultPrevented === true) return
+          if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+          if (settingsOpen || batchOpen) return
+          if (event.preventDefault) event.preventDefault()
+          if (event.stopPropagation) event.stopPropagation()
+          releaseCloseConfirm(true)
+        }
+
+        if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+          window.addEventListener('keydown', releaseWindowKeydown)
+        }
+
+        var RELEASE_UNKNOWN_PROJECT = 'Unknown project'
+        var RELEASE_UNKNOWN_STATE = 'Unknown state'
+
+        function renderReleaseConfirm(card, ticket, key) {
+          var wrap = el('div', 'settings-confirm release-confirm')
+          wrap.setAttribute('role', 'group')
+          wrap.addEventListener('keydown', releaseConfirmKeydown)
+          var heading = el('h4', 'settings-confirm-title release-confirm-title', 'Are you sure?')
+          heading.setAttribute('tabindex', '-1')
+          heading.setAttribute('data-focus-id', 'release-confirm-heading|' + key)
+          heading.addEventListener('keydown', releaseConfirmKeydown)
+          wrap.appendChild(heading)
+          var titleText = isText(ticket.title) ? key + ', ' + ticket.title : key
+          wrap.appendChild(el('p', 'release-confirm-ticket', titleText))
+          wrap.appendChild(
+            el(
+              'p',
+              'settings-confirm-sentence release-confirm-sentence',
+              releaseConfirmationSentence(releaseConfirm.blockers),
+            ),
+          )
+          var actions = el('div', 'settings-confirm-actions')
+          var sending = releaseSendingKey === key
+          var cancelButton = el('button', 'settings-confirm-cancel release-confirm-cancel', 'Cancel')
+          cancelButton.type = 'button'
+          cancelButton.setAttribute('data-focus-id', 'release-confirm-cancel|' + key)
+          markFocusControl(cancelButton, 'button')
+          if (sending) {
+            cancelButton.disabled = true
+            cancelButton.setAttribute('disabled', 'disabled')
+          }
+          var cancelAction = function () {
+            if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+            releaseCloseConfirm(true)
+          }
+          cancelButton.addEventListener('keydown', function (event) {
+            releaseConfirmKeydown(event)
+            releaseControlKeydown(event, cancelAction)
+          })
+          cancelButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            cancelAction()
+          })
+          actions.appendChild(cancelButton)
+          var confirmButton = el('button', 'settings-confirm-button release-confirm-button', 'Confirm')
+          confirmButton.type = 'button'
+          confirmButton.setAttribute('data-focus-id', 'release-confirm-button|' + key)
+          markFocusControl(confirmButton, 'button')
+          var ready =
+            !sending &&
+            (releaseConfirmTimerFired === true || nowMs() >= releaseConfirmReadyAt)
+          confirmButton.disabled = !ready
+          if (!ready) confirmButton.setAttribute('disabled', 'disabled')
+          var confirmAction = function () {
+            if (!approveIsObject(releaseConfirm) || releaseSendingKey !== null) return
+            if (releaseConfirmTimerFired !== true && nowMs() < releaseConfirmReadyAt) return
+            confirmButton.disabled = true
+            confirmButton.setAttribute('disabled', 'disabled')
+            releaseConfirmNode = confirmButton
+            var confirmKey = releaseConfirm.key
+            releaseSendingKey = confirmKey
+            releaseClearConfirmTimer()
+            releaseConfirmReadyAt = 0
+            releaseConfirmTimerFired = false
+            releaseResult = null
+            if (releaseUiIsDemo()) {
+              releaseSendingKey = null
+              releaseDiscardConfirm()
+              releaseResult = { text: 'Sample data (demo mode)', state: null }
+              pendingFocus = 'release-result'
+              pendingFocusInfo = null
+              announceSession('Sample data (demo mode)')
+              if (currentSnapshot !== null) renderCurrentSnapshot()
+              return
+            }
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+            sendReleaseRun(confirmKey)
+          }
+          confirmButton.addEventListener('keydown', function (event) {
+            releaseConfirmKeydown(event)
+            releaseControlKeydown(event, confirmAction)
+          })
+          confirmButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            confirmAction()
+          })
+          actions.appendChild(confirmButton)
+          wrap.appendChild(actions)
+          releaseConfirmNode = confirmButton
+          card.appendChild(wrap)
+        }
+
+        function appendReleaseQuestions(card, ticket) {
+          var questions = Array.isArray(ticket.questions) ? ticket.questions : []
+          if (questions.length > 0) {
+            var list = el('ul', 'release-question-list')
+            questions.slice(0, 20).forEach(function (question) {
+              list.appendChild(
+                el(
+                  'li',
+                  'release-question',
+                  isText(question) ? question : 'A question could not be shown.',
+                ),
+              )
+            })
+            card.appendChild(list)
+            if (
+              typeof ticket.questionsOmitted === 'number' &&
+              isFinite(ticket.questionsOmitted) &&
+              ticket.questionsOmitted > 0
+            ) {
+              card.appendChild(
+                el('p', 'muted small release-more', 'and ' + ticket.questionsOmitted + ' more'),
+              )
+            }
+          }
+          if (ticket.questionsNote === true || questions.length === 0) {
+            card.appendChild(
+              el('p', 'muted small release-note', 'Read the ticket in Linear.'),
+            )
+          }
+        }
+
+        function renderReleaseCard(ticket, opts) {
+          var card = el('li', 'card release-card')
+          card.setAttribute('data-ticket-key', ticket.key)
+          card.setAttribute('data-release-card', 'true')
+          if (ticket.needsHuman === true) card.classList.add('card-needs-human')
+          var top = el('div', 'card-top')
+          top.appendChild(
+            markFocusControl(
+              linkButton(
+                ticket.key,
+                ticket.url,
+                ALLOWED_HOSTS.issue,
+                'release-ticket|' + ticket.key,
+              ),
+              'ticket',
+            ),
+          )
+          card.appendChild(top)
+          var title = isText(ticket.title) ? ticket.title : 'Untitled'
+          card.appendChild(el('p', 'title' + (isText(ticket.title) ? '' : ' muted'), title))
+          var meta = el('div', 'card-meta-row')
+          meta.appendChild(
+            el('p', 'meta muted', releaseOptionLabel(ticket.project, RELEASE_UNKNOWN_PROJECT)),
+          )
+          meta.appendChild(
+            el('p', 'meta muted', releaseOptionLabel(ticket.state, RELEASE_UNKNOWN_STATE)),
+          )
+          card.appendChild(meta)
+          card.appendChild(
+            el('p', 'release-blockers muted small', releaseBlockerKeysText(ticket.blockers)),
+          )
+          if (ticket.needsHuman === true) appendReleaseQuestions(card, ticket)
+          if (approveIsObject(releaseConfirm) && releaseConfirm.key === ticket.key) {
+            renderReleaseConfirm(card, ticket, ticket.key)
+          } else {
+            renderCardMoveHandle(card, ticket, 'unreleased', {
+              dragBoard: opts && opts.dragBoard === true,
+            })
+          }
+          return card
+        }
+
+        function releaseSelectNode(id, labelText, allLabel, options, currentValue, field) {
+          var label = el('label', null, labelText)
+          label.setAttribute('for', id)
+          var select = document.createElement('select')
+          select.id = id
+          select.setAttribute('data-release-filter', field)
+          var all = document.createElement('option')
+          all.value = ''
+          all.textContent = allLabel
+          select.appendChild(all)
+          options.forEach(function (option) {
+            var node = document.createElement('option')
+            node.value = option.value
+            node.textContent = option.label
+            select.appendChild(node)
+          })
+          select.value = currentValue || ''
+          select.addEventListener('change', function () {
+            releaseFilters[field] = select.value
+            releaseDiscardConfirm()
+            if (currentSnapshot !== null) renderCurrentSnapshot()
+          })
+          return { label: label, select: select }
+        }
+
+        function renderReleaseFilters(projectOptions, stateOptions) {
+          var row = el('div', 'release-filters')
+          var projectControl = releaseSelectNode(
+            'release-project-filter',
+            'Project',
+            'All projects',
+            projectOptions,
+            releaseFilters.project,
+            'project',
+          )
+          var stateControl = releaseSelectNode(
+            'release-state-filter',
+            'State',
+            'All states',
+            stateOptions,
+            releaseFilters.state,
+            'state',
+          )
+          var projectField = el('div', 'release-filter')
+          projectField.appendChild(projectControl.label)
+          projectField.appendChild(projectControl.select)
+          var stateField = el('div', 'release-filter')
+          stateField.appendChild(stateControl.label)
+          stateField.appendChild(stateControl.select)
+          row.appendChild(projectField)
+          row.appendChild(stateField)
+          return row
+        }
+
+        function releaseAgeLine(generatedAt) {
+          if (!isText(generatedAt)) return 'Updated at an unknown time'
+          var ms = Date.parse(generatedAt)
+          if (!isFinite(ms)) return 'Updated at an unknown time'
+          if (releaseUiIsDemo()) return 'Updated just now'
+          return 'Updated ' + ageText(nowMs() - ms)
+        }
+
+        function renderReleaseBody(container, opts) {
+          if (!releaseFeatureSupportedNow()) {
+            if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+              releaseDiscardConfirm()
+            }
+            container.appendChild(el('p', 'release-message', 'Update the factory to use this'))
+            return
+          }
+          var answer = releaseCurrentAnswer()
+          if (approveIsObject(answer) && answer.state === 'unsupported') {
+            if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+              releaseDiscardConfirm()
+            }
+            container.appendChild(el('p', 'release-message', 'Update the factory to use this'))
+            return
+          }
+          releaseValidateConfirm()
+          if (approveIsObject(releaseResult) && isText(releaseResult.text)) {
+            var resultNode = el('p', 'release-result', releaseResult.text)
+            if (isText(releaseResult.state)) resultNode.setAttribute('data-state', releaseResult.state)
+            resultNode.setAttribute('tabindex', '-1')
+            resultNode.setAttribute('data-focus-id', 'release-result')
+            resultNode.setAttribute('role', 'status')
+            container.appendChild(resultNode)
+          }
+          if (releaseUiIsDemo() ? false : releaseReading) {
+            container.appendChild(
+              el('p', 'release-reading', 'Reading the unreleased tickets...'),
+            )
+            if (!approveIsObject(answer)) return
+          }
+          if (!approveIsObject(answer)) {
+            if (!(releaseUiIsDemo() ? false : releaseReading)) {
+              container.appendChild(
+                el('p', 'release-reading', 'Reading the unreleased tickets...'),
+              )
+            }
+            return
+          }
+          if (answer.state === 'read-failed' || answer.state === 'timed-out') {
+            container.appendChild(
+              el('p', 'release-message', 'The unreleased tickets could not be read'),
+            )
+            var failed = Array.isArray(answer.failedProjects)
+              ? answer.failedProjects.filter(function (name) {
+                  return isText(name)
+                })
+              : []
+            if (failed.length > 0) {
+              container.appendChild(
+                el('p', 'release-note muted small', 'Could not read: ' + failed.join(', ') + '.'),
+              )
+            }
+            return
+          }
+          if (answer.state !== 'ok') {
+            container.appendChild(
+              el('p', 'release-message', 'The unreleased tickets could not be read'),
+            )
+            return
+          }
+          var tickets = Array.isArray(answer.tickets) ? answer.tickets : []
+          var total =
+            typeof answer.total === 'number' && isFinite(answer.total)
+              ? answer.total
+              : tickets.length
+          container.appendChild(el('p', 'release-count', releaseCountText(total)))
+          container.appendChild(el('p', 'release-age', releaseAgeLine(answer.generatedAt)))
+          var projectOptions = releaseFilterOptions(tickets, 'project')
+          var stateOptions = releaseFilterOptions(tickets, 'state')
+          if (!releaseFilterValueAllowed(projectOptions, releaseFilters.project)) {
+            releaseFilters.project = ''
+          }
+          if (!releaseFilterValueAllowed(stateOptions, releaseFilters.state)) {
+            releaseFilters.state = ''
+          }
+          var filtered = releaseFilterTickets(
+            tickets,
+            releaseFilters.project,
+            releaseFilters.state,
+          )
+          var hiddenText = releaseHiddenText(filtered.hidden)
+          if (hiddenText !== null) container.appendChild(el('p', 'release-hidden', hiddenText))
+          if (total > 500) {
+            container.appendChild(
+              el('p', 'release-more', 'Only the first 500 are shown.'),
+            )
+          }
+          if (answer.blockersComplete === false) {
+            container.appendChild(
+              el('p', 'release-note', 'Some blockers could not be read.'),
+            )
+          }
+          if (answer.releaseEnabled !== true) {
+            container.appendChild(
+              el('p', 'release-message', 'Releasing from the dashboard is off'),
+            )
+          }
+          if (releaseRunActive) {
+            var runningKey = releaseIsKey(releaseTrackedIssue)
+              ? releaseTrackedIssue
+              : 'a ticket'
+            container.appendChild(el('p', 'release-reading', 'Releasing ' + runningKey + '...'))
+          }
+          container.appendChild(renderReleaseFilters(projectOptions, stateOptions))
+          if (filtered.visible.length > 0) {
+            var list = el(
+              'ul',
+              'tickets' + (currentFreshness && currentFreshness.stale === true ? ' muted' : ''),
+            )
+            filtered.visible.forEach(function (ticket) {
+              if (!ticket || typeof ticket !== 'object') return
+              list.appendChild(renderReleaseCard(ticket, opts))
+            })
+            container.appendChild(list)
+          } else if (total === 0) {
+            container.appendChild(el('p', 'column-empty muted small', 'Nothing here right now'))
+          }
+        }
+
+        function renderReleaseBoardColumn(stale) {
+          releaseColumnRendered = true
+          var section = el(
+            'section',
+            'board-column board-column-unreleased' + (stale ? ' muted' : ''),
+          )
+          section.setAttribute('data-column', 'unreleased')
+          var folded = foldedColumns.unreleased === true
+          var headingRow = el('div', 'column-heading-row')
+          var columnHeading = el('h2', 'column-heading')
+          columnHeading.setAttribute('tabindex', '-1')
+          columnHeading.setAttribute('data-focus-id', 'column-heading|unreleased')
+          columnHeading.setAttribute('data-focus-heading', '')
+          var listId = 'board-column-list-unreleased'
+          var foldButton = el('button', 'column-fold', 'Unreleased')
+          foldButton.type = 'button'
+          foldButton.setAttribute('aria-expanded', folded ? 'false' : 'true')
+          foldButton.setAttribute('aria-controls', listId)
+          foldButton.setAttribute('data-focus-id', 'column-fold|unreleased')
+          markFocusControl(foldButton, 'button')
+          var foldAction = function () {
+            boardToggleColumnFold('unreleased')
+          }
+          foldButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            foldAction()
+          })
+          foldButton.addEventListener('keydown', function (event) {
+            approveButtonKeydown(event, foldAction)
+          })
+          columnHeading.appendChild(foldButton)
+          headingRow.appendChild(columnHeading)
+          var count = releaseHeadingCount()
+          if (count !== null) {
+            headingRow.appendChild(el('span', 'count-badge', String(count)))
+          }
+          section.appendChild(headingRow)
+          var dropWords = el('p', 'column-drop-words', '')
+          dropWords.hidden = true
+          section.appendChild(dropWords)
+          var columnBody = el('div', 'column-body')
+          columnBody.id = listId
+          section.appendChild(columnBody)
+          if (!folded) renderReleaseBody(columnBody, { dragBoard: true, stale: stale })
+          return section
+        }
+
+        function renderReleaseListSection(openGroups) {
+          releaseColumnRendered = true
+          var details = document.createElement('details')
+          details.className = 'group group-unreleased'
+          details.setAttribute('data-group', 'unreleased')
+          if (openGroups && openGroups.unreleased === true) details.open = true
+          var summary = document.createElement('summary')
+          summary.appendChild(el('span', 'group-title', 'Unreleased'))
+          var count = releaseHeadingCount()
+          if (count !== null) {
+            summary.appendChild(el('span', 'summary-space', ' '))
+            summary.appendChild(el('span', 'count-badge', String(count)))
+          }
+          summary.setAttribute('data-focus-id', 'summary|unreleased')
+          details.appendChild(summary)
+          var body = el('div', 'release-list-body')
+          renderReleaseBody(body, { dragBoard: false })
+          details.appendChild(body)
+          return details
+        }
+
+        function boardMoveCanRelease(ticket, columnKey) {
+          if (!isText(columnKey) || columnKey !== 'unreleased') return false
+          if (!approveIsObject(ticket)) return false
+          if (ticket.needsHuman === true || ticket.releasable !== true) return false
+          if (releaseIsBusy()) return false
+          var answer = releaseCurrentAnswer()
+          if (
+            !approveIsObject(answer) ||
+            answer.state !== 'ok' ||
+            answer.releaseEnabled !== true
+          ) {
+            return false
+          }
+          return releaseFindTicket(ticket.key) !== null
+        }
+
+        function boardMoveStartRelease(key) {
+          if (!isText(key)) return
+          if (settingsOpen || batchOpen) return
+          if (releaseIsBusy()) return
+          if (approveIsObject(releaseConfirm) && releaseConfirm.key === key) return
+          releaseOpenConfirm(key)
+        }
+
+        function boardReleaseDragCheck(drag, snapshot) {
+          if (!approveIsObject(drag) || !approveIsObject(drag.ticket)) {
+            return { state: 'drop', reason: RELEASE_CHANGED_TEXT, ticket: null }
+          }
+          var ticket = releaseFindTicket(drag.key)
+          if (!ticket || !isText(drag.key)) {
+            return { state: 'drop', reason: RELEASE_CHANGED_TEXT, ticket: null }
+          }
+          var answer = releaseCurrentAnswer()
+          if (
+            !approveIsObject(answer) ||
+            answer.state !== 'ok' ||
+            answer.releaseEnabled !== true
+          ) {
+            return { state: 'drop', reason: RELEASE_CHANGED_TEXT, ticket: ticket }
+          }
+          if (releaseIsBusy() || ticket.releasable !== true || ticket.needsHuman === true) {
+            return { state: 'drop', reason: RELEASE_CHANGED_TEXT, ticket: ticket }
+          }
+          var expected = drag.expected
+          if (approveIsObject(expected)) {
+            if (
+              isText(expected.signature) &&
+              expected.signature !== releaseTicketSignature(ticket)
+            ) {
+              return { state: 'drop', reason: RELEASE_CHANGED_TEXT, ticket: ticket }
+            }
+            if (
+              expected.title !== ticket.title ||
+              expected.state !== ticket.state ||
+              expected.releasable !== (ticket.releasable === true) ||
+              releaseTicketSignature({ title: null, state: null, blockers: expected.blockers, releasable: true }) !==
+                releaseTicketSignature({ title: null, state: null, blockers: ticket.blockers, releasable: true })
+            ) {
+              return { state: 'drop', reason: RELEASE_CHANGED_TEXT, ticket: ticket }
+            }
+          }
+          return { state: 'ok', reason: null, ticket: ticket }
+        }
+
+        function boardMoveReleaseRefuse(key, reason) {
+          releaseMoveRefuse(key, reason, null)
+        }
+        // END RELEASE UI
+
+
         var ALLOWED_HOSTS = {
           issue: ['linear.app'],
           pr: ['github.com', 'gitlab.com'],
@@ -9808,6 +11178,25 @@
         var boardLastSeenSnapshot = null
         var boardDemoStep = 0
         var openQuestion = null
+        var releaseList = null
+        var releaseListStarted = false
+        var releaseColumnRendered = false
+        var releaseReading = false
+        var releasePollTimer = null
+        var releasePollInFlight = false
+        var releasePollFailures = 0
+        var releasePollSignature = null
+        var releaseResult = null
+        var releaseConfirm = null
+        var releaseConfirmReadyAt = 0
+        var releaseConfirmTimer = null
+        var releaseConfirmTimerFired = false
+        var releaseConfirmNode = null
+        var releaseSendingKey = null
+        var releaseTrackedRunId = null
+        var releaseTrackedIssue = null
+        var releaseRunActive = false
+        var releaseFilters = { project: '', state: '' }
 
         var CARD_OPEN_MESSAGES = {
           sent: 'Orca was asked to open the card',
@@ -10791,10 +12180,53 @@
             dropWords: 'Drop here to approve',
             can: boardMoveCanApprove,
             start: boardMoveStartApprove,
+            expected: function (ticket) {
+              var availability = boardAvailabilityFor(ticket, currentSnapshot)
+              return {
+                repository: ticket.repository,
+                pullRequestNumber: availability.pullRequestNumber,
+                headSha: availability.headSha,
+                identity: boardTicketIdentity(ticket),
+              }
+            },
+            check: function (drag, snapshot) {
+              return boardDragCurrentState(drag, snapshot)
+            },
+            refuse: function (key, reason, ticket) {
+              if (!isText(key) || !isText(reason)) return
+              boardSetMoveMessage(key, reason, ticket)
+              announceSession(reason)
+            },
+          },
+          {
+            id: 'release',
+            from: 'unreleased',
+            to: 'planning',
+            label: 'Release',
+            buttonName: 'Release',
+            dropWords: 'Drop here to release',
+            can: boardMoveCanRelease,
+            start: boardMoveStartRelease,
+            expected: function (ticket) {
+              return {
+                signature: releaseTicketSignature(ticket),
+                title: ticket.title,
+                state: ticket.state,
+                blockers: ticket.blockers,
+                releasable: ticket.releasable === true,
+              }
+            },
+            check: function (drag, snapshot) {
+              return boardReleaseDragCheck(drag, snapshot)
+            },
+            refuse: function (key, reason, ticket) {
+              releaseMoveRefuse(key, reason, ticket)
+            },
           },
         ]
 
         function boardColumnTitle(key) {
+          if (key === 'unreleased') return 'Unreleased'
           for (var index = 0; index < COLUMN_DEFS.length; index += 1) {
             if (COLUMN_DEFS[index].key === key) return COLUMN_DEFS[index].title
           }
@@ -11120,6 +12552,9 @@
 
         function boardToggleColumnFold(key) {
           if (!isText(key)) return
+          if (key === 'unreleased' && approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+            releaseDiscardConfirm()
+          }
           var title = boardColumnTitle(key)
           foldedColumns[key] = foldedColumns[key] !== true
           announceSession(title + (foldedColumns[key] ? ' is closed' : ' is open'))
@@ -11459,10 +12894,21 @@
               cards.push(element)
             }
           })
-          for (var cardIndex = 0; cardIndex < cards.length; cardIndex += 1) {
-            if (boardColumnAncestor(cards[cardIndex]) !== null) {
-              card = cards[cardIndex]
+          for (var sourceIndex = 0; sourceIndex < cards.length; sourceIndex += 1) {
+            if (
+              isText(drag.sourceColumn) &&
+              boardColumnAncestor(cards[sourceIndex]) === drag.sourceColumn
+            ) {
+              card = cards[sourceIndex]
               break
+            }
+          }
+          if (!card) {
+            for (var cardIndex = 0; cardIndex < cards.length; cardIndex += 1) {
+              if (boardColumnAncestor(cards[cardIndex]) !== null) {
+                card = cards[cardIndex]
+                break
+              }
             }
           }
           if (card) {
@@ -11544,7 +12990,10 @@
           if (boardDrag !== null) return
           boardSuppressClick = false
           var point = boardPointerPoint(event)
-          var startAvailability = boardAvailabilityFor(ticket, currentSnapshot)
+          var startExpected =
+            approveIsObject(move) && typeof move.expected === 'function'
+              ? move.expected(ticket)
+              : null
           boardPendingPointer = {
             ticket: ticket,
             key: ticket.key,
@@ -11561,12 +13010,7 @@
             dy: 0,
             active: false,
             targetColumn: null,
-            expected: {
-              repository: ticket.repository,
-              pullRequestNumber: startAvailability.pullRequestNumber,
-              headSha: startAvailability.headSha,
-              identity: boardTicketIdentity(ticket),
-            },
+            expected: startExpected,
           }
           if (
             handle &&
@@ -11670,19 +13114,45 @@
           boardDragEnd()
           boardSuppressClick = true
           if (target !== null && target === drag.move.to) {
-            var check = boardDragCurrentState(drag, currentSnapshot)
+            var check = boardDragCheck(drag, currentSnapshot)
             if (check.state === 'ok') {
               boardMoveStart(drag.move, drag.ticket)
             } else {
               var reason =
                 check.state === 'pending'
-                  ? 'The details need to be read again. Look at them before you approve.'
+                  ? drag.move && drag.move.id === 'approve'
+                    ? 'The details need to be read again. Look at them before you approve.'
+                    : 'This ticket cannot be moved right now'
                   : check.reason
-              boardSetMoveMessage(drag.key, reason, check.ticket)
-              announceSession(reason)
+              boardCallRefuse(drag.move, drag.key, reason, check.ticket)
               if (currentSnapshot !== null) renderCurrentSnapshot()
             }
           }
+        }
+
+        function boardDragCheck(drag, snapshot) {
+          if (
+            !approveIsObject(drag) ||
+            !approveIsObject(drag.move) ||
+            typeof drag.move.check !== 'function'
+          ) {
+            return {
+              state: 'drop',
+              reason: 'This ticket cannot be moved right now',
+              ticket: drag && approveIsObject(drag.ticket) ? drag.ticket : null,
+            }
+          }
+          return drag.move.check(drag, snapshot)
+        }
+
+        function boardCallRefuse(move, key, reason, ticket) {
+          if (move && typeof move.refuse === 'function') {
+            move.refuse(key, reason, ticket)
+            return
+          }
+          if (!isText(key) || !isText(reason)) return
+          boardSetMoveMessage(key, reason, ticket)
+          announceSession(reason)
         }
 
         function boardPointerCancel(event) {
@@ -11716,7 +13186,12 @@
             handle.type = 'button'
             var focusId = 'card-move|' + ticket.key + '|' + move.id
             handle.setAttribute('data-focus-id', focusId)
-            handle.setAttribute('aria-label', 'Move ' + ticket.key + ' to ' + boardColumnTitle(move.to))
+            handle.setAttribute(
+              'aria-label',
+              isText(move.buttonName)
+                ? move.buttonName + ' ' + ticket.key
+                : 'Move ' + ticket.key + ' to ' + boardColumnTitle(move.to),
+            )
             markFocusControl(handle, 'button')
             var startAction = function () {
               boardMoveStart(move, ticket)
@@ -11764,7 +13239,7 @@
               return
             }
             var columnKey = boardColumnAncestor(element)
-            if (!isText(columnKey)) return
+            if (!isText(columnKey) || columnKey === 'unreleased') return
             var identity = boardCardIdentity(element)
             if (!identity) return
             var rect = element.getBoundingClientRect()
@@ -11878,11 +13353,11 @@
         function boardCheckDraggedTicketAfterRefresh(snapshot) {
           if (!approveIsObject(boardDrag) || boardDrag.active !== true) return
           var key = boardDrag.key
-          var check = boardDragCurrentState(boardDrag, snapshot)
+          var move = boardDrag.move
+          var check = boardDragCheck(boardDrag, snapshot)
           if (check.state === 'drop') {
             boardDragEnd()
-            boardSetMoveMessage(key, check.reason, check.ticket)
-            announceSession(check.reason)
+            boardCallRefuse(move, key, check.reason, check.ticket)
           }
         }
 
@@ -12048,6 +13523,10 @@
             target.appendChild(
               el('p', 'muted small empty-columns-note', 'Nothing in ' + joinColumnNames(emptyNames)),
             )
+          }
+
+          if (model.claimsReadable !== false && model.ticketsUnavailable !== true) {
+            target.appendChild(renderReleaseListSection(openGroups))
           }
 
           var doneGroup = null
@@ -12252,6 +13731,13 @@
             return true
           })
           visibleColumns.forEach(function (column) {
+            if (
+              column.key === 'planning' &&
+              model.claimsReadable !== false &&
+              model.ticketsUnavailable !== true
+            ) {
+              board.appendChild(renderReleaseBoardColumn(stale))
+            }
             var isNeedsYou = column.key === 'needs-you'
             var isMerging = column.key === 'merging'
             if (isNeedsYou) boardUpdateNeedsYouFold(column)
@@ -13049,6 +14535,9 @@
 
         function chooseTicket(key, focusId, focusInfo, reviewFocus, questionTarget) {
           if (!isText(key)) return
+          if (approveIsObject(releaseConfirm) && releaseSendingKey === null) {
+            releaseDiscardConfirm()
+          }
           if (
             boardMoveIntent &&
             (boardMoveIntent.key !== key || approveIsObject(questionTarget))
@@ -13250,6 +14739,46 @@
               id: focusId,
               kind: 'button',
               key: focusId.slice('card-move|'.length).split('|')[0] || '',
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('release-confirm-heading|') === 0) {
+            return {
+              id: focusId,
+              kind: 'heading',
+              key: focusId.slice('release-confirm-heading|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          if (
+            focusId.indexOf('release-confirm-cancel|') === 0 ||
+            focusId.indexOf('release-confirm-button|') === 0
+          ) {
+            var releaseConfirmParts = focusId.split('|')
+            return {
+              id: focusId,
+              kind: 'button',
+              key: releaseConfirmParts[1] || '',
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId.indexOf('release-ticket|') === 0) {
+            return {
+              id: focusId,
+              kind: 'ticket',
+              key: focusId.slice('release-ticket|'.length),
+              repository: '',
+              pr: '',
+            }
+          }
+          if (focusId === 'release-result') {
+            return {
+              id: focusId,
+              kind: 'message',
+              key: 'release',
               repository: '',
               pr: '',
             }
@@ -13623,9 +15152,20 @@
           } finally {
             renderingSnapshot = false
           }
+          afterReleaseRender()
+        }
+
+        function afterReleaseRender() {
+          if (releaseUiIsDemo()) return
+          if (!releaseColumnRendered) return
+          if (!releaseFeatureSupportedNow()) return
+          if (releaseListStarted) return
+          releaseListStarted = true
+          releaseStartList()
         }
 
         function renderSnapshotBody(snapshot, freshness) {
+          releaseColumnRendered = false
           var savedFocus = focusedLinkInfo()
           var surface = currentSurface === 'editor' ? 'editor' : 'panel'
           var detailsViewShown = containsClass(content, 'details-view')
@@ -14143,6 +15683,7 @@
           batchOwnerActed = true
           if (batchOpen) batchLastSeenSnapshot = null
           requestStatus('status.refresh')
+          if (!releaseUiIsDemo() && releaseFeatureSupportedNow()) releaseStartList()
         })
         if (openSettingsButton) {
           openSettingsButton.addEventListener('click', function () {
@@ -14167,7 +15708,7 @@
         var DEMO_SNAPSHOT = {
           schemaVersion: 1,
           generatedAt: '2026-01-15T10:00:00Z',
-          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions', 'owner-approve'],
+          features: ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions', 'owner-approve', 'owner-release'],
           actions: { approve: true },
           factory: {
             enabled: true,
@@ -14954,6 +16495,13 @@
             var approveOff = demoSnapshotClone()
             approveOff.actions = { approve: false }
             return approveOff
+          }
+          if (state === 'release-unsupported') {
+            var releaseUnsupported = demoSnapshotClone()
+            releaseUnsupported.features = (releaseUnsupported.features || []).filter(function (name) {
+              return name !== 'owner-release'
+            })
+            return releaseUnsupported
           }
           if (state === 'pause-owner') {
             var pausedOwner = demoSnapshotClone()
@@ -15754,6 +17302,79 @@
           }
         }
 
+
+        var DEMO_RELEASE_TICKETS = [
+          {
+            key: 'ZZ-201',
+            title: 'Prepare the launch notes',
+            url: 'https://linear.app/example/issue/ZZ-201',
+            project: 'Example App',
+            state: 'Todo',
+            blockers: [],
+            needsHuman: false,
+            questions: [],
+            questionsOmitted: 0,
+            questionsNote: false,
+            releasable: true,
+          },
+          {
+            key: 'ZZ-202',
+            title: 'Update the welcome card',
+            url: 'https://linear.app/example/issue/ZZ-202',
+            project: 'Example App',
+            state: 'Todo',
+            blockers: [{ key: 'ZZ-210', state: 'In Progress' }],
+            needsHuman: false,
+            questions: [],
+            questionsOmitted: 0,
+            questionsNote: false,
+            releasable: true,
+          },
+          {
+            key: 'ZZ-203',
+            title: 'Choose the sample wording',
+            url: 'https://linear.app/example/issue/ZZ-203',
+            project: 'Example App',
+            state: 'Backlog',
+            blockers: [],
+            needsHuman: true,
+            questions: [
+              'Should the sample name stay Example App?',
+              'Which launch date should the note use?',
+              'Should the card mention the export path?',
+            ],
+            questionsOmitted: 2,
+            questionsNote: false,
+            releasable: false,
+          },
+          {
+            key: 'ZZ-204',
+            title: 'Check the settings sample',
+            url: 'https://linear.app/example/issue/ZZ-204',
+            project: 'Example Site',
+            state: 'Backlog',
+            blockers: null,
+            needsHuman: false,
+            questions: [],
+            questionsOmitted: 0,
+            questionsNote: false,
+            releasable: true,
+          },
+        ]
+
+        function demoReleaseAnswerFor(stateName) {
+          var tickets = stateName === 'nothing-active' ? [] : JSON.parse(JSON.stringify(DEMO_RELEASE_TICKETS))
+          return {
+            state: 'ok',
+            generatedAt: '2026-01-15T10:00:00Z',
+            releaseEnabled: stateName !== 'release-off',
+            blockersComplete: true,
+            failedProjects: [],
+            tickets: tickets,
+            total: tickets.length,
+          }
+        }
+
         // END DEMO DATA
 
         function demoParams() {
@@ -15845,6 +17466,68 @@
           }
         }
 
+        function demoPrepareReleaseState(stateName) {
+          if (stateName === 'unreleased') {
+            releaseFilters.project = releaseOptionValue('Example App')
+            savedOpenGroups['unreleased'] = true
+          }
+          if (stateName === 'release-off') {
+            releaseFilters.project = ''
+            releaseFilters.state = ''
+          }
+          if (stateName === 'release-confirm' || stateName === 'release-confirm-blocked') {
+            var confirmKey = stateName === 'release-confirm' ? 'ZZ-201' : 'ZZ-202'
+            var confirmTicket = null
+            DEMO_RELEASE_TICKETS.forEach(function (ticket) {
+              if (ticket.key === confirmKey) confirmTicket = ticket
+            })
+            if (confirmTicket) {
+              releaseConfirm = {
+                key: confirmKey,
+                title: confirmTicket.title,
+                blockers: confirmTicket.blockers,
+                signature: releaseTicketSignature(confirmTicket),
+              }
+              releaseConfirmReadyAt = nowMs() + 1000
+              releaseConfirmTimerFired = false
+              releaseConfirmNode = null
+              releaseScheduleConfirmTimer()
+              pendingFocus = 'release-confirm-heading|' + confirmKey
+              pendingFocusInfo = null
+            }
+          }
+          if (stateName === 'release-drag') {
+            var dragTicket = null
+            DEMO_RELEASE_TICKETS.forEach(function (ticket) {
+              if (ticket.key === 'ZZ-201') dragTicket = ticket
+            })
+            if (dragTicket && BOARD_MOVES.length > 1) {
+              var dragMove = BOARD_MOVES[1]
+              boardDrag = {
+                ticket: dragTicket,
+                key: dragTicket.key,
+                move: dragMove,
+                sourceColumn: 'unreleased',
+                pointerId: null,
+                startX: 0,
+                startY: 0,
+                lastX: 230,
+                lastY: -12,
+                dx: 230,
+                dy: -12,
+                active: true,
+                targetColumn: 'planning',
+                handle: null,
+                card: null,
+                expected:
+                  dragMove && typeof dragMove.expected === 'function'
+                    ? dragMove.expected(dragTicket)
+                    : {},
+              }
+            }
+          }
+        }
+
         function demoMovedSnapshot() {
           var snapshot = demoSnapshotClone()
           snapshot.claims.forEach(function (claim) {
@@ -15926,6 +17609,7 @@
             demoPrepareBatchState(stateName)
           }
           demoPrepareBoardState(stateName)
+          demoPrepareReleaseState(stateName)
           var payload = demoPayloadFor(stateName)
           if (payload && payload.state === 'ok' && payload.snapshot) {
             boardSeedDemoReads(payload.snapshot)
