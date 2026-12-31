@@ -54,7 +54,14 @@ const SWEEP_NAMES = [
   'score-summary-sweep',
 ]
 
-const FEATURE_NAMES = ['ticket-detail', 'ticket-detail-remote', 'merge-line', 'questions', 'owner-approve']
+const FEATURE_NAMES = [
+  'ticket-detail',
+  'ticket-detail-remote',
+  'merge-line',
+  'questions',
+  'owner-approve',
+  'owner-release',
+]
 const MERGE_LINE_STATUSES = ['waiting', 'merging']
 const MERGE_LINE_MAX = 200
 const QUESTIONS_MAX = 100

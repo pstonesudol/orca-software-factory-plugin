@@ -447,6 +447,10 @@ test('a payload with schemaVersion 2 and non-object payloads return null', () =>
 test('features keeps only known slugs and missing or unreadable features becomes null', () => {
   assert.deepEqual(shapeStatus(sample).features, ['ticket-detail', 'merge-line', 'questions', 'owner-approve'])
   assert.deepEqual(
+    shapeStatus({ schemaVersion: 1, features: ['owner-release', 'unknown'] }).features,
+    ['owner-release'],
+  )
+  assert.deepEqual(
     shapeStatus({
       schemaVersion: 1,
       features: ['ticket-detail', 'unknown-feature', 'ticket-detail', 42, '/Users/example'],
