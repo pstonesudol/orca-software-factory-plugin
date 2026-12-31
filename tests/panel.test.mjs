@@ -24402,6 +24402,48 @@ function releaseInputAnswer(answer) {
   return { list: { reading: false, answer }, run: null }
 }
 
+const RELEASE_LIST_FAILED = 'The unreleased tickets could not be read'
+const RELEASE_UNCLEAR = 'The result is not known. Refresh to check. Releasing it again is safe.'
+const RELEASE_CHANGED = 'This ticket changed. Look at it again before you release it.'
+
+function liveStatus(panel) {
+  return panel.dom.document.getElementById('session-status').textContent
+}
+
+function releaseFailedAnswer() {
+  return releaseListAnswer({
+    state: 'read-failed',
+    tickets: null,
+    total: null,
+    failedProjects: [],
+  })
+}
+
+async function startReleaseRunPanel(t, options) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    ...options,
+    now: () => nowValue,
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201').click()
+  await flush(4)
+  return panel
+}
+
 test('release helpers keep exact sentences, counts and result wording', () => {
   assert.equal(releaseKit.releaseConfirmationSentence([]), 'Paid work on this ticket will start as soon as the factory has a free place.')
   assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'DEV-123', state: 'Todo' }]), 'Paid work on this ticket will start once DEV-123 is done.')
@@ -24481,6 +24523,7 @@ test('a factory without owner-release shows only the update line and sends no re
   assert.equal(elements(column).some((node) => hasClass(node, 'count-badge')), false)
   assert.equal(elements(column).some((node) => node.tagName === 'SELECT'), false)
   assert.equal(releaseCardIn(column, 'ZZ-201'), null)
+  assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
 })
 
 test('the first draw reads the list once, Refresh reads it again, and a status update does not', async (t) => {
@@ -24502,6 +24545,7 @@ test('the first draw reads the list once, Refresh reads it again, and a status u
   assert.equal(panel.releaseReadRequests[0].options.timeoutMs, 15000)
   assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'))
   assert.match(releaseColumnIn(panel.dom.content).textContent, /1 unreleased ticket/)
+  assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
 
   panel.handlers['status.changed'](okPayload(snapshot))
   await flush()
@@ -24609,6 +24653,7 @@ test('a failed read shows the failed text and failed projects with no total or c
   assert.equal(elements(column).some((node) => hasClass(node, 'count-badge')), false)
   assert.equal(elements(column).some((node) => hasClass(node, 'release-count')), false)
   assert.equal(elements(column).some((node) => hasClass(node, 'release-card')), false)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
 })
 
 test('switch off lists tickets without buttons or drag handles and says the switch is off', async (t) => {
@@ -24990,6 +25035,11 @@ test('three failed release polls stop polling and show the failed list aloud', a
   for (let index = 0; index < 3; index += 1) {
     t.mock.timers.tick(2000)
     await flush(4)
+    if (index < 2) {
+      assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
+    } else {
+      assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+    }
   }
   assert.equal(panel.releaseReadRequests.length, 3)
   const column = releaseColumnIn(panel.dom.content)
@@ -25040,6 +25090,7 @@ test('a running release whose polls fail three times shows the unknown result an
   )
   assert.equal(releaseConfirmIn(panel.dom.content), null)
   assert.equal(panel.releaseRunRequests.length, 1, 'nothing is retried')
+  assert.equal(liveStatus(panel), RELEASE_UNCLEAR + ' ' + RELEASE_LIST_FAILED)
   const readsAfter = panel.releaseReadRequests.length
   t.mock.timers.tick(4000)
   await flush(4)
@@ -25227,12 +25278,15 @@ test('a repeated empty list answer shows the failed message, stops polling and m
   })
   await flush()
   assert.equal(panel.releaseListRequests.length, 1)
+  assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
   t.mock.timers.tick(2000)
   await flush(6)
   assert.equal(panel.releaseListRequests.length, 2, 'one automatic start on top of the first draw')
+  assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
   t.mock.timers.tick(2000)
   await flush(6)
   assert.equal(panel.releaseListRequests.length, 2, 'no second automatic start')
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
   assert.match(
     releaseColumnIn(panel.dom.content).textContent,
     /The unreleased tickets could not be read/,
@@ -25244,6 +25298,246 @@ test('a repeated empty list answer shows the failed message, stops polling and m
   panel.dom.refresh.click()
   await flush(6)
   assert.equal(panel.releaseListRequests.length, 3, 'Refresh starts a fresh read')
+  assert.equal(liveStatus(panel), '')
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 4, 'the empty answer starts one fresh list read')
+  assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+})
+
+test('timed-out and unrecognised list answers announce the failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const state of ['timed-out', 'unexpected-state']) {
+    const panel = await startPanel({
+      payload: okPayload(releaseSnapshot({ claims: [] })),
+      surface: 'editor',
+      releaseRead: releaseInputAnswer(
+        releaseListAnswer({ state, tickets: null, total: null, failedProjects: [] }),
+      ),
+    })
+    await flush()
+    t.mock.timers.tick(2000)
+    await flush(6)
+    assert.equal(liveStatus(panel), RELEASE_LIST_FAILED, state + ' announces the failure')
+  }
+})
+
+test('a rejected list start on first draw announces the failure and Refresh announces it again after rejection', async () => {
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseListStart: [new Error('no list'), new Error('no list again')],
+  })
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 1)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+  panel.dom.refresh.click()
+  await flush(8)
+  assert.equal(panel.releaseListRequests.length, 2)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /The unreleased tickets could not be read/)
+})
+
+test('a redraw after a list failure does not announce it again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseFailedAnswer()),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+  panel.dom.document.getElementById('session-status').textContent = 'sentinel'
+  panel.handlers['status.changed'](okPayload(releaseSnapshot({ claims: [] })))
+  await flush(4)
+  assert.equal(liveStatus(panel), 'sentinel')
+})
+
+test('identical polls while a release runs do not repeat a read-failed list failure', async (t) => {
+  let readCalls = 0
+  const panel = await startReleaseRunPanel(t, {
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return {
+        list: { reading: false, answer: releaseFailedAnswer() },
+        run: { running: true, runId: 'release-1', issue: 'ZZ-201', answer: null },
+      }
+    },
+  })
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+  panel.dom.document.getElementById('session-status').textContent = 'sentinel'
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), 'sentinel')
+})
+
+test('identical polls while a release runs do not repeat a null-answer list failure', async (t) => {
+  let readCalls = 0
+  const panel = await startReleaseRunPanel(t, {
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return {
+        list: { reading: false, answer: null },
+        run: { running: true, runId: 'release-1', issue: 'ZZ-201', answer: null },
+      }
+    },
+  })
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.doesNotMatch(liveStatus(panel), /The unreleased tickets could not be read/)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+  panel.dom.document.getElementById('session-status').textContent = 'sentinel'
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), 'sentinel')
+})
+
+test('a refresh after a failure stays silent while reading and announces once when the read ends failed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const failed = releaseFailedAnswer()
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(failed)
+      if (readCalls === 2) return { list: { reading: true, answer: failed }, run: null }
+      return { list: { reading: false, answer: failed }, run: null }
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+  panel.dom.refresh.click()
+  await flush(6)
+  assert.equal(liveStatus(panel), '')
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), '')
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), RELEASE_LIST_FAILED)
+})
+
+test('a finished run whose poll also carries a read-failed list announces the result then the failure', async (t) => {
+  let readCalls = 0
+  const panel = await startReleaseRunPanel(t, {
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return {
+        list: { reading: false, answer: releaseFailedAnswer() },
+        run: {
+          running: false,
+          runId: 'release-1',
+          issue: 'ZZ-201',
+          answer: { state: 'released', ticket: 'ZZ-201' },
+        },
+      }
+    },
+  })
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(
+    liveStatus(panel),
+    'ZZ-201 was released. It appears in Working once the factory takes it. ' +
+      RELEASE_LIST_FAILED,
+  )
+})
+
+test('a lost run whose poll also carries a read-failed list announces the result then the failure', async (t) => {
+  let readCalls = 0
+  const panel = await startReleaseRunPanel(t, {
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return {
+        list: { reading: false, answer: releaseFailedAnswer() },
+        run: null,
+      }
+    },
+  })
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(panel), RELEASE_UNCLEAR + ' ' + RELEASE_LIST_FAILED)
+})
+
+test('a switch-off release result followed by a rejected list start announces both sentences', async (t) => {
+  const panel = await startReleaseRunPanel(t, {
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+    releaseRun: { state: 'switch-off' },
+    releaseListStart: [{ state: 'started' }, new Error('no list')],
+  })
+  await flush(6)
+  assert.equal(panel.releaseRunRequests.length, 1)
+  assert.equal(
+    liveStatus(panel),
+    'Releasing from the dashboard is off. ' + RELEASE_LIST_FAILED,
+  )
+})
+
+test('Refresh with a confirmation open and a rejected list start announces the changed notice then the failure and focuses the result', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+    releaseListStart: [{ state: 'started' }, new Error('no list')],
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  panel.dom.refresh.click()
+  await flush(8)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(resultNode.textContent, RELEASE_CHANGED)
+  assert.equal(liveStatus(panel), RELEASE_CHANGED + ' ' + RELEASE_LIST_FAILED)
+  assert.equal(panel.dom.document.activeElement, resultNode)
+})
+
+test('a list start answering unsupported and a poll answering unsupported announce no failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const unsupportedStart = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseListStart: { state: 'unsupported' },
+  })
+  await flush(6)
+  assert.equal(liveStatus(unsupportedStart), '')
+  assert.match(releaseColumnIn(unsupportedStart.dom.content).textContent, /Update the factory to use this/)
+
+  const unsupportedPoll = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer({ state: 'unsupported' }),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(liveStatus(unsupportedPoll), '')
+  assert.match(releaseColumnIn(unsupportedPoll.dom.content).textContent, /Update the factory to use this/)
 })
 
 test('dropping a release card on Working opens the confirmation; Cancel, Escape and a wrong target send nothing and the card returns', async (t) => {
