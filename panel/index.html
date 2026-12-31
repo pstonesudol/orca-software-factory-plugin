@@ -794,15 +794,22 @@
       .release-filters {
         display: flex;
         flex-wrap: wrap;
-        gap: 4px 6px;
+        gap: 6px 8px;
         margin: 0 0 6px;
       }
-      .release-filters label {
+      .release-filter {
+        display: flex;
+        flex: 1 1 90px;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .release-filter label {
         font-size: 11px;
         color: var(--sf-muted);
       }
-      .release-filters select {
-        flex: 1 1 80px;
+      .release-filter select {
+        width: 100%;
         min-width: 0;
       }
       .release-count {
@@ -10660,10 +10667,14 @@
             releaseFilters.state,
             'state',
           )
-          row.appendChild(projectControl.label)
-          row.appendChild(projectControl.select)
-          row.appendChild(stateControl.label)
-          row.appendChild(stateControl.select)
+          var projectField = el('div', 'release-filter')
+          projectField.appendChild(projectControl.label)
+          projectField.appendChild(projectControl.select)
+          var stateField = el('div', 'release-filter')
+          stateField.appendChild(stateControl.label)
+          stateField.appendChild(stateControl.select)
+          row.appendChild(projectField)
+          row.appendChild(stateField)
           return row
         }
 
@@ -17490,9 +17501,9 @@
                 pointerId: null,
                 startX: 0,
                 startY: 0,
-                lastX: 18,
+                lastX: 230,
                 lastY: -12,
-                dx: 18,
+                dx: 230,
                 dy: -12,
                 active: true,
                 targetColumn: 'planning',
