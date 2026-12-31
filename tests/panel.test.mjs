@@ -23168,6 +23168,135 @@ test('Escape cancels a drag and suppresses the click the browser sends on releas
   assert.ok(approveConfirmIn(panel.dom.content), 'only the next click is suppressed')
 })
 
+test('Escape before the drag threshold suppresses the Move to Merging click and the next press still works', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  assert.equal(panel.window.__boardTest.getDrag(), null, 'no drag before four pixels')
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  handle.click()
+  await flush(4)
+  assert.equal(approveConfirmIn(panel.dom.content), null, 'the release click opens nothing')
+  assert.equal(panel.approveRequests.length, 0, 'nothing is sent')
+
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content), 'the next normal press opens the confirmation')
+  assert.equal(panel.approveRequests.length, 0)
+})
+
+test('Escape after a move under four pixels still suppresses the Move to Merging click', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 12, clientY: 11 }))
+  assert.equal(panel.window.__boardTest.getDrag(), null, 'the small move stays pending')
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 12, clientY: 11 }))
+  handle.click()
+  await flush(4)
+  assert.equal(approveConfirmIn(panel.dom.content), null, 'the release click opens nothing')
+  assert.equal(panel.approveRequests.length, 0, 'nothing is sent')
+
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content), 'the next normal press opens the confirmation')
+})
+
+test('Escape before and after the Release drag threshold suppresses the click and the next press still works', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const phase of ['before', 'after']) {
+    const panel = await startPanel({
+      payload: okPayload(releaseSnapshot({ claims: [] })),
+      surface: 'editor',
+      appendScript: BOARD_TEST_SCRIPT,
+      releaseRead: releaseInputAnswer(releaseListAnswer()),
+    })
+    await flush()
+    t.mock.timers.tick(2000)
+    await flush(4)
+    const card = releaseCardIn(panel.dom.content, 'ZZ-201')
+    assert.ok(card)
+    const handle = elements(card).find((node) => hasClass(node, 'card-move-handle'))
+    assert.ok(handle)
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+    handle.dispatchEvent(
+      'pointermove',
+      pointerEvent('pointermove', phase === 'after' ? { clientX: 24, clientY: 14 } : { clientX: 12, clientY: 11 }),
+    )
+    if (phase === 'after') {
+      assert.ok(panel.window.__boardTest.getDrag(), 'the move past four pixels starts a drag')
+    } else {
+      assert.equal(panel.window.__boardTest.getDrag(), null, 'the small move stays pending')
+    }
+    passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+    assert.equal(panel.window.__boardTest.getDrag(), null)
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+    handle.click()
+    await flush(4)
+    assert.equal(releaseConfirmIn(panel.dom.content), null, `${phase}: the release click opens nothing`)
+    assert.equal(panel.releaseRunRequests.length, 0, `${phase}: nothing is sent`)
+
+    handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+    handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+    handle.click()
+    await flush(4)
+    assert.ok(
+      releaseConfirmIn(panel.dom.content),
+      `${phase}: the next normal press opens the confirmation`,
+    )
+    assert.equal(panel.releaseRunRequests.length, 0)
+  }
+})
+
+test('a release outside the button after Escape does not swallow the next press', async () => {
+  const panel = await startBoardPanel()
+  const handle = moveHandleFor(panel.dom.content, 'AA-1')
+  assert.ok(handle)
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  await flush(2)
+  assert.equal(approveConfirmIn(panel.dom.content), null)
+
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  handle.click()
+  await flush(4)
+  assert.ok(approveConfirmIn(panel.dom.content), 'the next full press opens the confirmation')
+})
+
+test('Escape during a pending whole card press does not block the next Release click', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    appendScript: BOARD_TEST_SCRIPT,
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const card = releaseCardIn(panel.dom.content, 'ZZ-201')
+  assert.ok(card)
+  card.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  passEventThroughNodeThenWindow(card, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  const handle = elements(card).find((node) => hasClass(node, 'card-move-handle'))
+  assert.ok(handle)
+  handle.click()
+  await flush(4)
+  assert.ok(releaseConfirmIn(panel.dom.content), 'the Release click opens the confirmation')
+  assert.equal(panel.releaseRunRequests.length, 0)
+})
+
 test('the real board drop ignores the dragged card and its handle returned by elementFromPoint', async () => {
   function placeColumnRect(column, rect) {
     column.getBoundingClientRect = () => ({

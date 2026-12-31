@@ -1449,6 +1449,48 @@ test('the whole-card grab target turns off text selection', () => {
   assert.match(grab[1], /-webkit-user-select:\s*none/)
 })
 
+test('the running row leaves room for the worker antenna and its bob above the progress row', () => {
+  function pixelValue(block, property) {
+    const match = block.match(new RegExp('(?:^|;)\\s*' + property + '\\s*:\\s*(-?[0-9.]+)px'))
+    assert.ok(match, `${property} is a pixel value`)
+    return Number(match[1])
+  }
+  const rowPadding = pixelValue(tokenBlock(styleSource, '.card-running-row {'), 'padding-top')
+  const progressMargin = pixelValue(tokenBlock(styleSource, '.card-progress {'), 'margin-top')
+  const antennaOffset = Math.abs(
+    pixelValue(tokenBlock(styleSource, '.card-worker::before {'), 'top'),
+  )
+  const bobBlock = tokenBlock(styleSource, '@keyframes card-worker-bob {')
+  const bobMatch = bobBlock.match(/translateY\(\s*(-?[0-9.]+)px\s*\)/)
+  assert.ok(bobMatch, 'the worker bob moves by a pixel amount')
+  const bobDistance = Math.abs(Number(bobMatch[1]))
+  assert.ok(
+    rowPadding + progressMargin >= antennaOffset + bobDistance,
+    `running row room ${rowPadding + progressMargin}px covers antenna ${antennaOffset}px plus bob ${bobDistance}px`,
+  )
+})
+
+test('the column heading takes the free room so the name sits next to the dot and the count stays right', () => {
+  const rules = parseRules(styleSource)
+  function bodyFor(selector) {
+    const matches = rules.filter((rule) => rule.selector === selector)
+    assert.ok(matches.length > 0, `${selector} rule exists`)
+    return matches.map((rule) => rule.body).join(';')
+  }
+  const headingRow = bodyFor('.column-heading-row')
+  assert.doesNotMatch(headingRow, /justify-content:\s*space-between/)
+  const heading = bodyFor('.column-heading')
+  assert.match(heading, /flex:\s*1 1 0/)
+  assert.match(heading, /min-width:\s*0/)
+  const batchBar = bodyFor('.column-heading-row .batch-entry-bar')
+  assert.match(batchBar, /flex:\s*1 0 100%/)
+  for (const rule of rules) {
+    if (rule.selector === '.group-heading-row .batch-entry-bar') {
+      assert.doesNotMatch(rule.body, /flex:\s*1 0 100%/)
+    }
+  }
+})
+
 test('the release column text and background pairs reach 4.5 to 1 in all four themes', () => {
   for (const theme of fixture.themes) {
     const dark = theme.name.endsWith('dark')

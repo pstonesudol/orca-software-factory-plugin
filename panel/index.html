@@ -618,6 +618,7 @@
         display: flex;
         align-items: center;
         gap: 6px;
+        padding-top: 4px;
         margin-bottom: 3px;
       }
       .card-running-bar {
@@ -1019,13 +1020,15 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
         gap: 4px 5px;
         margin: 0 0 6px;
       }
       .column-heading-row .batch-entry-bar,
       .group-heading-row .batch-entry-bar {
         margin: 0;
+      }
+      .column-heading-row .batch-entry-bar {
+        flex: 1 0 100%;
       }
       .column-dot {
         display: inline-block;
@@ -1055,6 +1058,7 @@
         background: var(--sf-muted);
       }
       .column-heading {
+        flex: 1 1 0;
         margin: 0;
         font-size: 12px;
         font-weight: 600;
@@ -13498,7 +13502,8 @@
           if (boardDrag === null && boardPendingPointer === null) return
           if (event.preventDefault) event.preventDefault()
           if (event.stopPropagation) event.stopPropagation()
-          boardSuppressClick = !!(boardDrag && boardDrag.grip !== 'card')
+          var held = boardDrag || boardPendingPointer
+          boardSuppressClick = held.grip !== 'card'
           boardDragEnd()
         }
 
