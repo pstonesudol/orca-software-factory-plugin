@@ -25971,6 +25971,48 @@ test('every step keeps its words and an unknown running step has no fill', async
   assert.ok(elements(unknownCard).find((node) => hasClass(node, 'card-worker')))
 })
 
+test('a merged done or released ticket reads Merged, not Merging', async () => {
+  const snapshot = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'MD-1',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+        pr: { number: 1, url: 'https://github.com/example-org/alpha/pull/1', state: 'merged' },
+      }),
+      claim({
+        issue: 'MD-2',
+        stage: 'done',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+      claim({
+        issue: 'MR-1',
+        stage: 'released',
+        status: 'done',
+        worker: { role: null, live: false, model: null },
+      }),
+    ],
+    recent: [
+      { type: 'merged', issue: 'MD-2', repository: 'alpha' },
+      { type: 'merged', issue: 'MR-1', repository: 'alpha' },
+    ],
+  })
+  const page = await startPanel({ payload: okPayload(snapshot) })
+  for (const key of ['MD-1', 'MD-2', 'MR-1']) {
+    const card = cardByKey(page.dom.content, key)
+    assert.ok(card, `${key} card exists`)
+    const progress = elements(card).find((node) =>
+      hasClass(node, 'card-progress'),
+    )
+    assert.ok(progress, `${key} has a progress line`)
+    assert.equal(progress.getAttribute('aria-label'), 'Merged, step 6 of 6')
+    assert.match(progress.textContent, /Merged, step 6 of 6/)
+    assert.doesNotMatch(progress.textContent, /Merging/)
+  }
+})
+
 test('the board-ready demo state shows two Ready cards and the header button without a worker', async () => {
   const page = await startPanel({
     noOrca: true,

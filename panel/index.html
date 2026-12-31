@@ -12835,8 +12835,14 @@
             steps = null
           }
           if (Array.isArray(steps) && currentIndex !== -1) {
+            var currentStep = steps[currentIndex]
+            var currentWord = currentStep && (currentStep.word || currentStep.state)
+            var stepLabel =
+              currentWord === 'Now'
+                ? stepNowLabel(currentStep.label)
+                : currentStep && currentStep.label
             text =
-              stepNowLabel(steps[currentIndex].label) +
+              stepLabel +
               ', step ' +
               (currentIndex + 1) +
               ' of ' +
