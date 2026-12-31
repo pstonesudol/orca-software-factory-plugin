@@ -799,7 +799,7 @@
       }
       .release-filter {
         display: flex;
-        flex: 1 1 90px;
+        flex: 1 1 140px;
         flex-direction: column;
         gap: 2px;
         min-width: 0;
@@ -10185,6 +10185,7 @@
         }
 
         function releaseStartList() {
+          releaseAutoStarted = false
           if (releaseUiIsDemo()) return
           if (!releaseFeatureSupportedNow()) {
             releaseReading = false
@@ -10268,6 +10269,20 @@
           releaseSyncPoll()
         }
 
+        function releaseAutoStartLostListOnce(nextAnswer, nextReading) {
+          if (nextAnswer !== null || nextReading !== false) return false
+          if (!releaseAutoStarted) {
+            releaseStartList()
+            releaseAutoStarted = true
+            return true
+          }
+          releaseStopPoll()
+          releaseReading = false
+          releaseList = { state: 'read-failed', failedProjects: [] }
+          if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
+          return false
+        }
+
         function releaseApplyPoll(result) {
           if (!approveIsObject(result) || !approveIsObject(result.list)) {
             releasePollFailed()
@@ -10277,6 +10292,7 @@
           var list = result.list
           var nextReading = list.reading === true
           var nextAnswer = approveIsObject(list.answer) ? list.answer : null
+          if (nextAnswer !== null) releaseAutoStarted = false
           var changed = false
           if (
             nextReading !== releaseReading ||
@@ -10292,6 +10308,7 @@
               releaseShowResult({ state: 'lost-run' }, releaseTrackedIssue, {
                 startRead: false,
               })
+              releaseAutoStartLostListOnce(nextAnswer, nextReading)
               return
             }
             if (run.running === true) {
@@ -10308,6 +10325,7 @@
               releaseShowResult({ state: 'lost-run' }, releaseTrackedIssue, {
                 startRead: false,
               })
+              releaseAutoStartLostListOnce(nextAnswer, nextReading)
               return
             }
           } else if (run && run.running === true && isText(run.runId)) {
@@ -10330,6 +10348,7 @@
           if (changed && currentSnapshot !== null && !renderingSnapshot) {
             renderCurrentSnapshot()
           }
+          releaseAutoStartLostListOnce(nextAnswer, nextReading)
           releaseSyncPoll()
         }
 
@@ -11180,6 +11199,7 @@
         var openQuestion = null
         var releaseList = null
         var releaseListStarted = false
+        var releaseAutoStarted = false
         var releaseColumnRendered = false
         var releaseReading = false
         var releasePollTimer = null
