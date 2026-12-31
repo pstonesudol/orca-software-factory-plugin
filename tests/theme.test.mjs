@@ -664,6 +664,8 @@ function propertyDeclarations(body) {
     } else if (property === 'border-color') result['border-color'] = value
     else if (property === 'border-style') result['border-style'] = value
     else if (property === 'box-shadow') result['box-shadow'] = value
+    else if (property === 'transform') result.transform = value
+    else if (property === 'transition') result.transition = value
   }
   return result
 }
@@ -715,12 +717,16 @@ function computedStyle(element) {
   let borderColor = null
   let borderStyle = null
   let boxShadow = null
+  let transform = null
+  let transition = null
   for (const declaration of matched) {
     if (declaration.property === 'color') color = declaration.value
     else if (declaration.property === 'background') background = declaration.value
     else if (declaration.property === 'border-color') borderColor = declaration.value
     else if (declaration.property === 'border-style') borderStyle = declaration.value
     else if (declaration.property === 'box-shadow') boxShadow = declaration.value
+    else if (declaration.property === 'transform') transform = declaration.value
+    else if (declaration.property === 'transition') transition = declaration.value
   }
   let computedColor = color
   if (!computedColor || computedColor === 'inherit') {
@@ -740,6 +746,8 @@ function computedStyle(element) {
     borderColor: borderColor || 'none',
     borderStyle: borderStyle || 'none',
     boxShadow: boxShadow || 'none',
+    transform: transform || 'none',
+    transition: transition || 'none',
   }
 }
 
@@ -1395,14 +1403,43 @@ test('all board movement sits inside prefers-reduced-motion no-preference', () =
   assert.match(motion, /\.card-moved\s*\{[^}]*animation:/s)
   assert.match(motion, /\.card:hover\s*\{[^}]*transform:\s*translateY\(-1px\)/s)
   assert.match(motion, /\.board \.card:hover\s*\{[^}]*transform:\s*translateY\(-2px\) rotate\(-0\.6deg\)/s)
-  assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transform:[^}]*rotate\(2deg\)/s)
-  assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transition:\s*none/s)
+  assert.match(motion, /\.board \.card\.card-dragging\s*\{[^}]*transform:[^}]*rotate\(2deg\)/s)
+  assert.match(motion, /\.board \.card\.card-dragging\s*\{[^}]*transition:\s*none/s)
   assert.match(motion, /(?:^|\n)\s*\.card\s*\{[^}]*transition:/s)
   assert.match(motion, /@keyframes card-bar-sheen/)
   assert.match(motion, /\.card-running-fill\s*\{[^}]*animation:/s)
   assert.match(motion, /@keyframes card-worker-bob/)
   assert.match(motion, /\.card-worker\s*\{[^}]*animation:/s)
   assert.match(motion, /@keyframes ticket-panel-slide-in/)
+})
+
+test('the board dragging transform wins over the hover tilt while the card stays hovered', () => {
+  const board = { tag: 'DIV', classes: new Set(['board']), states: new Set(), attrs: {}, parent: null }
+  const hovered = {
+    tag: 'LI',
+    classes: new Set(['card', 'card-grab']),
+    states: new Set(['hover']),
+    attrs: {},
+    parent: board,
+  }
+  const dragged = {
+    tag: 'LI',
+    classes: new Set(['card', 'card-grab', 'card-dragging']),
+    states: new Set(['hover']),
+    attrs: {},
+    parent: board,
+  }
+  assert.match(
+    computedStyle(hovered).transform,
+    /translateY\(-2px\) rotate\(-0\.6deg\)/,
+  )
+  const draggedStyle = computedStyle(dragged)
+  assert.match(
+    draggedStyle.transform,
+    /translate\(var\(--sf-drag-dx, 0px\), var\(--sf-drag-dy, 0px\)\) rotate\(2deg\)/,
+  )
+  assert.doesNotMatch(draggedStyle.transform, /translateY\(-2px\)/)
+  assert.equal(draggedStyle.transition, 'none')
 })
 
 test('the release column text and background pairs reach 4.5 to 1 in all four themes', () => {
