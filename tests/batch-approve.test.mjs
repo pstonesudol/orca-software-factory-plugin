@@ -3530,3 +3530,128 @@ test('table: with the approve switch off the fixed reason replaces the button an
   world.expect('opening the offer', 'result', [], null, [])
   assert.equal(resultEntriesIn(world.panel.dom.content).length, 2)
 })
+
+test('Approve several sits in the Ready header on the board and in the narrow list, even folded or emptied by the filter', async () => {
+  for (const surface of ['panel', 'editor']) {
+    const page = await startPanel({
+      payload: okPayload(snapshot()),
+      surface,
+    })
+    let ready
+    let headingRowSelector
+    if (surface === 'editor') {
+      ready = elements(page.dom.content).find(
+        (node) =>
+          node.tagName === 'SECTION' &&
+          hasClass(node, 'board-column') &&
+          node.getAttribute('data-column') === 'ready',
+      )
+      headingRowSelector = 'column-heading-row'
+    } else {
+      ready = elements(page.dom.content).find(
+        (node) => node.tagName === 'SECTION' && hasClass(node, 'group-ready'),
+      )
+      headingRowSelector = 'group-heading-row'
+    }
+    assert.ok(ready, `${surface} Ready column is present`)
+    const headingRow = elements(ready).find((node) => hasClass(node, headingRowSelector))
+    assert.ok(headingRow, `${surface} Ready heading row is present`)
+    const button = elements(headingRow).find((node) => hasClass(node, 'batch-entry-button'))
+    assert.ok(button, `${surface} button is in the Ready heading row`)
+    assert.equal(button.textContent, 'Approve several')
+    assert.equal(button.getAttribute('data-focus-id'), 'batch-entry')
+    if (surface === 'panel') {
+      assert.equal(elements(ready).some((node) => hasClass(node, 'card')), true)
+    }
+  }
+
+  const board = await startPanel({ payload: okPayload(snapshot()), surface: 'editor' })
+  const readyColumn = () =>
+    elements(board.dom.content).find(
+      (node) =>
+        node.tagName === 'SECTION' &&
+        hasClass(node, 'board-column') &&
+        node.getAttribute('data-column') === 'ready',
+    )
+  const fold = elements(readyColumn()).find((node) => hasClass(node, 'column-fold'))
+  fold.click()
+  await flush(3)
+  const folded = readyColumn()
+  const foldedHeading = elements(folded).find((node) => hasClass(node, 'column-heading-row'))
+  assert.ok(elements(foldedHeading).find((node) => hasClass(node, 'batch-entry-button')))
+  assert.equal(elements(folded).filter((node) => hasClass(node, 'card')).length, 0)
+
+  board.dom.select.value = 'hand'
+  board.dom.select.dispatchEvent('change')
+  await flush(3)
+  const emptyReady = readyColumn()
+  assert.ok(emptyReady)
+  const emptyHeading = elements(emptyReady).find((node) => hasClass(node, 'column-heading-row'))
+  const emptyButton = elements(emptyHeading).find((node) => hasClass(node, 'batch-entry-button'))
+  assert.ok(emptyButton, 'the button stays when the filter leaves Ready empty')
+  assert.equal(elements(emptyReady).filter((node) => hasClass(node, 'card')).length, 0)
+
+  const narrow = await startPanel({ payload: okPayload(snapshot()), surface: 'panel' })
+  narrow.dom.select.value = 'hand'
+  narrow.dom.select.dispatchEvent('change')
+  await flush(3)
+  const narrowReady = elements(narrow.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-ready'),
+  )
+  assert.ok(narrowReady, 'the narrow list keeps its empty Ready section')
+  const narrowHeading = elements(narrowReady).find((node) => hasClass(node, 'group-heading-row'))
+  assert.ok(elements(narrowHeading).find((node) => hasClass(node, 'batch-entry-button')))
+  assert.equal(elements(narrowReady).filter((node) => hasClass(node, 'card')).length, 0)
+})
+
+test('Approve several shows its fixed reason under the Ready heading and keeps it when Ready is folded', async () => {
+  for (const surface of ['panel', 'editor']) {
+    for (const [snap, reason] of [
+      [snapshot({ actions: { approve: false } }), 'Approving from the dashboard is off'],
+      [
+        snapshot({ features: ['ticket-detail', 'ticket-detail-remote'] }),
+        'Update the factory to use this',
+      ],
+    ]) {
+      const page = await startPanel({ payload: okPayload(snap), surface })
+      const ready =
+        surface === 'editor'
+          ? elements(page.dom.content).find(
+              (node) =>
+                node.tagName === 'SECTION' &&
+                hasClass(node, 'board-column') &&
+                node.getAttribute('data-column') === 'ready',
+            )
+          : elements(page.dom.content).find(
+              (node) => node.tagName === 'SECTION' && hasClass(node, 'group-ready'),
+            )
+      assert.ok(ready, `${surface} Ready is present`)
+      const reasonNode = elements(ready).find((node) => hasClass(node, 'batch-entry-reason'))
+      assert.ok(reasonNode, `${surface} reason is shown`)
+      assert.equal(reasonNode.textContent, reason)
+      assert.equal(
+        elements(ready).some((node) => hasClass(node, 'batch-entry-button')),
+        false,
+      )
+      let ancestor = reasonNode.parentNode
+      let insideBody = false
+      while (ancestor) {
+        if (ancestor.classList && ancestor.classList.contains('column-body')) insideBody = true
+        ancestor = ancestor.parentNode
+      }
+      assert.equal(insideBody, false, `${surface} reason sits outside the column body`)
+      if (surface === 'editor') {
+        const fold = elements(ready).find((node) => hasClass(node, 'column-fold'))
+        fold.click()
+        await flush(3)
+        const foldedReady = elements(page.dom.content).find(
+          (node) =>
+            node.tagName === 'SECTION' &&
+            hasClass(node, 'board-column') &&
+            node.getAttribute('data-column') === 'ready',
+        )
+        assert.ok(elements(foldedReady).find((node) => hasClass(node, 'batch-entry-reason')))
+      }
+    }
+  }
+})
