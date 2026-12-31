@@ -98,6 +98,17 @@ function loadSettings() {
 
 const settingsKit = loadSettings()
 
+function loadRelease() {
+  const region = scriptSource.match(/\/\/ BEGIN RELEASE([\s\S]*?)\/\/ END RELEASE/)
+  assert.ok(region, 'release markers are present')
+  const factory = new Function(
+    `${region[1]}\nreturn { releaseIsKey, releaseOptionValue, releaseOptionLabel, releaseMatchesFilter, releaseFilterOptions, releaseFilterValueAllowed, releaseFilterTickets, releaseCountText, releaseHiddenText, releaseConfirmationSentence, releaseResultText, releaseTicketSignature, releaseBlockerKeysText }`,
+  )
+  return factory()
+}
+
+const releaseKit = loadRelease()
+
 function flush() {
   return new Promise((resolve) => setImmediate(resolve))
 }
@@ -208,6 +219,9 @@ async function startPanel(options = {}) {
   const reviewRemoteRequests = []
   const cardOpenRequests = []
   const approveRequests = []
+  const releaseListRequests = []
+  const releaseRunRequests = []
+  const releaseReadRequests = []
   const settingsRequests = []
   const settingsSetRequests = []
   const pauseRequests = []
@@ -348,6 +362,30 @@ async function startPanel(options = {}) {
                 requestOptions,
               )
             }
+            if (method === 'release.list.start') {
+              releaseListRequests.push({ method, args, options: requestOptions })
+              return withRequestTimeout(
+                sessionReply(options.releaseListStart, args, { state: 'started' }),
+                requestOptions,
+              )
+            }
+            if (method === 'release.run') {
+              releaseRunRequests.push({ method, args, options: requestOptions })
+              return withRequestTimeout(
+                sessionReply(options.releaseRun, args, { state: 'started', runId: 'release-1' }),
+                requestOptions,
+              )
+            }
+            if (method === 'release.read') {
+              releaseReadRequests.push({ method, args, options: requestOptions })
+              return withRequestTimeout(
+                sessionReply(options.releaseRead, args, {
+                  list: { reading: false, answer: null },
+                  run: null,
+                }),
+                requestOptions,
+              )
+            }
             if (method === 'settings.read') {
               settingsRequests.push({ method, args, options: requestOptions })
               return withRequestTimeout(
@@ -469,6 +507,9 @@ async function startPanel(options = {}) {
     reviewRemoteRequests,
     cardOpenRequests,
     approveRequests,
+    releaseListRequests,
+    releaseRunRequests,
+    releaseReadRequests,
     settingsRequests,
     settingsSetRequests,
     pauseRequests,
@@ -767,20 +808,25 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
     const heading = elements(node).find((child) => child.tagName === 'H2')
     return heading.textContent
   })
-  assert.deepEqual(labels, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other', 'Done'])
+  assert.deepEqual(labels, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other', 'Unreleased', 'Done'])
   const headings = elements(first.dom.content)
     .filter((node) => node.tagName === 'H2')
     .map((node) => node.textContent)
   assert.deepEqual(headings, ['Needs you', 'Planning', 'Building', 'Checking', 'Merging', 'Other'])
   const details = elements(first.dom.content).filter((node) => node.tagName === 'DETAILS')
-  assert.equal(details.length, 1)
-  const summary = elements(details[0]).find((node) => node.tagName === 'SUMMARY')
+  assert.equal(details.length, 2)
+  const unreleasedDetails = details.find((node) => node.getAttribute('data-group') === 'unreleased')
+  assert.ok(unreleasedDetails)
+  assert.equal(unreleasedDetails.open, false)
+  const doneDetails = details.find((node) => node.getAttribute('data-group') === 'done')
+  assert.ok(doneDetails)
+  const summary = elements(doneDetails).find((node) => node.tagName === 'SUMMARY')
   assert.equal(summary.textContent, 'Done 1')
   assert.equal(summary.getAttribute('data-focus-id'), 'summary|done')
-  assert.equal(details[0].open, false)
-  assert.equal(details[0].hasAttribute('open'), false)
-  assert.ok(cardByKey(details[0], 'D-1'))
-  assert.equal(cardByKey(first.dom.content, 'D-1'), cardByKey(details[0], 'D-1'))
+  assert.equal(doneDetails.open, false)
+  assert.equal(doneDetails.hasAttribute('open'), false)
+  assert.ok(cardByKey(doneDetails, 'D-1'))
+  assert.equal(cardByKey(first.dom.content, 'D-1'), cardByKey(doneDetails, 'D-1'))
 
   const onlyWorking = await startPanel({
     payload: okPayload(baseSnapshot({ claims: [claim({ issue: 'W-1' })] })),
@@ -797,7 +843,10 @@ test('groups render in the fixed order, hide empty groups, and collapse Done', a
   )
   assert.ok(emptyNote)
   assert.equal(emptyNote.textContent, 'Nothing in Needs you, Planning or Checking')
-  assert.equal(elements(onlyWorking.dom.content).filter((node) => node.tagName === 'DETAILS').length, 0)
+  const onlyWorkingDetails = elements(onlyWorking.dom.content).filter((node) => node.tagName === 'DETAILS')
+  assert.equal(onlyWorkingDetails.length, 1)
+  assert.equal(onlyWorkingDetails[0].getAttribute('data-group'), 'unreleased')
+  assert.equal(onlyWorkingDetails[0].open, false)
   for (const hiddenKey of ['needs-you', 'planning', 'checking', 'done']) {
     assert.equal(
       elements(onlyWorking.dom.content).some((node) => hasClass(node, 'group-' + hiddenKey)),
@@ -822,7 +871,9 @@ test('refresh and status.changed keep an open Done group and control focus', asy
   })
   const panel = await startPanel({ payload: okPayload(snapshot) })
   const doneDetails = () =>
-    elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+    elements(panel.dom.content).find(
+      (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+    )
   const doneSummary = () =>
     elements(doneDetails()).find((node) => node.tagName === 'SUMMARY')
   const ticketLink = (key) =>
@@ -1996,7 +2047,9 @@ test('released claims sit in Done and requeued claims carry a word without orang
   assert.equal(shaped.claims[0].status, null)
   assert.equal(shaped.claims[1].status, 'requeued')
   const panel = await startPanel({ payload: okPayload(shaped) })
-  const doneDetails = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  const doneDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
   assert.ok(doneDetails)
   assert.match(doneDetails.textContent, /REL-1/)
   const releasedCard = cardByKey(panel.dom.content, 'REL-1')
@@ -5016,7 +5069,9 @@ test('group headings have count badges and ticket rows carry the compact Orca st
   assert.ok(badge)
   assert.equal(badge.textContent, '1')
 
-  const details = elements(panel.dom.content).find((node) => node.tagName === 'DETAILS')
+  const details = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'done',
+  )
   assert.ok(details)
   const summary = elements(details).find((node) => node.tagName === 'SUMMARY')
   assert.equal(summary.textContent, 'Done 1')
@@ -7042,14 +7097,19 @@ test('wide tab renders board columns in order with equal empty columns and no dr
   const columns = boardColumns(wide.dom.content)
   assert.deepEqual(
     columns.map((column) => column.getAttribute('data-column')),
-    ['needs-you', 'planning', 'building', 'checking', 'merging'],
+    ['needs-you', 'unreleased', 'planning', 'building', 'checking', 'merging'],
   )
   for (const column of columns) {
     const heading = elements(column).find((node) => node.tagName === 'H2' && hasClass(node, 'column-heading'))
     assert.ok(heading, 'column has an h2 heading')
     const badge = elements(column).find((node) => hasClass(node, 'count-badge'))
-    assert.ok(badge, 'column has a count badge')
-    assert.equal(badge.textContent, heading.textContent === 'Building' ? '1' : '0')
+    if (column.getAttribute('data-column') === 'unreleased') {
+      assert.equal(badge, undefined, 'a factory without the release feature shows no count badge')
+      assert.match(column.textContent, /Update the factory to use this/)
+    } else {
+      assert.ok(badge, 'column has a count badge')
+      assert.equal(badge.textContent, heading.textContent === 'Building' ? '1' : '0')
+    }
     assert.equal(hasClass(column, 'board-column-empty'), false)
     assert.equal(heading.getAttribute('tabindex'), '-1')
     assert.equal(heading.getAttribute('data-focus-id'), 'column-heading|' + column.getAttribute('data-column'))
@@ -7110,7 +7170,7 @@ test('wide tab renders board columns in order with equal empty columns and no dr
   assert.equal(unknownColumns[unknownColumns.length - 1].getAttribute('data-column'), 'other')
   assert.match(unknownColumns[unknownColumns.length - 1].textContent, /Unknown stage ticket/)
   assert.match(unknownColumns[unknownColumns.length - 1].textContent, /Unknown/)
-  assert.equal(unknownColumns.length, 6)
+  assert.equal(unknownColumns.length, 7)
 })
 
 test('empty board columns show Nothing here right now only when readable and nothing else to say', async () => {
@@ -7449,7 +7509,7 @@ test('demo board-some-empty shows an empty first column among filled columns', a
   const columns = boardColumns(demo.dom.content)
   assert.deepEqual(
     columns.map((column) => column.getAttribute('data-column')),
-    ['needs-you', 'planning', 'building', 'checking', 'merging'],
+    ['needs-you', 'unreleased', 'planning', 'building', 'checking', 'merging'],
   )
   const filled = columns.filter((column) => cardsIn(column).length > 0)
   const empty = columns.filter((column) =>
@@ -7741,7 +7801,7 @@ test('board shows repository filter, hidden owner queue note, out of date, off, 
   const idleColumns = boardColumns(nothingActive.dom.content)
   assert.deepEqual(
     idleColumns.map((column) => column.getAttribute('data-column')),
-    ['needs-you', 'planning', 'building', 'checking', 'merging'],
+    ['needs-you', 'unreleased', 'planning', 'building', 'checking', 'merging'],
   )
   assert.equal(
     idleColumns.filter((column) =>
@@ -7749,16 +7809,16 @@ test('board shows repository filter, hidden owner queue note, out of date, off, 
         (node) => hasClass(node, 'column-empty') && node.textContent === 'Nothing here right now',
       ),
     ).length,
-    4,
-    'the four truly empty columns show the plain empty line',
+    5,
+    'the five truly empty columns show the plain empty line',
   )
-  assert.match(idleColumns[4].textContent, /Nothing is merging/)
+  assert.match(idleColumns[5].textContent, /Nothing is merging/)
   assert.equal(
-    elements(idleColumns[4]).some((node) => hasClass(node, 'column-empty')),
+    elements(idleColumns[5]).some((node) => hasClass(node, 'column-empty')),
     false,
   )
   assert.equal(
-    elements(idleColumns[4]).some((node) => hasClass(node, 'merge-line-note')),
+    elements(idleColumns[5]).some((node) => hasClass(node, 'merge-line-note')),
     false,
     'the waiting time note is hidden while Merging has no cards',
   )
@@ -12416,12 +12476,15 @@ test('a late review answer from the side panel board is discarded after back and
 })
 
 function boardShape(content) {
-  return boardColumns(content).map((column) => ({
-    key: column.getAttribute('data-column'),
-    heading: elements(column).find((node) => hasClass(node, 'column-heading')).textContent,
-    count: elements(column).find((node) => hasClass(node, 'count-badge')).textContent,
-    cards: cardsIn(column).map((card) => card.textContent),
-  }))
+  return boardColumns(content).map((column) => {
+    const badge = elements(column).find((node) => hasClass(node, 'count-badge'))
+    return {
+      key: column.getAttribute('data-column'),
+      heading: elements(column).find((node) => hasClass(node, 'column-heading')).textContent,
+      count: badge ? badge.textContent : null,
+      cards: cardsIn(column).map((card) => card.textContent),
+    }
+  })
 }
 
 function groupHeadings(content) {
@@ -12462,6 +12525,7 @@ test('the panel shows the list at 699 pixels and the same board as the wide tab 
   assert.equal(listSection(side.dom.content, 'building'), undefined)
   assert.deepEqual(boardColumns(side.dom.content).map((node) => node.getAttribute('data-column')), [
     'needs-you',
+    'unreleased',
     'planning',
     'building',
     'checking',
@@ -22760,12 +22824,17 @@ test('the five new demo states draw their finished picture on load without a wor
 test('the board move list is one small entry that a second move can extend without changing drag code', async () => {
   const panel = await startBoardPanel()
   const moves = panel.window.__boardTest.getBoardMoves()
-  assert.equal(moves.length, 1)
+  assert.equal(moves.length, 2)
   assert.equal(moves[0].id, 'approve')
   assert.equal(moves[0].from, 'needs-you')
   assert.equal(moves[0].to, 'merging')
   assert.equal(moves[0].label, 'Move to Merging')
   assert.equal(moves[0].dropWords, 'Drop here to approve')
+  assert.equal(moves[1].id, 'release')
+  assert.equal(moves[1].from, 'unreleased')
+  assert.equal(moves[1].to, 'planning')
+  assert.equal(moves[1].label, 'Release')
+  assert.equal(moves[1].dropWords, 'Drop here to release')
   const calls = []
   panel.window.__boardTest.pushMove({
     id: 'start',
@@ -24106,4 +24175,1003 @@ test('a board move closes an already open confirmation once with Read again when
   assert.ok(approveReadAgainIn(panel.dom.content), 'Read again is offered')
   nowValue += 1000
   assert.equal(approveConfirmButtonIn(panel.dom.content), null, 'there is no Confirm to press')
+})
+
+function releaseTicket(overrides = {}) {
+  return {
+    key: 'ZZ-201',
+    title: 'An invented unreleased ticket',
+    url: 'https://linear.app/example/issue/ZZ-201',
+    project: 'Example App',
+    state: 'Todo',
+    blockers: [],
+    needsHuman: false,
+    questions: [],
+    questionsOmitted: 0,
+    questionsNote: false,
+    releasable: true,
+    ...overrides,
+  }
+}
+
+function releaseListAnswer(overrides = {}) {
+  const tickets = overrides.tickets ?? [releaseTicket()]
+  return {
+    state: 'ok',
+    generatedAt: '2026-02-01T11:55:00Z',
+    releaseEnabled: true,
+    blockersComplete: true,
+    failedProjects: [],
+    tickets,
+    total: overrides.total === undefined ? tickets.length : overrides.total,
+    ...overrides,
+  }
+}
+
+function releaseSnapshot(overrides = {}) {
+  return baseSnapshot({
+    features: ['ticket-detail', 'ticket-detail-remote', 'owner-release'],
+    ...overrides,
+  })
+}
+
+function releaseCardIn(content, key) {
+  return (
+    elements(content).find(
+      (node) =>
+        node.tagName === 'LI' &&
+        hasClass(node, 'release-card') &&
+        node.getAttribute('data-ticket-key') === key,
+    ) || null
+  )
+}
+
+function releaseConfirmIn(content) {
+  return elements(content).find((node) => hasClass(node, 'release-confirm')) || null
+}
+
+function releaseSelectIn(content, id) {
+  return (
+    elements(content).find((node) => node.tagName === 'SELECT' && node.id === id) || null
+  )
+}
+
+function releaseColumnIn(content) {
+  return boardColumns(content).find((column) => column.getAttribute('data-column') === 'unreleased')
+}
+
+function releaseInputAnswer(answer) {
+  return { list: { reading: false, answer }, run: null }
+}
+
+test('release helpers keep exact sentences, counts and result wording', () => {
+  assert.equal(releaseKit.releaseConfirmationSentence([]), 'Paid work on this ticket will start as soon as the factory has a free place.')
+  assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'DEV-123', state: 'Todo' }]), 'Paid work on this ticket will start once DEV-123 is done.')
+  assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'DEV-123', state: 'Todo' }, { key: 'DEV-124', state: 'Todo' }]), 'Paid work on this ticket will start once DEV-123 and DEV-124 are done.')
+  assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'DEV-123', state: 'Todo' }, { key: 'DEV-124', state: 'Todo' }, { key: 'DEV-125', state: 'Todo' }]), 'Paid work on this ticket will start once DEV-123, DEV-124 and DEV-125 are done.')
+  assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'DEV-123' }, { key: 'DEV-124' }, { key: 'DEV-125' }, { key: 'DEV-126' }, { key: 'DEV-127' }]), 'Paid work on this ticket will start once DEV-123, DEV-124, DEV-125 and 2 more are done.')
+  assert.equal(releaseKit.releaseConfirmationSentence(null), 'The blockers of this ticket could not be read. Paid work will start as soon as nothing blocks it.')
+  assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'bad key' }]), 'The blockers of this ticket could not be read. Paid work will start as soon as nothing blocks it.')
+  assert.equal(releaseKit.releaseConfirmationSentence([{ key: 'DEV-1' }, { key: 'lower-2' }]), 'The blockers of this ticket could not be read. Paid work will start as soon as nothing blocks it.')
+  assert.equal(releaseKit.releaseCountText(1), '1 unreleased ticket')
+  assert.equal(releaseKit.releaseCountText(4), '4 unreleased tickets')
+  assert.equal(releaseKit.releaseHiddenText(0), null)
+  assert.equal(releaseKit.releaseHiddenText(2), '2 hidden by filters')
+  assert.equal(releaseKit.releaseResultText({ state: 'released', ticket: 'DEV-1' }), 'DEV-1 was released. It appears in Planning once the factory takes it.')
+  assert.equal(releaseKit.releaseResultText({ state: 'released', ticket: 'DEV-1', remainingExcludedLabels: ['security', 'legal'] }), 'DEV-1 was released. It appears in Planning once the factory takes it. The factory will not take it while it has these labels: security, legal.')
+  assert.equal(releaseKit.releaseResultText({ state: 'partly-released', ticket: 'DEV-1' }), 'Only some steps worked. Releasing it again is safe.')
+  for (const word of ['unconfirmed', 'timed-out', 'timeout', 'unclear']) {
+    assert.equal(releaseKit.releaseResultText({ state: word, ticket: 'DEV-1' }), 'The result is not known. Refresh to check. Releasing it again is safe.')
+  }
+  assert.equal(releaseKit.releaseResultText({ state: 'release-failed', ticket: 'DEV-1' }), 'The ticket was not released. Nothing changed.')
+  assert.equal(releaseKit.releaseResultText({ state: 'busy' }), 'Another release is running. This one was not started.')
+  assert.equal(releaseKit.releaseResultText({ state: 'switch-off' }), 'Releasing from the dashboard is off')
+  assert.equal(releaseKit.releaseResultText({ state: 'needs-human' }), 'This ticket needs an answer first. Read the ticket in Linear.')
+  assert.equal(releaseKit.releaseResultText({ state: 'not-releasable' }), 'This ticket needs an answer first. Read the ticket in Linear.')
+  assert.equal(releaseKit.releaseResultText({ state: 'idea' }), 'Ideas cannot be released from here.')
+  assert.equal(releaseKit.releaseResultText({ state: 'already-started' }), 'The factory already started this ticket.')
+  assert.equal(releaseKit.releaseResultText({ state: 'finished' }), 'This ticket is already finished.')
+  for (const word of ['not-listed', 'not-owner-ticket', 'unknown-project']) {
+    assert.equal(releaseKit.releaseResultText({ state: word }), 'This ticket is not in the list of tickets you can release. Refresh to check.')
+  }
+  assert.equal(releaseKit.releaseResultText({ state: 'update-running' }), 'The factory is being updated. Try again in a few minutes.')
+  assert.equal(releaseKit.releaseResultText({ state: 'unsupported' }), 'Update the factory to use this')
+  assert.equal(releaseKit.releaseResultText({ state: 'claim-unreadable' }), 'The factory could not release this ticket. Nothing changed.')
+})
+
+test('the Unreleased column sits between Needs you and Planning and the narrow list has a folded section before Done', async () => {
+  const snapshot = releaseSnapshot({
+    claims: [
+      claim({ issue: 'AA-1', title: 'A building ticket', stage: 'dev', status: 'working' }),
+      claim({ issue: 'DD-1', title: 'A finished ticket', stage: 'done', status: 'done' }),
+    ],
+  })
+  const wide = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  assert.deepEqual(
+    boardColumns(wide.dom.content).map((column) => column.getAttribute('data-column')),
+    ['needs-you', 'unreleased', 'planning', 'building', 'checking', 'merging'],
+  )
+  const narrow = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  const details = elements(narrow.dom.content).filter((node) => node.tagName === 'DETAILS')
+  const releaseDetails = details.find((node) => node.getAttribute('data-group') === 'unreleased')
+  const doneDetails = details.find((node) => node.getAttribute('data-group') === 'done')
+  assert.ok(releaseDetails)
+  assert.ok(doneDetails)
+  assert.ok(elements(narrow.dom.content).indexOf(releaseDetails) < elements(narrow.dom.content).indexOf(doneDetails))
+  assert.equal(releaseDetails.open, false)
+  assert.equal(elements(releaseDetails).find((node) => node.tagName === 'SUMMARY').textContent, 'Unreleased')
+})
+
+test('a factory without owner-release shows only the update line and sends no release request', async () => {
+  const panel = await startPanel({
+    payload: okPayload(baseSnapshot({ features: ['ticket-detail'], claims: [] })),
+    surface: 'editor',
+  })
+  await flush()
+  assert.equal(panel.releaseListRequests.length, 0)
+  const column = releaseColumnIn(panel.dom.content)
+  assert.ok(column)
+  assert.match(column.textContent, /Update the factory to use this/)
+  assert.equal(elements(column).some((node) => hasClass(node, 'count-badge')), false)
+  assert.equal(elements(column).some((node) => node.tagName === 'SELECT'), false)
+  assert.equal(releaseCardIn(column, 'ZZ-201'), null)
+})
+
+test('the first draw reads the list once, Refresh reads it again, and a status update does not', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const snapshot = releaseSnapshot({ claims: [] })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  await flush()
+  assert.equal(panel.releaseListRequests.length, 1)
+  assert.equal(panel.releaseListRequests[0].args, null)
+  assert.equal(panel.releaseListRequests[0].options.timeoutMs, 15000)
+  t.mock.timers.tick(2000)
+  await flush(4)
+  assert.equal(panel.releaseReadRequests.length, 1)
+  assert.equal(panel.releaseReadRequests[0].args, null)
+  assert.equal(panel.releaseReadRequests[0].options.timeoutMs, 15000)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'))
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /1 unreleased ticket/)
+
+  panel.handlers['status.changed'](okPayload(snapshot))
+  await flush()
+  assert.equal(panel.releaseListRequests.length, 1, 'a status update reads no release list')
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(panel.releaseListRequests.length, 2, 'Refresh reads the release list alongside status')
+  assert.equal(
+    panel.requests.some((request) => request.method === 'status.refresh'),
+    true,
+  )
+})
+
+test('the project and state filters count hidden tickets and are separate from the page project filter', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const tickets = [
+    releaseTicket({ key: 'ZZ-201', project: 'Example App', state: 'Todo' }),
+    releaseTicket({ key: 'ZZ-202', project: 'Example App', state: 'Backlog' }),
+    releaseTicket({ key: 'ZZ-203', project: 'Example Site', state: 'Todo' }),
+    releaseTicket({ key: 'ZZ-204', project: null, state: 'Backlog' }),
+  ]
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer({ tickets })),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const column = releaseColumnIn(panel.dom.content)
+  assert.match(column.textContent, /4 unreleased tickets/)
+  assert.doesNotMatch(column.textContent, /hidden by filters/)
+  const projectSelect = releaseSelectIn(column, 'release-project-filter')
+  const stateSelect = releaseSelectIn(column, 'release-state-filter')
+  assert.ok(projectSelect)
+  assert.ok(stateSelect)
+  assert.deepEqual(
+    projectSelect.options.map((option) => option.textContent),
+    ['All projects', 'Example App', 'Example Site', 'Unknown project'],
+  )
+  assert.deepEqual(
+    stateSelect.options.map((option) => option.textContent),
+    ['All states', 'Backlog', 'Todo'],
+  )
+  projectSelect.value = releaseKit.releaseOptionValue('Example App')
+  projectSelect.dispatchEvent('change')
+  await flush(2)
+  assert.deepEqual(
+    ['ZZ-201', 'ZZ-202', 'ZZ-203', 'ZZ-204'].filter((key) => releaseCardIn(panel.dom.content, key)),
+    ['ZZ-201', 'ZZ-202'],
+  )
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /2 hidden by filters/)
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /4 unreleased tickets/)
+  const stateAfter = releaseSelectIn(panel.dom.content, 'release-state-filter')
+  stateAfter.value = releaseKit.releaseOptionValue('Todo')
+  stateAfter.dispatchEvent('change')
+  await flush(2)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'))
+  assert.equal(releaseCardIn(panel.dom.content, 'ZZ-202'), null)
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /3 hidden by filters/)
+  const projectAfter = releaseSelectIn(panel.dom.content, 'release-project-filter')
+  projectAfter.value = releaseKit.releaseOptionValue(null)
+  projectAfter.dispatchEvent('change')
+  await flush(2)
+  assert.equal(releaseCardIn(panel.dom.content, 'ZZ-204'), null)
+
+  const clearProject = releaseSelectIn(panel.dom.content, 'release-project-filter')
+  clearProject.value = ''
+  clearProject.dispatchEvent('change')
+  await flush(2)
+  const clearState = releaseSelectIn(panel.dom.content, 'release-state-filter')
+  clearState.value = ''
+  clearState.dispatchEvent('change')
+  await flush(2)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'))
+  panel.dom.select.value = 'alpha'
+  panel.dom.select.dispatchEvent('change')
+  await flush(2)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'), 'the page project filter does not change the release column')
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-203'))
+})
+
+test('a failed read shows the failed text and failed projects with no total or count badge', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer({
+      state: 'read-failed',
+      generatedAt: null,
+      releaseEnabled: false,
+      blockersComplete: false,
+      failedProjects: ['Example App', 'Example Site'],
+      tickets: null,
+      total: null,
+    }),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const column = releaseColumnIn(panel.dom.content)
+  assert.match(column.textContent, /The unreleased tickets could not be read/)
+  assert.match(column.textContent, /Example App, Example Site/)
+  assert.doesNotMatch(column.textContent, /0 unreleased/)
+  assert.equal(elements(column).some((node) => hasClass(node, 'count-badge')), false)
+  assert.equal(elements(column).some((node) => hasClass(node, 'release-count')), false)
+  assert.equal(elements(column).some((node) => hasClass(node, 'release-card')), false)
+})
+
+test('switch off lists tickets without buttons or drag handles and says the switch is off', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer({ releaseEnabled: false })),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const column = releaseColumnIn(panel.dom.content)
+  assert.match(column.textContent, /Releasing from the dashboard is off/)
+  const card = releaseCardIn(column, 'ZZ-201')
+  assert.ok(card)
+  assert.equal(elements(card).some((node) => hasClass(node, 'card-move-handle')), false)
+  assert.equal(
+    elements(card).some((node) => node._listeners && node._listeners.has('pointerdown')),
+    false,
+  )
+})
+
+test('needs-human cards show questions or the Linear note with no button or handle, and hostile text stays plain', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const hostile = '<img src=x onerror=alert(1)> <script>alert(1)</script>'
+  const tickets = [
+    releaseTicket({
+      key: 'ZZ-201',
+      title: hostile,
+      needsHuman: true,
+      releasable: false,
+      questions: ['Should this start now?', hostile],
+      questionsOmitted: 2,
+    }),
+    releaseTicket({
+      key: 'ZZ-202',
+      title: 'A'.repeat(200),
+      needsHuman: true,
+      releasable: false,
+      questions: [],
+      questionsNote: true,
+    }),
+  ]
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer({ tickets })),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const first = releaseCardIn(panel.dom.content, 'ZZ-201')
+  assert.ok(first)
+  assert.match(first.textContent, /Should this start now\?/)
+  assert.match(first.textContent, /and 2 more/)
+  assert.match(first.textContent, /<img src=x onerror=alert\(1\)>/)
+  assert.equal(elements(first).some((node) => node.tagName === 'IMG' || node.tagName === 'SCRIPT'), false)
+  assert.equal(elements(first).some((node) => hasClass(node, 'card-move-handle')), false)
+  const second = releaseCardIn(panel.dom.content, 'ZZ-202')
+  assert.ok(second)
+  assert.match(second.textContent, /Read the ticket in Linear\./)
+  assert.equal(elements(second).some((node) => hasClass(node, 'card-move-handle')), false)
+  assert.match(second.textContent, new RegExp('A'.repeat(200)))
+  assert.doesNotMatch(second.textContent, new RegExp('A'.repeat(201)))
+  assert.equal(elements(second).find((node) => hasClass(node, 'title')).textContent, 'A'.repeat(200))
+})
+
+test('Release opens Are you sure, waits one second, sends one run on a double press and removes the card with the result', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const listAnswer = releaseListAnswer({
+    tickets: [releaseTicket()],
+  })
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    now: () => nowValue,
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(listAnswer)
+      return {
+        list: { reading: true, answer: listAnswer },
+        run: {
+          running: false,
+          runId: 'release-1',
+          issue: 'ZZ-201',
+          answer: {
+            state: 'released',
+            ticket: 'ZZ-201',
+            remainingExcludedLabels: ['security'],
+          },
+        },
+      }
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const card = releaseCardIn(panel.dom.content, 'ZZ-201')
+  assert.ok(card)
+  const handle = elements(card).find((node) => hasClass(node, 'card-move-handle'))
+  assert.ok(handle)
+  assert.equal(handle.textContent, 'Release')
+  assert.equal(handle.getAttribute('aria-label'), 'Release ZZ-201')
+  assert.equal(handle.getAttribute('data-focus-id'), 'card-move|ZZ-201|release')
+
+  handle.click()
+  await flush(2)
+  let confirm = releaseConfirmIn(panel.dom.content)
+  assert.ok(confirm)
+  assert.match(confirm.textContent, /Are you sure\?/)
+  assert.match(confirm.textContent, /ZZ-201, An invented unreleased ticket/)
+  assert.match(confirm.textContent, /Paid work on this ticket will start as soon as the factory has a free place\./)
+  const heading = focusNodeIn(panel.dom.content, 'release-confirm-heading|ZZ-201')
+  assert.ok(heading)
+  assert.equal(panel.dom.document.activeElement, heading)
+  let confirmButton = focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201')
+  assert.ok(confirmButton)
+  assert.equal(confirmButton.disabled, true)
+  confirmButton.click()
+  await flush(2)
+  assert.equal(panel.releaseRunRequests.length, 0, 'a click before one second sends nothing')
+
+  const cancelButton = focusNodeIn(panel.dom.content, 'release-confirm-cancel|ZZ-201')
+  cancelButton.click()
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0, 'Cancel sends nothing')
+  assert.equal(
+    panel.dom.document.activeElement.getAttribute('data-focus-id'),
+    'card-move|ZZ-201|release',
+  )
+
+  const reopened = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  reopened.click()
+  await flush(2)
+  const escapeHeading = focusNodeIn(panel.dom.content, 'release-confirm-heading|ZZ-201')
+  passEventThroughNodeThenWindow(escapeHeading, panel.windowListeners, {
+    type: 'keydown',
+    key: 'Escape',
+  })
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0, 'Escape sends nothing')
+  assert.equal(
+    panel.dom.document.activeElement.getAttribute('data-focus-id'),
+    'card-move|ZZ-201|release',
+  )
+
+  const third = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  third.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  confirmButton = focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201')
+  assert.equal(confirmButton.disabled, false)
+  confirmButton.click()
+  confirmButton.click()
+  await flush(5)
+  assert.equal(panel.releaseRunRequests.length, 1, 'a double press sends one request')
+  assert.deepEqual(panel.releaseRunRequests[0].args, { issue: 'ZZ-201' })
+  assert.equal(panel.releaseRunRequests[0].options.timeoutMs, 15000)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(panel.releaseReadRequests.length, 2)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(
+    resultNode.textContent,
+    'ZZ-201 was released. It appears in Planning once the factory takes it. The factory will not take it while it has these labels: security.',
+  )
+  assert.equal(resultNode.getAttribute('role'), 'status')
+  assert.equal(panel.dom.document.activeElement, resultNode)
+  assert.equal(releaseCardIn(panel.dom.content, 'ZZ-201'), null, 'the card leaves at once')
+  assert.equal(panel.releaseListRequests.length, 2, 'a new list read starts after the release answer')
+  assert.equal(panel.releaseListRequests[1].args, null)
+})
+
+test('a refused run shows its fixed result wording and keeps the card', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    now: () => nowValue,
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+    releaseRun: { state: 'busy' },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  const confirmButton = focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201')
+  confirmButton.click()
+  await flush(5)
+  assert.equal(panel.releaseRunRequests.length, 1)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(resultNode.textContent, 'Another release is running. This one was not started.')
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'))
+})
+
+test('a ticket changed while confirming closes the confirmation with a fixed message and sends nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return releaseInputAnswer(
+        releaseListAnswer({
+          tickets: [releaseTicket({ state: 'In Progress' })],
+        }),
+      )
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  panel.dom.refresh.click()
+  await flush(3)
+  t.mock.timers.tick(2000)
+  await flush(5)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(
+    resultNode.textContent,
+    'This ticket changed. Look at it again before you release it.',
+  )
+  assert.equal(panel.dom.document.activeElement, resultNode)
+})
+
+test('changing a filter, folding the column, opening Settings or Approve several closes the confirmation without sending', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const tickets = [
+    releaseTicket({ key: 'ZZ-201' }),
+    releaseTicket({ key: 'ZZ-202', title: 'Another invented ticket' }),
+  ]
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer({ tickets })),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  function open(key) {
+    const card = releaseCardIn(panel.dom.content, key)
+    elements(card).find((node) => hasClass(node, 'card-move-handle')).click()
+  }
+  open('ZZ-201')
+  await flush(2)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  const projectSelect = releaseSelectIn(panel.dom.content, 'release-project-filter')
+  projectSelect.value = releaseKit.releaseOptionValue('Example App')
+  projectSelect.dispatchEvent('change')
+  await flush(2)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+
+  open('ZZ-201')
+  await flush(2)
+  const fold = elements(releaseColumnIn(panel.dom.content)).find((node) =>
+    hasClass(node, 'column-fold'),
+  )
+  fold.click()
+  await flush(2)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  const column = releaseColumnIn(panel.dom.content)
+  assert.equal(elements(column).find((node) => hasClass(node, 'column-fold')).getAttribute('aria-expanded'), 'false')
+  elements(column).find((node) => hasClass(node, 'column-fold')).click()
+  await flush(2)
+
+  open('ZZ-201')
+  await flush(2)
+  panel.dom.openSettings.click()
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+})
+
+test('two filters can empty the visible rows while the total stays real and chosen values reset when they leave', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let readCalls = 0
+  const tickets = [
+    releaseTicket({ key: 'ZZ-201', project: 'Example App', state: 'Todo' }),
+    releaseTicket({ key: 'ZZ-202', project: 'Example Site', state: 'Backlog' }),
+  ]
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer({ tickets }))
+      return releaseInputAnswer(
+        releaseListAnswer({
+          tickets: [releaseTicket({ key: 'ZZ-201', project: 'Example App', state: 'Todo' })],
+        }),
+      )
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const stateSelect = releaseSelectIn(panel.dom.content, 'release-state-filter')
+  stateSelect.value = releaseKit.releaseOptionValue('Backlog')
+  stateSelect.dispatchEvent('change')
+  await flush(2)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-202'))
+  panel.dom.refresh.click()
+  await flush(3)
+  t.mock.timers.tick(2000)
+  await flush(5)
+  const resetState = releaseSelectIn(panel.dom.content, 'release-state-filter')
+  assert.equal(resetState.value, '', 'a filter value that leaves the list resets to all')
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'))
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /1 unreleased ticket/)
+})
+
+test('the narrow list section keeps its button and never adds drag listeners', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const snapshot = releaseSnapshot({ claims: [] })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'panel',
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const details = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'unreleased',
+  )
+  assert.ok(details)
+  assert.equal(details.open, false)
+  const card = releaseCardIn(details, 'ZZ-201')
+  assert.ok(card)
+  const handle = elements(card).find((node) => hasClass(node, 'card-move-handle'))
+  assert.ok(handle)
+  assert.equal(handle._listeners.has('pointerdown'), false)
+  assert.equal(handle._listeners.has('click'), true)
+})
+
+test('three failed release polls stop polling and show the failed list aloud', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: [new Error('no one'), new Error('no one'), new Error('no one')],
+  })
+  await flush()
+  for (let index = 0; index < 3; index += 1) {
+    t.mock.timers.tick(2000)
+    await flush(4)
+  }
+  assert.equal(panel.releaseReadRequests.length, 3)
+  const column = releaseColumnIn(panel.dom.content)
+  assert.match(column.textContent, /The unreleased tickets could not be read/)
+  assert.equal(elements(column).some((node) => hasClass(node, 'release-card')), false)
+  t.mock.timers.tick(2000)
+  await flush(4)
+  assert.equal(panel.releaseReadRequests.length, 3, 'polling stops after three failures')
+})
+
+test('a running release whose polls fail three times shows the unknown result and does not retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    now: () => nowValue,
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return Promise.reject(new Error('unreachable'))
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201').click()
+  await flush(4)
+  assert.equal(panel.releaseRunRequests.length, 1)
+  for (let index = 0; index < 3; index += 1) {
+    t.mock.timers.tick(2000)
+    await flush(4)
+  }
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(
+    resultNode.textContent,
+    'The result is not known. Refresh to check. Releasing it again is safe.',
+  )
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 1, 'nothing is retried')
+  const readsAfter = panel.releaseReadRequests.length
+  t.mock.timers.tick(4000)
+  await flush(4)
+  assert.equal(panel.releaseReadRequests.length, readsAfter)
+})
+
+test('dropping a release card on Planning opens the confirmation; Cancel, Escape and a wrong target send nothing and the card returns', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    appendScript: BOARD_TEST_SCRIPT,
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  function handle() {
+    return elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+      hasClass(node, 'card-move-handle'),
+    )
+  }
+  const first = handle()
+  assert.equal(first.getAttribute('aria-label'), 'Release ZZ-201')
+  panel.window.__boardTest.setDrop('planning')
+  dragPointerTo(first, { clientX: 10, clientY: 10 }, { clientX: 24, clientY: 14 }, { clientX: 24, clientY: 14 })
+  await flush(4)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  assert.equal(panel.releaseRunRequests.length, 0, 'the drop alone sends nothing')
+  const confirm = releaseConfirmIn(panel.dom.content)
+  assert.ok(confirm)
+  assert.match(confirm.textContent, /Are you sure\?/)
+  assert.equal(panel.dom.document.activeElement, focusNodeIn(panel.dom.content, 'release-confirm-heading|ZZ-201'))
+  const cancel = focusNodeIn(panel.dom.content, 'release-confirm-cancel|ZZ-201')
+  cancel.click()
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  assert.ok(releaseCardIn(releaseColumnIn(panel.dom.content), 'ZZ-201'), 'the card is back in place')
+
+  panel.window.__boardTest.setDrop('building')
+  dragPointerTo(handle(), { clientX: 10, clientY: 10 }, { clientX: 24, clientY: 14 }, { clientX: 24, clientY: 14 })
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  assert.ok(releaseCardIn(releaseColumnIn(panel.dom.content), 'ZZ-201'))
+
+  panel.window.__boardTest.setDrop('planning')
+  const escaping = handle()
+  escaping.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  escaping.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  passEventThroughNodeThenWindow(escaping, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  escaping.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+
+  dragPointerTo(handle(), { clientX: 10, clientY: 10 }, { clientX: 24, clientY: 14 }, { clientX: 24, clientY: 14 })
+  await flush(4)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  const heading = focusNodeIn(panel.dom.content, 'release-confirm-heading|ZZ-201')
+  passEventThroughNodeThenWindow(heading, panel.windowListeners, { type: 'keydown', key: 'Escape' })
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  assert.ok(releaseCardIn(releaseColumnIn(panel.dom.content), 'ZZ-201'))
+})
+
+test('a release card that changes during a drag is refused and nothing is sent', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    appendScript: BOARD_TEST_SCRIPT,
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return releaseInputAnswer(
+        releaseListAnswer({ tickets: [releaseTicket({ title: 'A changed title' })] }),
+      )
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  panel.dom.refresh.click()
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  panel.window.__boardTest.setDrop('planning')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  assert.ok(panel.window.__boardTest.getDrag())
+  t.mock.timers.tick(2000)
+  await flush(5)
+  assert.equal(panel.window.__boardTest.getDrag(), null)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(resultNode.textContent, 'This ticket changed. Look at it again before you release it.')
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.equal(panel.releaseRunRequests.length, 0)
+})
+
+test('a key present in Unreleased and Needs you lifts the card from the drag source column', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const snapshot = releaseSnapshot({
+    claims: [
+      claim({
+        issue: 'ZZ-201',
+        title: 'Same key claim',
+        stage: 'awaiting-approval',
+        status: 'needs-you-approve-merge',
+        needsOwner: true,
+        ownerAction: 'Approve the merge',
+      }),
+    ],
+  })
+  const panel = await startPanel({
+    payload: okPayload(snapshot),
+    surface: 'editor',
+    appendScript: BOARD_TEST_SCRIPT,
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const unreleasedCard = releaseCardIn(panel.dom.content, 'ZZ-201')
+  const needsCard = cardByKey(boardColumnByKey(panel.dom.content, 'needs-you'), 'ZZ-201')
+  assert.ok(unreleasedCard)
+  assert.ok(needsCard)
+  const handle = elements(unreleasedCard).find((node) => hasClass(node, 'card-move-handle'))
+  panel.window.__boardTest.setDrop('planning')
+  handle.dispatchEvent('pointerdown', pointerEvent('pointerdown', { clientX: 10, clientY: 10 }))
+  handle.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
+  await flush(2)
+  assert.equal(hasClass(releaseCardIn(panel.dom.content, 'ZZ-201'), 'card-dragging'), true)
+  assert.equal(hasClass(cardByKey(boardColumnByKey(panel.dom.content, 'needs-you'), 'ZZ-201'), 'card-dragging'), false)
+  const planning = boardColumnByKey(panel.dom.content, 'planning')
+  assert.equal(hasClass(planning, 'board-column-drop-ready'), true)
+  assert.match(planning.textContent, /Drop here to release/)
+  handle.dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 24, clientY: 14 }))
+  await flush(3)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  assert.equal(panel.releaseRunRequests.length, 0)
+})
+
+test('demo release states show invented tickets, confirmations, drag, the narrow open section and the unsupported line', async () => {
+  const board = async (state) =>
+    startPanel({
+      noOrca: true,
+      location: { protocol: 'https:', search: '?demo=1&surface=editor&state=' + state },
+    })
+  const unreleased = await board('unreleased')
+  const column = releaseColumnIn(unreleased.dom.content)
+  assert.ok(column)
+  assert.deepEqual(
+    ['ZZ-201', 'ZZ-202', 'ZZ-203', 'ZZ-204'].filter((key) => releaseCardIn(column, key)),
+    ['ZZ-201', 'ZZ-202', 'ZZ-203'],
+  )
+  assert.match(column.textContent, /4 unreleased tickets/)
+  assert.match(column.textContent, /1 hidden by filters/)
+  assert.equal(releaseSelectIn(column, 'release-project-filter').value, releaseKit.releaseOptionValue('Example App'))
+  const humanCard = releaseCardIn(column, 'ZZ-203')
+  assert.match(humanCard.textContent, /Should the sample name stay Example App\?/)
+  assert.equal(elements(humanCard).some((node) => hasClass(node, 'card-move-handle')), false)
+  assert.equal(elements(releaseCardIn(column, 'ZZ-202')).some((node) => hasClass(node, 'card-move-handle')), true)
+
+  const confirmPanel = await board('release-confirm')
+  const confirm = releaseConfirmIn(confirmPanel.dom.content)
+  assert.ok(confirm)
+  assert.match(confirm.textContent, /ZZ-201, Prepare the launch notes/)
+  assert.match(confirm.textContent, /Paid work on this ticket will start as soon as the factory has a free place\./)
+
+  const blocked = await board('release-confirm-blocked')
+  const blockedConfirm = releaseConfirmIn(blocked.dom.content)
+  assert.ok(blockedConfirm)
+  assert.match(blockedConfirm.textContent, /ZZ-202, Update the welcome card/)
+  assert.match(blockedConfirm.textContent, /Paid work on this ticket will start once ZZ-210 is done\./)
+
+  const drag = await board('release-drag')
+  const planning = boardColumnByKey(drag.dom.content, 'planning')
+  assert.equal(hasClass(planning, 'board-column-drop-ready'), true)
+  assert.match(planning.textContent, /Drop here to release/)
+  assert.equal(hasClass(releaseCardIn(drag.dom.content, 'ZZ-201'), 'card-dragging'), true)
+
+  const unsupported = await board('release-unsupported')
+  const unsupportedColumn = releaseColumnIn(unsupported.dom.content)
+  assert.match(unsupportedColumn.textContent, /Update the factory to use this/)
+  assert.equal(elements(unsupportedColumn).some((node) => hasClass(node, 'release-card')), false)
+  assert.equal(elements(unsupportedColumn).some((node) => hasClass(node, 'count-badge')), false)
+
+  const narrow = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&width=320&state=unreleased' },
+  })
+  const details = elements(narrow.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'unreleased',
+  )
+  assert.ok(details)
+  assert.equal(details.open, true)
+  const narrowCard = releaseCardIn(details, 'ZZ-201')
+  assert.ok(narrowCard)
+  const narrowHandle = elements(narrowCard).find((node) => hasClass(node, 'card-move-handle'))
+  assert.equal(narrowHandle._listeners.has('pointerdown'), false)
+  assert.equal(narrowHandle._listeners.has('click'), true)
+})
+
+test('demo mode Confirm shows Sample data and sends no worker request', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  const panel = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&state=release-confirm' },
+    now: () => nowValue,
+  })
+  await flush(3)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  const confirmButton = focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201')
+  assert.ok(confirmButton)
+  assert.equal(confirmButton.disabled, false)
+  confirmButton.click()
+  await flush(3)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(resultNode.textContent, 'Sample data (demo mode)')
+  assert.equal(panel.releaseRunRequests.length, 0)
+})
+
+test('a page opened during a release shows it running and then its result, and a finished release from before the page opened is not shown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  const running = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: () => {
+      calls += 1
+      if (calls === 1) {
+        return {
+          list: { reading: true, answer: releaseListAnswer() },
+          run: { running: true, runId: 'release-old', issue: 'ZZ-201', answer: null },
+        }
+      }
+      return {
+        list: { reading: true, answer: releaseListAnswer() },
+        run: {
+          running: false,
+          runId: 'release-old',
+          issue: 'ZZ-201',
+          answer: { state: 'partly-released', ticket: 'ZZ-201' },
+        },
+      }
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  assert.match(releaseColumnIn(running.dom.content).textContent, /Releasing ZZ-201\.\.\./)
+  assert.equal(running.releaseRunRequests.length, 0, 'opening the page sends no release')
+  assert.equal(elements(running.dom.content).some((node) => hasClass(node, 'release-result')), false)
+  t.mock.timers.tick(2000)
+  await flush(5)
+  const resultNode = elements(running.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(resultNode.textContent, 'Only some steps worked. Releasing it again is safe.')
+  assert.ok(releaseCardIn(running.dom.content, 'ZZ-201'))
+
+  const finished = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: {
+      list: { reading: false, answer: releaseListAnswer() },
+      run: {
+        running: false,
+        runId: 'release-old',
+        issue: 'ZZ-201',
+        answer: { state: 'released', ticket: 'ZZ-201' },
+      },
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  assert.equal(elements(finished.dom.content).some((node) => hasClass(node, 'release-result')), false)
+  assert.ok(releaseCardIn(finished.dom.content, 'ZZ-201'))
+  assert.equal(finished.releaseRunRequests.length, 0)
 })
