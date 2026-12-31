@@ -10153,7 +10153,7 @@
           }
         }
 
-        function releaseShowResult(answer, key) {
+        function releaseShowResult(answer, key, options) {
           releaseClearConfirmTimer()
           releaseConfirm = null
           releaseConfirmReadyAt = 0
@@ -10178,7 +10178,9 @@
           pendingFocus = 'release-result'
           pendingFocusInfo = null
           announceSession(text)
-          if (!releaseUiIsDemo()) releaseStartList()
+          var startRead = !options || options.startRead !== false
+          if (!releaseUiIsDemo() && startRead) releaseStartList()
+          releaseSyncPoll()
           if (currentSnapshot !== null && !renderingSnapshot) renderCurrentSnapshot()
         }
 
@@ -10285,28 +10287,35 @@
             changed = true
           }
           var run = approveIsObject(result.run) ? result.run : null
-          if (run) {
-            if (run.running === true) {
-              if (releaseTrackedRunId === null && isText(run.runId)) {
-                releaseTrackedRunId = run.runId
-                releaseTrackedIssue = isText(run.issue) ? run.issue : null
-                releaseRunActive = true
-                releaseSendingKey = null
-                changed = true
-              } else if (run.runId === releaseTrackedRunId) {
-                if (!releaseRunActive) {
-                  releaseRunActive = true
-                  changed = true
-                }
-              }
-            } else if (
-              run.runId === releaseTrackedRunId &&
-              approveIsObject(run.answer) &&
-              run.running !== true
-            ) {
-              releaseShowResult(run.answer, releaseTrackedIssue || run.issue)
+          if (releaseTrackedRunId !== null) {
+            if (!run || run.runId !== releaseTrackedRunId) {
+              releaseShowResult({ state: 'lost-run' }, releaseTrackedIssue, {
+                startRead: false,
+              })
               return
             }
+            if (run.running === true) {
+              if (!releaseRunActive) {
+                releaseRunActive = true
+                changed = true
+              }
+            } else if (approveIsObject(run.answer)) {
+              releaseShowResult(run.answer, releaseTrackedIssue || run.issue, {
+                startRead: false,
+              })
+              return
+            } else {
+              releaseShowResult({ state: 'lost-run' }, releaseTrackedIssue, {
+                startRead: false,
+              })
+              return
+            }
+          } else if (run && run.running === true && isText(run.runId)) {
+            releaseTrackedRunId = run.runId
+            releaseTrackedIssue = isText(run.issue) ? run.issue : null
+            releaseRunActive = true
+            releaseSendingKey = null
+            changed = true
           }
           var signature = JSON.stringify({
             list: nextAnswer,

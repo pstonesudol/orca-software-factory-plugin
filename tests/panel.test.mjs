@@ -24632,8 +24632,11 @@ test('Release opens Are you sure, waits one second, sends one run on a double pr
   assert.equal(resultNode.getAttribute('role'), 'status')
   assert.equal(panel.dom.document.activeElement, resultNode)
   assert.equal(releaseCardIn(panel.dom.content, 'ZZ-201'), null, 'the card leaves at once')
-  assert.equal(panel.releaseListRequests.length, 2, 'a new list read starts after the release answer')
-  assert.equal(panel.releaseListRequests[1].args, null)
+  assert.equal(
+    panel.releaseListRequests.length,
+    1,
+    'the worker reads the list once after the release answer and the page does not start a second read',
+  )
 })
 
 test('a refused run shows its fixed result wording and keeps the card', async (t) => {
@@ -24883,6 +24886,99 @@ test('a running release whose polls fail three times shows the unknown result an
   t.mock.timers.tick(4000)
   await flush(4)
   assert.equal(panel.releaseReadRequests.length, readsAfter)
+})
+
+test('a release whose tracked run is gone from the worker shows the unknown result, closes the confirmation and stops polling', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    now: () => nowValue,
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return { list: { reading: false, answer: releaseListAnswer() }, run: null }
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201').click()
+  await flush(4)
+  assert.equal(panel.releaseRunRequests.length, 1)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  t.mock.timers.tick(2000)
+  await flush(6)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(
+    resultNode.textContent,
+    'The result is not known. Refresh to check. Releasing it again is safe.',
+  )
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  assert.doesNotMatch(releaseColumnIn(panel.dom.content).textContent, /Releasing ZZ-201/)
+  const readsAfter = panel.releaseReadRequests.length
+  t.mock.timers.tick(60000)
+  await flush(4)
+  assert.equal(panel.releaseReadRequests.length, readsAfter, 'polling stops once the run is lost')
+  assert.equal(panel.releaseRunRequests.length, 1, 'nothing is retried')
+})
+
+test('a release whose read returns another run id shows the unknown result, closes the confirmation and stops polling', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    now: () => nowValue,
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      return {
+        list: { reading: false, answer: releaseListAnswer() },
+        run: { running: true, runId: 'release-other', issue: 'ZZ-999', answer: null },
+      }
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201').click()
+  await flush(4)
+  assert.equal(panel.releaseRunRequests.length, 1)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(
+    resultNode.textContent,
+    'The result is not known. Refresh to check. Releasing it again is safe.',
+  )
+  assert.equal(releaseConfirmIn(panel.dom.content), null)
+  const readsAfter = panel.releaseReadRequests.length
+  t.mock.timers.tick(60000)
+  await flush(4)
+  assert.equal(panel.releaseReadRequests.length, readsAfter, 'polling stops once the run id differs')
+  assert.equal(panel.releaseRunRequests.length, 1, 'nothing is retried')
 })
 
 test('dropping a release card on Planning opens the confirmation; Cancel, Escape and a wrong target send nothing and the card returns', async (t) => {
