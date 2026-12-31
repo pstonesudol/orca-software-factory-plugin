@@ -10,8 +10,8 @@ const fixture = JSON.parse(
 )
 
 const PLUGIN_TONES = {
-  light: { ok: '#166534', warn: '#854d0e' },
-  dark: { ok: '#86efac', warn: '#fbbf24' },
+  light: { ok: '#166534', warn: '#854d0e', green: '#15803d' },
+  dark: { ok: '#86efac', warn: '#fbbf24', green: '#22c55e' },
 }
 
 function relativeLuminance(hex) {
@@ -62,12 +62,12 @@ function declarations(block) {
   return result
 }
 
-test('every --sf-* definition reads an --orca- token with a fallback except the two plugin tones', () => {
+test('every --sf-* definition reads an --orca- token with a fallback except the three plugin tones', () => {
   const light = declarations(tokenBlock(styleSource, ':root'))
   const dark = declarations(tokenBlock(styleSource, 'html.dark'))
   const sfLight = Object.keys(light).filter((name) => name.startsWith('--sf-'))
   const sfDark = Object.keys(dark).filter((name) => name.startsWith('--sf-'))
-  assert.ok(sfLight.length >= 15)
+  assert.ok(sfLight.length >= 20)
   assert.deepEqual(sfDark.sort(), sfLight.sort())
   for (const [themeName, tokens] of [
     ['light', light],
@@ -75,13 +75,13 @@ test('every --sf-* definition reads an --orca- token with a fallback except the 
   ]) {
     for (const name of sfLight) {
       const value = tokens[name]
-      if (name === '--sf-ok' || name === '--sf-warn') {
+      if (name === '--sf-ok' || name === '--sf-warn' || name === '--sf-green') {
         assert.equal(value, PLUGIN_TONES[themeName][name.slice(5)], `${name} is the plugin tone`)
         continue
       }
       assert.match(
         value,
-        /^var\(--orca-[a-z-]+,\s*.+\)$/,
+        /^var\(--orca-[a-z0-9-]+,\s*.+\)$/,
         `${themeName} ${name} reads an --orca- token with a fallback`,
       )
     }
@@ -134,7 +134,7 @@ test('every text and background pair the page uses reaches 4.5 to 1 in all four 
     function resolved(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return tokens[match[1]] || match[2]
     }
@@ -258,7 +258,7 @@ test('focus outlines and card hover borders reach at least 3 to 1 against all fo
     function hexFor(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return theme.tokens[match[1]] || match[2]
     }
@@ -947,7 +947,7 @@ test('contrast pairs derived from the page styles cover muted text on card, hove
     function hexFor(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return theme.tokens[match[1]] || match[2]
     }
@@ -1006,7 +1006,7 @@ test('a stale card differs from a fresh one in rest, hover and selected states i
     function hexFor(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return theme.tokens[match[1]] || match[2]
     }
@@ -1187,7 +1187,7 @@ test('places segments reach 3 to 1 against each other and the needs you border u
     function hexFor(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return theme.tokens[match[1]] || match[2]
     }
@@ -1233,8 +1233,10 @@ test('rules outside the theme token blocks use no fixed colour, font or corner s
       }
       if (property === 'border-radius') {
         assert.ok(
-          value === '0' || value === 'var(--sf-radius)',
-          `${rule.selector} border-radius is 0 or --sf-radius, got ${value}`,
+          value === '0' ||
+            value === 'var(--sf-radius)' ||
+            /^calc\(var\(--sf-radius\)[^;]*\)$/.test(value),
+          `${rule.selector} border-radius is 0, --sf-radius or a calc based on --sf-radius, got ${value}`,
         )
       }
     }
@@ -1258,13 +1260,29 @@ test('the interactive board states use theme tokens and reach the contrast rules
   assert.match(handle, /border:\s*1px solid var\(--sf-border\)/)
   assert.match(handle, /border-radius:\s*var\(--sf-radius\)/)
   assert.match(tokenBlock(styleSource, '.card-move-handle:hover {'), /background:\s*var\(--sf-hover\)/)
-  assert.match(tokenBlock(styleSource, '.card-progress-segment {'), /background:\s*var\(--sf-border\)/)
-  assert.match(tokenBlock(styleSource, '.card-progress-segment-done {'), /background:\s*var\(--sf-text\)/)
+  const runningCard = tokenBlock(styleSource, '.card.card-running {')
+  assert.match(runningCard, /background:\s*color-mix\(in srgb,\s*var\(--sf-card-color\) 8%,\s*var\(--sf-bg\)\)/)
+  assert.match(
+    runningCard,
+    /border-color:\s*color-mix\(in srgb,\s*var\(--sf-card-color\) 65%,\s*var\(--sf-border\)\)/,
+  )
+  assert.match(runningCard, /--sf-card-muted:\s*var\(--sf-card-text\)/)
+  assert.match(tokenBlock(styleSource, '.card-running-bar {'), /background:\s*var\(--sf-border\)/)
+  assert.match(tokenBlock(styleSource, '.card-running-fill {'), /var\(--sf-card-color\)/)
+  assert.match(tokenBlock(styleSource, '.card-worker {'), /background:\s*var\(--sf-card-color\)/)
+  assert.match(tokenBlock(styleSource, '.card-worker::after {'), /background:\s*var\(--sf-bg\)/)
+  assert.match(tokenBlock(styleSource, '.role-dot {'), /background:\s*var\(--sf-card-color/)
   const progressWords = styleSource.match(
     /(?:^|\n)\s*\.card-progress-words\s*\{([^}]*)\}/s,
   )
   assert.ok(progressWords, 'the card progress words rule is present')
   assert.match(progressWords[1], /color:\s*var\(--sf-card-muted\)/)
+  assert.match(tokenBlock(styleSource, '.card-color-a {'), /--sf-card-color:\s*var\(--sf-chart-a\)/)
+  assert.match(tokenBlock(styleSource, '.card-color-b {'), /--sf-card-color:\s*var\(--sf-chart-b\)/)
+  assert.match(tokenBlock(styleSource, '.card-color-c {'), /--sf-card-color:\s*var\(--sf-chart-c\)/)
+  assert.match(tokenBlock(styleSource, '.column-dot-working {'), /background:\s*var\(--sf-chart-a\)/)
+  assert.match(tokenBlock(styleSource, '.column-dot-ready {'), /background:\s*var\(--sf-chart-d\)/)
+  assert.match(tokenBlock(styleSource, '.column-dot-merging {'), /background:\s*var\(--sf-green\)/)
 
   for (const theme of fixture.themes) {
     const dark = theme.name.endsWith('dark')
@@ -1273,7 +1291,7 @@ test('the interactive board states use theme tokens and reach the contrast rules
     function hexFor(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return theme.tokens[match[1]] || match[2]
     }
@@ -1290,13 +1308,63 @@ test('the interactive board states use theme tokens and reach the contrast rules
       ['move failure words on a card', hexFor('--sf-warn'), hexFor('--sf-card'), 4.5],
       ['progress words on a card', hexFor('--sf-card-muted'), hexFor('--sf-card'), 4.5],
       ['progress words on hover', hexFor('--sf-hover-text'), hexFor('--sf-hover'), 4.5],
-      ['progress segments', hexFor('--sf-text'), hexFor('--sf-border'), 3],
     ]
     for (const [label, foreground, background, minimum] of pairs) {
       const ratio = contrastRatio(foreground, background)
       assert.ok(
         ratio >= minimum,
         `${theme.name} ${label} (${foreground} on ${background}) is ${ratio.toFixed(2)} to 1`,
+      )
+    }
+  }
+})
+
+test('each card color and the running card tint keep text and accents readable in all four themes', () => {
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    const bg = hexFor('--sf-bg')
+    const cardText = hexFor('--sf-card-text')
+    const warn = hexFor('--sf-warn')
+    const danger = hexFor('--sf-danger')
+    const ok = hexFor('--sf-ok')
+    for (const name of ['--sf-chart-a', '--sf-chart-b', '--sf-chart-c']) {
+      const accent = hexFor(name)
+      const tint = mixHex(accent, bg, 0.08)
+      for (const [label, foreground] of [
+        ['card text on the tint', cardText],
+        ['warning words on the tint', warn],
+        ['danger words on the tint', danger],
+        ['success words on the tint', ok],
+      ]) {
+        const ratio = contrastRatio(foreground, tint)
+        assert.ok(
+          ratio >= 4.5,
+          `${theme.name} ${name} ${label} (${foreground} on ${tint}) is ${ratio.toFixed(2)} to 1`,
+        )
+      }
+      for (const [label, background] of [
+        ['on the page', bg],
+        ['on its tint', tint],
+      ]) {
+        const ratio = contrastRatio(accent, background)
+        assert.ok(
+          ratio >= 3,
+          `${theme.name} ${name} accent ${label} (${accent} on ${background}) is ${ratio.toFixed(2)} to 1`,
+        )
+      }
+      const eyes = contrastRatio(bg, accent)
+      assert.ok(
+        eyes >= 3,
+        `${theme.name} ${name} worker eyes (${bg} on ${accent}) are ${eyes.toFixed(2)} to 1`,
       )
     }
   }
@@ -1325,8 +1393,15 @@ test('all board movement sits inside prefers-reduced-motion no-preference', () =
   assert.doesNotMatch(still, /@keyframes|animation\s*:|transform\s*:|transition\s*:/)
   assert.match(motion, /@keyframes card-glide-in/)
   assert.match(motion, /\.card-moved\s*\{[^}]*animation:/s)
-  assert.match(motion, /\.card:hover\s*\{[^}]*transform:/s)
-  assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transform:/s)
+  assert.match(motion, /\.card:hover\s*\{[^}]*transform:\s*translateY\(-1px\)/s)
+  assert.match(motion, /\.board \.card:hover\s*\{[^}]*transform:\s*translateY\(-2px\) rotate\(-0\.6deg\)/s)
+  assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transform:[^}]*rotate\(2deg\)/s)
+  assert.match(motion, /\.card\.card-dragging\s*\{[^}]*transition:\s*none/s)
+  assert.match(motion, /(?:^|\n)\s*\.card\s*\{[^}]*transition:/s)
+  assert.match(motion, /@keyframes card-bar-sheen/)
+  assert.match(motion, /\.card-running-fill\s*\{[^}]*animation:/s)
+  assert.match(motion, /@keyframes card-worker-bob/)
+  assert.match(motion, /\.card-worker\s*\{[^}]*animation:/s)
   assert.match(motion, /@keyframes ticket-panel-slide-in/)
 })
 
@@ -1338,7 +1413,7 @@ test('the release column text and background pairs reach 4.5 to 1 in all four th
     function hexFor(name) {
       const value = sf[name]
       if (value.startsWith('#')) return value
-      const match = value.match(/^var\((--orca-[a-z-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
       assert.ok(match, `${theme.name} resolves ${name}`)
       return theme.tokens[match[1]] || match[2]
     }
