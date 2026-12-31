@@ -24981,6 +24981,113 @@ test('a release whose read returns another run id shows the unknown result, clos
   assert.equal(panel.releaseRunRequests.length, 1, 'nothing is retried')
 })
 
+test('a lost run with an empty list answer starts one fresh list read, keeps reading and shows the list', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let nowValue = Date.parse('2026-02-01T12:00:00Z')
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    now: () => nowValue,
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return releaseInputAnswer(releaseListAnswer())
+      if (readCalls === 2) return { list: { reading: false, answer: null }, run: null }
+      if (readCalls === 3) return { list: { reading: true, answer: null }, run: null }
+      return releaseInputAnswer(releaseListAnswer())
+    },
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  const handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  handle.click()
+  await flush(2)
+  nowValue += 1000
+  t.mock.timers.tick(1000)
+  await flush(2)
+  focusNodeIn(panel.dom.content, 'release-confirm-button|ZZ-201').click()
+  await flush(4)
+  assert.equal(panel.releaseRunRequests.length, 1)
+  assert.equal(panel.releaseListRequests.length, 1)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 2, 'exactly one fresh list read starts')
+  const resultNode = elements(panel.dom.content).find((node) => hasClass(node, 'release-result'))
+  assert.ok(resultNode)
+  assert.equal(
+    resultNode.textContent,
+    'The result is not known. Refresh to check. Releasing it again is safe.',
+  )
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /Reading the unreleased tickets/)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /Reading the unreleased tickets/)
+  assert.equal(panel.releaseListRequests.length, 2, 'no second automatic start')
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'), 'the fresh list appears')
+  assert.equal(panel.releaseRunRequests.length, 1, 'the release is still sent only once')
+  assert.equal(
+    elements(panel.dom.content).find((node) => hasClass(node, 'release-result')).textContent,
+    'The result is not known. Refresh to check. Releasing it again is safe.',
+  )
+})
+
+test('a plain list read lost to a restart starts one fresh list read and shows the list', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let readCalls = 0
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: () => {
+      readCalls += 1
+      if (readCalls === 1) return { list: { reading: false, answer: null }, run: null }
+      return releaseInputAnswer(releaseListAnswer())
+    },
+  })
+  await flush()
+  assert.equal(panel.releaseListRequests.length, 1)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 2, 'exactly one fresh list read starts')
+  assert.match(releaseColumnIn(panel.dom.content).textContent, /Reading the unreleased tickets/)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.ok(releaseCardIn(panel.dom.content, 'ZZ-201'), 'the fresh list appears')
+  assert.equal(panel.releaseListRequests.length, 2, 'no extra list start')
+})
+
+test('a repeated empty list answer shows the failed message, stops polling and makes no second automatic start', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: { list: { reading: false, answer: null }, run: null },
+  })
+  await flush()
+  assert.equal(panel.releaseListRequests.length, 1)
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 2, 'one automatic start on top of the first draw')
+  t.mock.timers.tick(2000)
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 2, 'no second automatic start')
+  assert.match(
+    releaseColumnIn(panel.dom.content).textContent,
+    /The unreleased tickets could not be read/,
+  )
+  const readsAfter = panel.releaseReadRequests.length
+  t.mock.timers.tick(10000)
+  await flush(6)
+  assert.equal(panel.releaseReadRequests.length, readsAfter, 'polling stops')
+  panel.dom.refresh.click()
+  await flush(6)
+  assert.equal(panel.releaseListRequests.length, 3, 'Refresh starts a fresh read')
+})
+
 test('dropping a release card on Planning opens the confirmation; Cancel, Escape and a wrong target send nothing and the card returns', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const panel = await startPanel({
