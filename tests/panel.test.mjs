@@ -25324,7 +25324,7 @@ test('a finished run whose poll also carries a read-failed list announces the re
   await flush(6)
   assert.equal(
     liveStatus(panel),
-    'ZZ-201 was released. It appears in Planning once the factory takes it. ' +
+    'ZZ-201 was released. It appears in Working once the factory takes it. ' +
       RELEASE_LIST_FAILED,
   )
 })
