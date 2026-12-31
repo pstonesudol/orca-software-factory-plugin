@@ -528,6 +528,8 @@
       }
       .card-grab {
         cursor: grab;
+        user-select: none;
+        -webkit-user-select: none;
       }
       .card.card-running {
         background: color-mix(in srgb, var(--sf-card-color) 8%, var(--sf-bg));
@@ -13523,6 +13525,7 @@
                     }
                     node = node.parentNode
                   }
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
                   boardPointerDown(event, ticket, move, columnKey, card, card, 'card')
                 })
                 card.addEventListener('pointermove', boardPointerMove)

@@ -1442,6 +1442,13 @@ test('the board dragging transform wins over the hover tilt while the card stays
   assert.equal(draggedStyle.transition, 'none')
 })
 
+test('the whole-card grab target turns off text selection', () => {
+  const grab = styleSource.match(/\.card-grab\s*\{([^}]*)\}/s)
+  assert.ok(grab, 'card-grab rule is present')
+  assert.match(grab[1], /user-select:\s*none/)
+  assert.match(grab[1], /-webkit-user-select:\s*none/)
+})
+
 test('the release column text and background pairs reach 4.5 to 1 in all four themes', () => {
   for (const theme of fixture.themes) {
     const dark = theme.name.endsWith('dark')

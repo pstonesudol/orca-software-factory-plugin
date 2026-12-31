@@ -25637,6 +25637,19 @@ test('the whole releasable card drags to Working and every refusal sends nothing
   assert.ok(card())
   assert.equal(hasClass(card(), 'card-grab'), true)
   assert.ok(card()._listeners && card()._listeners.has('pointerdown'))
+  let prevented = 0
+  const selectionEvent = pointerEvent('pointerdown', {
+    clientX: 10,
+    clientY: 10,
+    preventDefault() {
+      prevented += 1
+    },
+  })
+  card().dispatchEvent('pointerdown', selectionEvent)
+  assert.equal(prevented, 1, 'a whole-card press prevents text selection')
+  card().dispatchEvent('pointerup', pointerEvent('pointerup', { clientX: 10, clientY: 10 }))
+  await flush(2)
+  assert.equal(releaseConfirmIn(panel.dom.content), null, 'a press with no move opens nothing')
   const dragged = dragCard('working', false)
   assert.ok(panel.window.__boardTest.getDrag())
   assert.equal(hasClass(dragged, 'card-dragging'), true)
@@ -25731,11 +25744,19 @@ test('presses in controls, touch, blocked cards, a sending release and the narro
     (node) => node.tagName === 'BUTTON' && node.textContent === 'ZZ-201',
   )
   assert.ok(titleLink)
-  const titleEvent = pointerEvent('pointerdown', { clientX: 10, clientY: 10 })
+  let controlPrevented = 0
+  const titleEvent = pointerEvent('pointerdown', {
+    clientX: 10,
+    clientY: 10,
+    preventDefault() {
+      controlPrevented += 1
+    },
+  })
   titleEvent.target = titleLink
   card.dispatchEvent('pointerdown', titleEvent)
   card.dispatchEvent('pointermove', pointerEvent('pointermove', { clientX: 24, clientY: 14 }))
   assert.equal(panel.window.__boardTest.getDrag(), null, 'a press in a link starts no card drag')
+  assert.equal(controlPrevented, 0, 'a press in a control keeps its default behavior')
   const releaseButton = elements(card).find((node) => hasClass(node, 'card-move-handle'))
   const buttonEvent = pointerEvent('pointerdown', { clientX: 10, clientY: 10 })
   buttonEvent.target = releaseButton
