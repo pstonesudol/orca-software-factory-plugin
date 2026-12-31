@@ -25175,3 +25175,31 @@ test('a page opened during a release shows it running and then its result, and a
   assert.ok(releaseCardIn(finished.dom.content, 'ZZ-201'))
   assert.equal(finished.releaseRunRequests.length, 0)
 })
+
+test('the Release button opens the confirmation with Enter and Space without dragging', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const panel = await startPanel({
+    payload: okPayload(releaseSnapshot({ claims: [] })),
+    surface: 'editor',
+    releaseRead: releaseInputAnswer(releaseListAnswer()),
+  })
+  await flush()
+  t.mock.timers.tick(2000)
+  await flush(4)
+  let handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: 'Enter' })
+  await flush(3)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  assert.equal(panel.releaseRunRequests.length, 0)
+  focusNodeIn(panel.dom.content, 'release-confirm-cancel|ZZ-201').click()
+  await flush(3)
+  handle = elements(releaseCardIn(panel.dom.content, 'ZZ-201')).find((node) =>
+    hasClass(node, 'card-move-handle'),
+  )
+  passEventThroughNodeThenWindow(handle, panel.windowListeners, { type: 'keydown', key: ' ' })
+  await flush(3)
+  assert.ok(releaseConfirmIn(panel.dom.content))
+  assert.equal(panel.releaseRunRequests.length, 0)
+})
