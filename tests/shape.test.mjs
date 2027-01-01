@@ -51,6 +51,7 @@ const expected = {
       since: null,
     },
   ],
+  shipped: null,
   factory: {
     enabled: true,
     templateCommit: 'abcdef012345',
@@ -139,6 +140,8 @@ const expected = {
         url: 'https://github.com/example-org/example-app/pull/42',
         state: 'open',
         checks: 'passing',
+        additions: null,
+        deletions: null,
       },
       worker: { role: 'developer', live: true, model: 'example-provider/example-model' },
       workspace: { name: 'zz-101-welcome-banner', branch: 'factory/ZZ-101' },
@@ -168,7 +171,7 @@ const expected = {
         approved: false,
         waitUntil: '2026-01-15T10:05:00Z',
       },
-      pr: { number: 43, url: null, state: null, checks: null },
+      pr: { number: 43, url: null, state: null, checks: null, additions: null, deletions: null },
       worker: { role: null, live: false, model: null },
       workspace: { name: 'zz-102-footer-link', branch: null },
     },
@@ -192,7 +195,7 @@ const expected = {
       timeoutAt: null,
       blockedBy: { pr: null, issue: null },
       review: { route: null, verdict: null, approved: null, waitUntil: null },
-      pr: { number: null, url: null, state: null, checks: null },
+      pr: { number: null, url: null, state: null, checks: null, additions: null, deletions: null },
       worker: { role: null, live: null, model: null },
       workspace: { name: 'zz-103-unknown', branch: 'factory/ZZ-103' },
     },
@@ -1215,4 +1218,220 @@ test('questions feature and the orca-questions source name are allow-listed', ()
   assert.equal(shaped.sources.length, 2)
   assert.equal(shaped.sources[0].name, 'orca-questions')
   assert.equal(shaped.sources[1].name, 'orca-questions')
+})
+
+test('shipped and line-counts features are kept and unknown features are dropped', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    features: ['shipped', 'line-counts', 'unknown', 'shipped'],
+  })
+  assert.deepEqual(shaped.features, ['shipped', 'line-counts', 'shipped'])
+})
+
+test('shipped shapes every field, keeps a real zero and drops hostile or unknown fields', () => {
+  const shaped = shapeStatus({
+    schemaVersion: 1,
+    repositories: [
+      {
+        name: 'Self Hosted',
+        slug: 'self-hosted',
+        forge: 'gitlab',
+        url: 'https://gitlab.example.com/team/app',
+        mergeMode: 'auto',
+      },
+    ],
+    shipped: [
+      {
+        issue: 'AA-1',
+        title: 'A shipped change',
+        repository: 'alpha',
+        pr: 12,
+        url: 'https://gitlab.example.com/team/app/-/merge_requests/12',
+        mergedAt: '2026-02-01T11:00:00Z',
+        additions: 42,
+        deletions: 0,
+        extra: 'drop me',
+      },
+      {
+        issue: 'AA-2',
+        title: 'See /Users/example/secret and https://evil.example/x',
+        repository: 'alpha/../../secret',
+        pr: 13,
+        url: 'https://evil.example/pull/13',
+        mergedAt: 'not-a-time-optional-is-not-enough',
+        additions: -1,
+        deletions: 2,
+        token: 'invented-shipped-token',
+      },
+    ],
+  })
+  // A bad mergedAt makes the whole list null, so test optional fields separately.
+  assert.equal(shaped.shipped, null)
+
+  const good = shapeStatus({
+    schemaVersion: 1,
+    repositories: [
+      {
+        name: 'Self Hosted',
+        slug: 'self-hosted',
+        forge: 'gitlab',
+        url: 'https://gitlab.example.com/team/app',
+        mergeMode: 'auto',
+      },
+    ],
+    shipped: [
+      {
+        issue: 'AA-1',
+        title: 'A shipped change',
+        repository: 'alpha',
+        pr: 12,
+        url: 'https://gitlab.example.com/team/app/-/merge_requests/12',
+        mergedAt: '2026-02-01T11:00:00Z',
+        additions: 42,
+        deletions: 0,
+        extra: 'drop me',
+      },
+      {
+        issue: 'AA-2',
+        title: 'See /Users/example/secret and https://evil.example/x',
+        repository: 'alpha/../../secret',
+        pr: 13,
+        url: 'https://evil.example/pull/13',
+        mergedAt: '2026-02-01T10:00:00Z',
+        additions: -1,
+        deletions: 2,
+        token: 'invented-shipped-token',
+      },
+      {
+        issue: 'AA-3',
+        title: null,
+        repository: null,
+        pr: 14,
+        url: null,
+        mergedAt: '2026-02-01T09:00:00Z',
+        additions: '42',
+        deletions: null,
+      },
+    ],
+  })
+  assert.deepEqual(good.shipped, [
+    {
+      issue: 'AA-1',
+      title: 'A shipped change',
+      repository: 'alpha',
+      pr: 12,
+      url: 'https://gitlab.example.com/team/app/-/merge_requests/12',
+      mergedAt: '2026-02-01T11:00:00Z',
+      additions: 42,
+      deletions: 0,
+    },
+    {
+      issue: 'AA-2',
+      title: null,
+      repository: null,
+      pr: 13,
+      url: null,
+      mergedAt: '2026-02-01T10:00:00Z',
+      additions: null,
+      deletions: null,
+    },
+    {
+      issue: 'AA-3',
+      title: null,
+      repository: null,
+      pr: 14,
+      url: null,
+      mergedAt: '2026-02-01T09:00:00Z',
+      additions: null,
+      deletions: null,
+    },
+  ])
+  const serialized = JSON.stringify(good.shipped)
+  for (const leaked of ['drop me', 'invented-shipped-token', '/Users/example', 'evil.example']) {
+    assert.equal(serialized.includes(leaked), false, `shipped leak ${leaked}`)
+  }
+})
+
+test('shipped keeps and rejects lists by the shared list rules', () => {
+  const valid = {
+    issue: 'AA-1',
+    title: 'A title',
+    repository: 'alpha',
+    pr: 1,
+    url: null,
+    mergedAt: '2026-02-01T11:00:00Z',
+    additions: 0,
+    deletions: 0,
+  }
+  assert.deepEqual(shapeStatus({ schemaVersion: 1, shipped: [] }).shipped, [])
+  assert.equal(shapeStatus({ schemaVersion: 1, shipped: new Array(200).fill(valid) }).shipped.length, 200)
+  assert.equal(shapeStatus({ schemaVersion: 1, shipped: new Array(201).fill(valid) }).shipped, null)
+  for (const value of [null, undefined, {}, 'list', 42, true]) {
+    assert.equal(shapeStatus({ schemaVersion: 1, shipped: value }).shipped, null)
+  }
+  const invalidRows = [
+    null,
+    'not a row',
+    { ...valid, issue: null },
+    { ...valid, issue: 'not a key' },
+    { ...valid, issue: '/Users/example/AA-1' },
+    { ...valid, pr: 0 },
+    { ...valid, pr: -1 },
+    { ...valid, pr: 1.5 },
+    { ...valid, pr: '1' },
+    { ...valid, mergedAt: null },
+    { ...valid, mergedAt: 'not-a-time' },
+  ]
+  for (const invalid of invalidRows) {
+    const shaped = shapeStatus({ schemaVersion: 1, shipped: [valid, invalid, { ...valid, issue: 'AA-9' }] })
+    assert.equal(shaped.shipped, null, `invalid shipped row ${JSON.stringify(invalid)}`)
+  }
+})
+
+test('line counts give both null when either half is unknown and keep a real zero', () => {
+  const cases = [
+    [{ additions: 0, deletions: 0 }, { additions: 0, deletions: 0 }],
+    [{ additions: 42, deletions: 7 }, { additions: 42, deletions: 7 }],
+    [{ additions: null, deletions: 7 }, { additions: null, deletions: null }],
+    [{ additions: 42, deletions: null }, { additions: null, deletions: null }],
+    [{ additions: -1, deletions: 0 }, { additions: null, deletions: null }],
+    [{ additions: 1.5, deletions: 0 }, { additions: null, deletions: null }],
+    [{ additions: '42', deletions: 7 }, { additions: null, deletions: null }],
+    [{}, { additions: null, deletions: null }],
+  ]
+  for (const [input, expected] of cases) {
+    const claimShaped = shapeStatus({
+      schemaVersion: 1,
+      features: ['line-counts'],
+      claims: [{ issue: 'AA-1', pr: { number: 5, ...input } }],
+    })
+    assert.deepEqual(
+      {
+        additions: claimShaped.claims[0].pr.additions,
+        deletions: claimShaped.claims[0].pr.deletions,
+      },
+      expected,
+      `claim ${JSON.stringify(input)}`,
+    )
+    const shippedShaped = shapeStatus({
+      schemaVersion: 1,
+      features: ['shipped'],
+      shipped: [
+        {
+          issue: 'AA-1',
+          pr: 5,
+          mergedAt: '2026-02-01T11:00:00Z',
+          ...input,
+        },
+      ],
+    })
+    assert.deepEqual(
+      {
+        additions: shippedShaped.shipped[0].additions,
+        deletions: shippedShaped.shipped[0].deletions,
+      },
+      expected,
+      `shipped ${JSON.stringify(input)}`,
+    )
+  }
 })

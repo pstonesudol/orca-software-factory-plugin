@@ -530,3 +530,54 @@ test('deactivate aborts an in-flight remote read and posts nothing after shutdow
     deactivate()
   }
 })
+
+test('line counts from a remote read are posted and survive the next fast read without another remote read', async () => {
+  const fastRaw = () =>
+    rawStatus({
+      features: ['line-counts'],
+      claims: [
+        rawClaim({
+          issue: 'AA-1',
+          title: null,
+          pr: { number: 12, url: null, state: 'open', checks: null, additions: null, deletions: null },
+        }),
+      ],
+    })
+  const remoteShaped = shaped(
+    rawStatus({
+      features: ['line-counts'],
+      claims: [
+        rawClaim({
+          issue: 'AA-1',
+          title: 'Remote title with counts',
+          pr: { number: 12, url: null, state: 'open', checks: null, additions: 42, deletions: 0 },
+        }),
+      ],
+    }),
+  )
+  let currentFast = shaped(fastRaw())
+  const harness = makeHarness({
+    fast: [() => ok(currentFast)],
+    remote: [ok(remoteShaped)],
+  })
+  try {
+    await flush()
+    assert.equal(harness.remoteCalls.length, 1)
+    assert.equal(harness.posts.length, 2)
+    const posted = harness.posts[1].payload
+    assert.equal(posted.snapshot.claims[0].pr.additions, 42)
+    assert.equal(posted.snapshot.claims[0].pr.deletions, 0)
+
+    harness.advance(MIN_ATTEMPT_GAP_MS)
+    await harness.runFast()
+    await flush()
+    assert.equal(harness.remoteCalls.length, 1, 'the next fast read makes no extra remote read')
+    const latest = harness.posts[harness.posts.length - 1].payload
+    assert.equal(latest.snapshot.claims[0].pr.additions, 42)
+    assert.equal(latest.snapshot.claims[0].pr.deletions, 0)
+    assert.equal(latest.snapshot.claims[0].title, 'Remote title with counts')
+    assert.equal(harness.remoteCalls.length, 1)
+  } finally {
+    deactivate()
+  }
+})

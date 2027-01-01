@@ -6,8 +6,14 @@
     "merge-line",
     "ticket-detail-remote",
     "owner-approve",
-    "questions"
+    "actions",
+    "questions",
+    "owner-release",
+    "reports",
+    "shipped",
+    "line-counts"
   ],
+  "actions": {"approve": false},
   "factory": {
     "enabled": true,
     "intakePause": null,
@@ -21,7 +27,8 @@
     "maxHeld": 10,
     "stageTimeoutMinutes": 45,
     "ciWaitMaxMinutes": 60,
-    "maxAttempts": 3
+    "maxAttempts": 3,
+    "maxClashRounds": 10
   },
   "repositories": [
     {
@@ -72,7 +79,9 @@
         "number": null,
         "url": null,
         "state": null,
-        "checks": null
+        "checks": null,
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": "qa-validator",
@@ -82,7 +91,8 @@
       "workspace": {
         "name": "ENG-103",
         "branch": "factory/ENG-103"
-      }
+      },
+      "clashRounds": 0
     }
   ],
   "ownerQueue": [],
@@ -134,6 +144,7 @@
       "stage": "claimed"
     }
   ],
+  "shipped": [],
   "sources": [
     {
       "name": "factory-files",

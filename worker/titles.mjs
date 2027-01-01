@@ -16,8 +16,31 @@ function hasTitle(value) {
   return typeof value === 'string' && value.trim().length > 0
 }
 
+function isCount(value) {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
+function keyPart(value) {
+  return typeof value === 'string' ? value : null
+}
+
+// A line count belongs to one pull request of one repository for one ticket,
+// so a number can never be shown against another pull request or repository.
+function countKey(issue, repository, prNumber) {
+  return JSON.stringify([issue, keyPart(repository), prNumber])
+}
+
+function claimCountKey(claim) {
+  if (!isPlainObject(claim) || !isKey(claim.issue)) return null
+  if (!isPlainObject(claim.pr)) return null
+  const number = claim.pr.number
+  if (!Number.isSafeInteger(number) || number < 1) return null
+  return countKey(claim.issue, claim.repository, number)
+}
+
 export function createTitleStore({ now = Date.now } = {}) {
   const remembered = new Map()
+  const rememberedCounts = new Map()
   const attemptedUnknown = new Set()
   let lastAttemptAt = null
 
@@ -33,14 +56,32 @@ export function createTitleStore({ now = Date.now } = {}) {
   function remember(shaped) {
     if (!isPlainObject(shaped)) return
     if (Array.isArray(shaped.claims)) {
+      const liveCountKeys = new Set()
       for (const claim of shaped.claims) {
         if (!isPlainObject(claim) || !isKey(claim.issue)) continue
         const hasTitleValue = hasTitle(claim.title)
         const hasLinkValue = typeof claim.issueUrl === 'string' && claim.issueUrl.length > 0
-        if (!hasTitleValue && !hasLinkValue) continue
-        const entry = entryFor(claim.issue)
-        if (hasTitleValue) entry.title = claim.title
-        if (hasLinkValue) entry.issueUrl = claim.issueUrl
+        if (hasTitleValue || hasLinkValue) {
+          const entry = entryFor(claim.issue)
+          if (hasTitleValue) entry.title = claim.title
+          if (hasLinkValue) entry.issueUrl = claim.issueUrl
+        }
+        const countsKey = claimCountKey(claim)
+        if (countsKey === null) continue
+        liveCountKeys.add(countsKey)
+        const pr = claim.pr
+        const additions = isCount(pr.additions) ? pr.additions : null
+        const deletions = isCount(pr.deletions) ? pr.deletions : null
+        if (additions !== null && deletions !== null) {
+          rememberedCounts.set(countsKey, { additions, deletions })
+        } else if (pr.state !== null && pr.state !== undefined) {
+          // The forge answered. A null state means the forge read failed, so
+          // the last known count stays until an answer replaces or clears it.
+          rememberedCounts.delete(countsKey)
+        }
+      }
+      for (const key of Array.from(rememberedCounts.keys())) {
+        if (!liveCountKeys.has(key)) rememberedCounts.delete(key)
       }
     }
     if (Array.isArray(shaped.ownerQueue)) {
@@ -59,6 +100,8 @@ export function createTitleStore({ now = Date.now } = {}) {
   function apply(shaped) {
     if (!isPlainObject(shaped)) return shaped
     const copy = { ...shaped }
+    const features = Array.isArray(shaped.features) ? shaped.features : []
+    const lineCountsSupported = features.indexOf('line-counts') !== -1
     if (Array.isArray(shaped.claims)) {
       copy.claims = shaped.claims.map((claim) => {
         if (!isPlainObject(claim)) return claim
@@ -77,7 +120,34 @@ export function createTitleStore({ now = Date.now } = {}) {
             }
           }
         }
+        if (lineCountsSupported && isPlainObject(next.pr)) {
+          const pr = next.pr
+          const unknown =
+            (pr.additions === null || pr.additions === undefined) &&
+            (pr.deletions === null || pr.deletions === undefined)
+          if (unknown) {
+            const countsKey = claimCountKey(next)
+            const counts = countsKey === null ? null : rememberedCounts.get(countsKey)
+            if (counts) {
+              next.pr = {
+                ...pr,
+                additions: counts.additions,
+                deletions: counts.deletions,
+              }
+            }
+          }
+        }
         return next
+      })
+    }
+    if (Array.isArray(shaped.shipped)) {
+      copy.shipped = shaped.shipped.map((row) => {
+        if (!isPlainObject(row)) return row
+        if (row.title !== null && row.title !== undefined) return row
+        if (!isKey(row.issue)) return row
+        const entry = remembered.get(row.issue)
+        if (!entry || !hasTitle(entry.title)) return row
+        return { ...row, title: entry.title }
       })
     }
     if (Array.isArray(shaped.ownerQueue)) {

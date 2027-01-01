@@ -61,10 +61,13 @@ const FEATURE_NAMES = [
   'questions',
   'owner-approve',
   'owner-release',
+  'shipped',
+  'line-counts',
 ]
 const MERGE_LINE_STATUSES = ['waiting', 'merging']
 const MERGE_LINE_MAX = 200
 const QUESTIONS_MAX = 100
+const SHIPPED_MAX = 200
 const BOT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
 
 export function isPlainObject(value) {
@@ -309,6 +312,18 @@ export function botId(value) {
   return BOT_ID.test(value) ? value : null
 }
 
+// A known count is a non-negative safe integer. When either half of a change
+// count is unknown both are null, while a real zero stays zero.
+export function lineCounts(raw) {
+  const source = isPlainObject(raw) ? raw : {}
+  const additions = smallInt(source.additions)
+  const deletions = smallInt(source.deletions)
+  if (additions === null || deletions === null) {
+    return { additions: null, deletions: null }
+  }
+  return { additions, deletions }
+}
+
 export function enumOf(list) {
   const allowed = new Set(list)
   return (value) => {
@@ -426,6 +441,32 @@ function shapeMergeLine(raw) {
     })
   }
   return line
+}
+
+function shapeShipped(raw, forgeHosts) {
+  if (!Array.isArray(raw.shipped)) return null
+  if (raw.shipped.length > SHIPPED_MAX) return null
+  const shipped = []
+  for (const item of raw.shipped) {
+    if (!isPlainObject(item)) return null
+    const issue = issueKey(item.issue)
+    if (issue === null) return null
+    if (!Number.isSafeInteger(item.pr) || item.pr < 1) return null
+    const mergedAt = isoTimestamp(item.mergedAt)
+    if (mergedAt === null) return null
+    const counts = lineCounts(item)
+    shipped.push({
+      issue,
+      title: text(item.title, 200),
+      repository: slug(item.repository),
+      pr: item.pr,
+      url: httpsUrl(item.url, forgeHosts),
+      mergedAt,
+      additions: counts.additions,
+      deletions: counts.deletions,
+    })
+  }
+  return shipped
 }
 
 function shapeQuestions(raw) {
@@ -570,6 +611,7 @@ export function shapeStatus(raw) {
         url: httpsUrl(prRaw.url, forgeHosts),
         state: text(prRaw.state, 40),
         checks: text(prRaw.checks, 40),
+        ...lineCounts(prRaw),
       },
       worker: {
         role: slug(workerRaw.role),
@@ -623,6 +665,7 @@ export function shapeStatus(raw) {
     },
     mergeLine: shapeMergeLine(raw),
     questions: shapeQuestions(raw),
+    shipped: shapeShipped(raw, forgeHosts),
     factory,
     limits,
     repositories,
