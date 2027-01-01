@@ -267,3 +267,244 @@ test('mergeLine passes through a title merge unchanged', () => {
   assert.equal(applied.mergeLine, fast.mergeLine)
   assert.equal(applied.claims[0].title, 'Remote title')
 })
+
+test('line counts are remembered per pull request and applied only with the line-counts feature', () => {
+  const store = createTitleStore({ now: () => 0 })
+  const fast = shaped({
+    features: ['line-counts'],
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: { number: 12, url: null, state: null, checks: null, additions: null, deletions: null },
+      }),
+      claim({
+        issue: 'AA-1',
+        repository: 'beta',
+        pr: { number: 12, url: null, state: null, checks: null, additions: null, deletions: null },
+      }),
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: { number: 13, url: null, state: null, checks: null, additions: null, deletions: null },
+      }),
+    ],
+  })
+  store.remember(
+    shaped({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: { number: 12, url: null, state: 'open', checks: null, additions: 42, deletions: 0 },
+        }),
+        claim({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: { number: 13, url: null, state: 'open', checks: null, additions: 7, deletions: 3 },
+        }),
+      ],
+    }),
+  )
+
+  const applied = store.apply(fast)
+  assert.deepEqual(applied.claims[0].pr, {
+    number: 12,
+    url: null,
+    state: null,
+    checks: null,
+    additions: 42,
+    deletions: 0,
+  })
+  assert.deepEqual(applied.claims[1].pr, fast.claims[1].pr, 'another repository is not filled')
+  assert.deepEqual(applied.claims[2].pr, {
+    number: 13,
+    url: null,
+    state: null,
+    checks: null,
+    additions: 7,
+    deletions: 3,
+  })
+  assert.notEqual(applied.claims[0].pr, fast.claims[0].pr)
+  assert.deepEqual(fast.claims[0].pr, {
+    number: 12,
+    url: null,
+    state: null,
+    checks: null,
+    additions: null,
+    deletions: null,
+  })
+
+  const noFeature = shaped({
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: { number: 12, url: null, state: null, checks: null, additions: null, deletions: null },
+      }),
+    ],
+  })
+  assert.deepEqual(store.apply(noFeature).claims[0].pr, noFeature.claims[0].pr)
+})
+
+test('line counts survive a failed forge read and clear when the forge answers with unknown size', () => {
+  const store = createTitleStore({ now: () => 0 })
+  const fast = shaped({
+    features: ['line-counts'],
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: { number: 12, url: null, state: null, checks: null, additions: null, deletions: null },
+      }),
+    ],
+  })
+  store.remember(
+    shaped({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: { number: 12, url: null, state: 'open', checks: null, additions: 10, deletions: 4 },
+        }),
+      ],
+    }),
+  )
+  assert.equal(store.apply(fast).claims[0].pr.additions, 10)
+
+  store.remember(
+    shaped({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: { number: 12, url: null, state: null, checks: null, additions: null, deletions: null },
+        }),
+      ],
+    }),
+  )
+  assert.equal(store.apply(fast).claims[0].pr.additions, 10, 'failed read keeps counts')
+
+  store.remember(
+    shaped({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: { number: 12, url: null, state: 'open', checks: null, additions: null, deletions: null },
+        }),
+      ],
+    }),
+  )
+  assert.equal(store.apply(fast).claims[0].pr.additions, null, 'answered unknown clears counts')
+})
+
+test('line count entries for gone claims are dropped', () => {
+  const store = createTitleStore({ now: () => 0 })
+  const fast = shaped({
+    features: ['line-counts'],
+    claims: [
+      claim({
+        issue: 'AA-1',
+        repository: 'alpha',
+        pr: { number: 12, url: null, state: null, checks: null, additions: null, deletions: null },
+      }),
+    ],
+  })
+  store.remember(
+    shaped({
+      claims: [
+        claim({
+          issue: 'AA-1',
+          repository: 'alpha',
+          pr: { number: 12, url: null, state: 'open', checks: null, additions: 10, deletions: 4 },
+        }),
+      ],
+    }),
+  )
+  assert.equal(store.apply(fast).claims[0].pr.additions, 10)
+  store.remember(shaped({ claims: [] }))
+  assert.equal(store.apply(fast).claims[0].pr.additions, null)
+})
+
+test('shipped null titles are filled from the remembered title and shipped null stays null', () => {
+  const store = createTitleStore({ now: () => 0 })
+  store.remember(
+    shaped({
+      claims: [
+        claim({ issue: 'AA-1', title: 'Remembered title', issueUrl: null }),
+        claim({ issue: 'AA-2', title: null, issueUrl: null }),
+      ],
+    }),
+  )
+  const fast = shaped({
+    shipped: [
+      {
+        issue: 'AA-1',
+        title: null,
+        repository: 'alpha',
+        pr: 1,
+        url: null,
+        mergedAt: '2026-02-01T11:00:00Z',
+        additions: null,
+        deletions: null,
+      },
+      {
+        issue: 'AA-2',
+        title: null,
+        repository: 'alpha',
+        pr: 2,
+        url: null,
+        mergedAt: '2026-02-01T10:00:00Z',
+        additions: null,
+        deletions: null,
+      },
+      {
+        issue: 'AA-3',
+        title: 'Already known',
+        repository: 'alpha',
+        pr: 3,
+        url: null,
+        mergedAt: '2026-02-01T09:00:00Z',
+        additions: null,
+        deletions: null,
+      },
+    ],
+  })
+  const applied = store.apply(fast)
+  assert.equal(applied.shipped[0].title, 'Remembered title')
+  assert.equal(applied.shipped[1].title, null)
+  assert.equal(applied.shipped[2].title, 'Already known')
+  assert.equal(fast.shipped[0].title, null)
+  assert.notEqual(applied.shipped[0], fast.shipped[0])
+  assert.equal(store.apply(shaped({ shipped: null })).shipped, null)
+})
+
+test('shipped rows do not trigger a remote attempt and apply never mutates its input', () => {
+  let now = 0
+  const store = createTitleStore({ now: () => now })
+  const first = shaped({
+    features: ['shipped', 'line-counts'],
+    claims: [claim({ issue: 'AA-1', title: 'Known' })],
+    shipped: [
+      {
+        issue: 'AA-2',
+        title: null,
+        repository: 'alpha',
+        pr: 1,
+        url: null,
+        mergedAt: '2026-02-01T11:00:00Z',
+        additions: null,
+        deletions: null,
+      },
+    ],
+  })
+  store.startAttempt()
+  store.completeAttempt(first)
+  now += MIN_ATTEMPT_GAP_MS
+  assert.equal(store.shouldAttempt(first), false, 'a shipped row with no title starts no read')
+  const input = JSON.parse(JSON.stringify(first))
+  const applied = store.apply(first)
+  assert.deepEqual(first, input)
+  assert.notEqual(applied, first)
+})

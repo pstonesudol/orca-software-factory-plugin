@@ -6,8 +6,14 @@
     "merge-line",
     "ticket-detail-remote",
     "owner-approve",
-    "questions"
+    "actions",
+    "questions",
+    "owner-release",
+    "reports",
+    "shipped",
+    "line-counts"
   ],
+  "actions": {"approve": false},
   "factory": {
     "enabled": true,
     "intakePause": null,
@@ -21,7 +27,8 @@
     "maxHeld": 10,
     "stageTimeoutMinutes": 45,
     "ciWaitMaxMinutes": 60,
-    "maxAttempts": 3
+    "maxAttempts": 3,
+    "maxClashRounds": 10
   },
   "repositories": [
     {
@@ -72,7 +79,9 @@
         "number": null,
         "url": null,
         "state": null,
-        "checks": null
+        "checks": null,
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": "architect",
@@ -82,7 +91,8 @@
       "workspace": {
         "name": "ENG-140",
         "branch": "factory/ENG-140"
-      }
+      },
+      "clashRounds": 0
     },
     {
       "issue": "ENG-141",
@@ -116,7 +126,9 @@
         "number": null,
         "url": null,
         "state": null,
-        "checks": null
+        "checks": null,
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": "developer",
@@ -126,7 +138,8 @@
       "workspace": {
         "name": "ENG-141",
         "branch": "factory/ENG-141"
-      }
+      },
+      "clashRounds": 0
     },
     {
       "issue": "ENG-142",
@@ -160,7 +173,9 @@
         "number": null,
         "url": null,
         "state": null,
-        "checks": null
+        "checks": null,
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": "spec-validator",
@@ -170,7 +185,8 @@
       "workspace": {
         "name": "ENG-142",
         "branch": "factory/ENG-142"
-      }
+      },
+      "clashRounds": 0
     },
     {
       "issue": "ENG-143",
@@ -204,7 +220,9 @@
         "number": null,
         "url": null,
         "state": null,
-        "checks": null
+        "checks": null,
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": "developer",
@@ -214,7 +232,8 @@
       "workspace": {
         "name": "ENG-143",
         "branch": "factory/ENG-143"
-      }
+      },
+      "clashRounds": 0
     }
   ],
   "ownerQueue": [
@@ -234,7 +253,59 @@
       "text": "Should invoice totals round per line or per invoice?",
       "askCount": 3,
       "issue": "ENG-140",
-      "since": "2026-12-21T09:35:00Z"
+      "since": "2026-12-21T09:35:00Z",
+      "asks": [
+        {
+          "id": "23d9d94972eab810397e5084c6786d5b",
+          "text": "Should invoice totals round per line or per invoice?",
+          "shortened": false,
+          "choices": [
+            {
+              "label": "Per line",
+              "detail": "Each line is rounded before the total.",
+              "recommended": true,
+              "shortened": false
+            },
+            {
+              "label": "Per invoice",
+              "detail": null,
+              "recommended": false,
+              "shortened": false
+            }
+          ],
+          "multiple": false,
+          "freeText": true
+        },
+        {
+          "id": "74df49efa9163ee7648f5931ae49fee6",
+          "text": "Which extra formats should the invoice export include?",
+          "shortened": false,
+          "choices": [
+            {
+              "label": "CSV",
+              "detail": null,
+              "recommended": false,
+              "shortened": false
+            },
+            {
+              "label": "PDF",
+              "detail": null,
+              "recommended": false,
+              "shortened": false
+            }
+          ],
+          "multiple": true,
+          "freeText": true
+        },
+        {
+          "id": "812a9dc51834b7bef8129a2466466787",
+          "text": "Add a note to each invoice email?",
+          "shortened": false,
+          "choices": [],
+          "multiple": false,
+          "freeText": true
+        }
+      ]
     },
     {
       "botId": "acme-question-bot",
@@ -243,7 +314,30 @@
       "text": "Which currency should new invoices default to?",
       "askCount": 1,
       "issue": null,
-      "since": null
+      "since": null,
+      "asks": [
+        {
+          "id": "2ecf8857be81fc7ebdf45027dd77d53b",
+          "text": "Which currency should new invoices default to?",
+          "shortened": false,
+          "choices": [
+            {
+              "label": "USD",
+              "detail": null,
+              "recommended": true,
+              "shortened": false
+            },
+            {
+              "label": "EUR",
+              "detail": null,
+              "recommended": false,
+              "shortened": false
+            }
+          ],
+          "multiple": false,
+          "freeText": true
+        }
+      ]
     }
   ],
   "mergeLine": [],
@@ -305,6 +399,7 @@
       "stage": "spec"
     }
   ],
+  "shipped": [],
   "sources": [
     {
       "name": "factory-files",

@@ -174,3 +174,25 @@ test('every copied status example shapes and renders in the panel', async (t) =>
     })
   }
 })
+
+test('working.json shows its two shipped tickets and no counts on the row whose counts are null', async () => {
+  const raw = JSON.parse(readFileSync(new URL('working.json', copyDir), 'utf8'))
+  const shaped = shapeStatus(raw)
+  const { dom } = await renderSample(shaped)
+  const shippedCards = elements(dom.content).filter(
+    (node) => node.tagName === 'LI' && hasClass(node, 'shipped-card'),
+  )
+  assert.deepEqual(
+    shippedCards.map((card) => card.getAttribute('data-shipped-key')),
+    ['ENG-102', 'ENG-103'],
+  )
+  const firstCounts = elements(shippedCards[0]).find((node) => hasClass(node, 'line-counts'))
+  assert.ok(firstCounts)
+  assert.match(firstCounts.textContent, /\+42/)
+  assert.match(firstCounts.textContent, /\u22127/)
+  assert.equal(
+    elements(shippedCards[1]).some((node) => hasClass(node, 'line-counts')),
+    false,
+  )
+  assert.match(elements(shippedCards[1]).find((node) => hasClass(node, 'title')).textContent, /ENG-103/)
+})

@@ -2019,7 +2019,8 @@ test('every status has a word, and mint and alert tones stay on owner and proble
         block.selector.includes(".settings-message[data-state='danger']") ||
         block.selector.includes(".check-state[data-state='danger']") ||
         block.selector.includes(".batch-result-word[data-group='failed']") ||
-        block.selector.includes('.batch-error'),
+        block.selector.includes('.batch-error') ||
+        block.selector.includes('.line-counts-removed'),
       `alert selector is limited to problems: ${block.selector}`,
     )
   }
@@ -2419,7 +2420,8 @@ test('disabled button text meets 4.5 to 1 contrast after its opacity in light an
 test('narrow layout rules prevent sideways scrolling at 320 pixels and only the board strip scrolls sideways', () => {
   assert.match(styleSource, /html,\s*body\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*visible/s)
   const withoutHeaderButton = styleSource.replace(/header button\s*\{[^}]*\}/s, '')
-  assert.doesNotMatch(withoutHeaderButton, /white-space:\s*nowrap/i)
+  const withoutLineCounts = withoutHeaderButton.replace(/\.line-counts\s*\{[^}]*\}/s, '')
+  assert.doesNotMatch(withoutLineCounts, /white-space:\s*nowrap/i)
   const boardBlock = tokenBlock(styleSource, '.board {')
   assert.match(boardBlock, /overflow-x:\s*auto/)
   assert.match(boardBlock, /grid-auto-columns:\s*minmax\(220px,\s*1fr\)/)
@@ -2446,6 +2448,13 @@ test('narrow layout rules prevent sideways scrolling at 320 pixels and only the 
     styleSource,
     /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(92px,\s*1fr\)\)/,
   )
+})
+
+test('line count hidden text is positioned inside the board scroll area', () => {
+  const wrapBlock = tokenBlock(styleSource, '.line-counts-wrap {')
+  assert.match(wrapBlock, /position:\s*relative/)
+  const hiddenBlock = tokenBlock(styleSource, '.visually-hidden {')
+  assert.match(hiddenBlock, /position:\s*absolute/)
 })
 
 test('html and body keep visible overflow so the sticky header stays pinned while the page scrolls', () => {
@@ -26520,4 +26529,562 @@ test('card color is stable after refresh, in list and board, and after a column 
   const movedCard = cardByKey(boardColumnByKey(board.dom.content, 'ready'), 'AA-4')
   assert.ok(movedCard)
   assert.equal(hasClass(movedCard, 'card-color-b'), true)
+})
+
+function shippedRow(overrides = {}) {
+  return {
+    issue: 'SH-1',
+    title: 'Shipped change',
+    repository: 'alpha',
+    pr: 7,
+    url: 'https://github.com/example-org/alpha/pull/7',
+    mergedAt: '2026-02-01T11:00:00Z',
+    additions: 42,
+    deletions: 7,
+    ...overrides,
+  }
+}
+
+function shippedCardsIn(content) {
+  return cardsIn(content).filter((card) => card.getAttribute('data-shipped-key') !== null)
+}
+
+function shippedCardByKey(content, key) {
+  return shippedCardsIn(content).find((card) => card.getAttribute('data-shipped-key') === key)
+}
+
+function lineCountsNode(card) {
+  return elements(card).find((node) => hasClass(node, 'line-counts'))
+}
+
+function boardColumnKeys(content) {
+  return elements(content)
+    .filter((node) => node.tagName === 'SECTION' && hasClass(node, 'board-column'))
+    .map((node) => node.getAttribute('data-column'))
+}
+
+test('Shipped draws a board column and a narrow section, hides cleanly for an older factory and covers unreadable and empty lists', async () => {
+  const rows = [
+    shippedRow(),
+    shippedRow({
+      issue: 'SH-2',
+      title: null,
+      repository: 'beta',
+      pr: 8,
+      url: 'https://github.com/example-org/beta/pull/8',
+      mergedAt: '2026-02-01T10:00:00Z',
+      additions: null,
+      deletions: null,
+    }),
+  ]
+  const snapshot = baseSnapshot({
+    features: ['shipped'],
+    claims: [claim({ issue: 'W-1' })],
+    shipped: rows,
+  })
+
+  const board = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.ok(boardColumnKeys(board.dom.content).includes('shipped'))
+  const shippedColumn = elements(board.dom.content).find(
+    (node) => node.tagName === 'SECTION' && node.getAttribute('data-column') === 'shipped',
+  )
+  assert.ok(shippedColumn)
+  const cards = shippedCardsIn(shippedColumn)
+  assert.deepEqual(
+    cards.map((card) => card.getAttribute('data-shipped-key')),
+    ['SH-1', 'SH-2'],
+  )
+  for (const card of cards) {
+    assert.equal(card.getAttribute('data-ticket-key'), null)
+    assert.equal(hasClass(card, 'card'), true)
+    assert.equal(hasClass(card, 'shipped-card'), true)
+    assert.equal(elements(card).some((node) => hasClass(node, 'card-move-handle')), false)
+    assert.equal(elements(card).some((node) => hasClass(node, 'status-word')), false)
+    assert.equal(elements(card).some((node) => hasClass(node, 'card-progress')), false)
+  }
+  assert.equal(
+    elements(cards[0]).find((node) => hasClass(node, 'title')).textContent,
+    'Shipped change',
+  )
+  assert.ok(
+    elements(cards[0]).some(
+      (node) => !hasClass(node, 'title') && node.textContent === 'SH-1',
+    ),
+  )
+  const prLink = elements(cards[0]).find(
+    (node) => node.tagName === 'BUTTON' && node.textContent === 'PR #7',
+  )
+  assert.ok(prLink)
+  assert.equal(prLink.getAttribute('data-focus-id'), 'shipped-pr|SH-1|alpha|7')
+  const time = elements(cards[0]).find((node) => node.tagName === 'TIME')
+  assert.ok(time)
+  assert.equal(time.getAttribute('datetime'), rows[0].mergedAt)
+  assert.notEqual(time.textContent, rows[0].mergedAt)
+  assert.match(time.textContent, /^Merged /)
+  const counts = lineCountsNode(cards[0])
+  assert.ok(counts)
+  assert.equal(counts.getAttribute('aria-hidden'), 'true')
+  assert.match(counts.textContent, /\+42/)
+  assert.match(counts.textContent, /\u22127/)
+  assert.equal(
+    elements(cards[0]).find((node) => hasClass(node, 'visually-hidden') && /lines/.test(node.textContent))
+      .textContent,
+    '42 lines added, 7 lines removed',
+  )
+  assert.equal(lineCountsNode(cards[1]), undefined)
+  assert.equal(elements(cards[1]).some((node) => hasClass(node, 'title') && node.textContent === 'SH-2'), true)
+  assert.equal(hasClass(elements(cards[1]).find((node) => hasClass(node, 'title')), 'muted'), true)
+  assert.equal(
+    elements(cards[1]).filter((node) => node.textContent === 'SH-2').length,
+    1,
+    'the key is not shown twice when the title is null',
+  )
+
+  const list = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  const details = elements(list.dom.content).filter((node) => node.tagName === 'DETAILS')
+  const groupNames = details.map((node) => node.getAttribute('data-group'))
+  assert.ok(groupNames.indexOf('unreleased') !== -1)
+  assert.ok(groupNames.indexOf('shipped') > groupNames.indexOf('unreleased'))
+  const shippedDetails = details.find((node) => node.getAttribute('data-group') === 'shipped')
+  assert.ok(shippedDetails)
+  assert.equal(shippedDetails.open, false)
+  assert.equal(cardsIn(shippedDetails).length, 2)
+
+  const unreadable = baseSnapshot({
+    features: ['shipped'],
+    claims: [claim({ issue: 'W-1' })],
+    shipped: null,
+  })
+  const unreadableBoard = await startPanel({ payload: okPayload(unreadable), surface: 'editor' })
+  const unknownColumn = elements(unreadableBoard.dom.content).find(
+    (node) => node.tagName === 'SECTION' && node.getAttribute('data-column') === 'shipped',
+  )
+  assert.ok(unknownColumn)
+  const unknownMessage = elements(unknownColumn).find((node) =>
+    hasClass(node, 'merge-line-unknown'),
+  )
+  assert.equal(unknownMessage.textContent, 'The shipped tickets could not be read')
+  assert.equal(elements(unknownColumn).some((node) => hasClass(node, 'count-badge')), false)
+  const unreadableList = await startPanel({ payload: okPayload(unreadable), surface: 'panel' })
+  const unknownDetails = elements(unreadableList.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(unknownDetails)
+  assert.equal(elements(unknownDetails).some((node) => hasClass(node, 'count-badge')), false)
+  assert.match(unknownDetails.textContent, /The shipped tickets could not be read/)
+
+  const empty = baseSnapshot({
+    features: ['shipped'],
+    claims: [claim({ issue: 'W-1' })],
+    shipped: [],
+  })
+  const emptyBoard = await startPanel({ payload: okPayload(empty), surface: 'editor' })
+  const emptyColumn = elements(emptyBoard.dom.content).find(
+    (node) => node.tagName === 'SECTION' && node.getAttribute('data-column') === 'shipped',
+  )
+  assert.ok(emptyColumn)
+  assert.match(emptyColumn.textContent, /Nothing merged in the last few days/)
+  assert.equal(
+    elements(emptyColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+  const emptyList = await startPanel({ payload: okPayload(empty), surface: 'panel' })
+  const emptyDetails = elements(emptyList.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(emptyDetails)
+  assert.match(emptyDetails.textContent, /Nothing merged in the last few days/)
+  assert.equal(
+    elements(emptyDetails).find((node) => hasClass(node, 'count-badge')).textContent,
+    '0',
+  )
+
+  const older = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'W-1',
+        pr: {
+          number: 9,
+          url: 'https://github.com/example-org/alpha/pull/9',
+          state: 'open',
+          checks: 'passing',
+          additions: 42,
+          deletions: 7,
+        },
+      }),
+    ],
+    shipped: rows,
+  })
+  const olderBoard = await startPanel({ payload: okPayload(older), surface: 'editor' })
+  assert.equal(olderBoard.dom.content.textContent.includes('Shipped'), false)
+  assert.equal(
+    elements(olderBoard.dom.content).some((node) => hasClass(node, 'line-counts')),
+    false,
+  )
+  const olderList = await startPanel({ payload: okPayload(older), surface: 'panel' })
+  assert.equal(olderList.dom.content.textContent.includes('Shipped'), false)
+  assert.equal(
+    elements(olderList.dom.content).some((node) => hasClass(node, 'line-counts')),
+    false,
+  )
+})
+
+test('Shipped sits after Merging and before Other, folds on the board and keeps its open narrow section across a refresh', async () => {
+  const snapshot = baseSnapshot({
+    features: ['shipped'],
+    claims: [claim({ issue: 'W-1', status: 'working', stage: 'dev' })],
+    shipped: [shippedRow()],
+  })
+  const withoutOther = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  assert.deepEqual(boardColumnKeys(withoutOther.dom.content), [
+    'needs-you',
+    'unreleased',
+    'working',
+    'ready',
+    'merging',
+    'shipped',
+  ])
+
+  const withOther = baseSnapshot({
+    features: ['shipped'],
+    claims: [
+      claim({ issue: 'W-1', status: 'working', stage: 'dev' }),
+      claim({ issue: 'O-1', status: 'mystery', stage: 'mystery', needsOwner: false }),
+    ],
+    shipped: [shippedRow()],
+  })
+  const otherBoard = await startPanel({ payload: okPayload(withOther), surface: 'editor' })
+  assert.deepEqual(boardColumnKeys(otherBoard.dom.content), [
+    'needs-you',
+    'unreleased',
+    'working',
+    'ready',
+    'merging',
+    'shipped',
+    'other',
+  ])
+
+  const foldButton = focusById(otherBoard.dom.content, 'column-fold|shipped')
+  assert.ok(foldButton)
+  foldButton.click()
+  const foldedColumn = elements(otherBoard.dom.content).find(
+    (node) => node.tagName === 'SECTION' && node.getAttribute('data-column') === 'shipped',
+  )
+  assert.ok(foldedColumn)
+  assert.equal(focusById(foldedColumn, 'column-fold|shipped').getAttribute('aria-expanded'), 'false')
+  assert.equal(shippedCardsIn(foldedColumn).length, 0)
+  assert.equal(
+    elements(foldedColumn).find((node) => hasClass(node, 'count-badge')).textContent,
+    '1',
+  )
+  focusById(otherBoard.dom.content, 'column-fold|shipped').click()
+  const reopenedColumn = elements(otherBoard.dom.content).find(
+    (node) => node.tagName === 'SECTION' && node.getAttribute('data-column') === 'shipped',
+  )
+  assert.equal(shippedCardsIn(reopenedColumn).length, 1)
+
+  const list = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+  })
+  const details = elements(list.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(details)
+  assert.equal(details.open, false)
+  details.open = true
+  list.dom.refresh.click()
+  await flush()
+  const refreshed = elements(list.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(refreshed)
+  assert.equal(refreshed.open, true)
+})
+
+test('line counts appear on Working, Ready, Merging and Done cards and are absent when unknown or for another pull request', async () => {
+  const snapshot = baseSnapshot({
+    features: ['line-counts', 'merge-line'],
+    claims: [
+      claim({
+        issue: 'W-1',
+        status: 'working',
+        stage: 'dev',
+        pr: { number: 11, url: 'https://github.com/example-org/alpha/pull/11', state: 'open', checks: 'passing', additions: 42, deletions: 7 },
+      }),
+      claim({
+        issue: 'R-1',
+        status: 'needs-you-approve-merge',
+        stage: 'awaiting-approval',
+        needsOwner: true,
+        pr: { number: 12, url: 'https://github.com/example-org/alpha/pull/12', state: 'open', checks: 'passing', additions: 0, deletions: 5 },
+      }),
+      claim({
+        issue: 'M-1',
+        status: 'merging',
+        stage: 'merging',
+        pr: { number: 13, url: 'https://github.com/example-org/alpha/pull/13', state: 'open', checks: 'passing', additions: 1, deletions: 1 },
+      }),
+      claim({
+        issue: 'M-2',
+        status: 'merging',
+        stage: 'merging',
+        pr: { number: 14, url: 'https://github.com/example-org/alpha/pull/14', state: 'open', checks: 'passing', additions: 10, deletions: 4 },
+      }),
+      claim({
+        issue: 'D-1',
+        status: 'done',
+        stage: 'done',
+        worker: { role: null, live: false, model: null },
+        pr: { number: 16, url: 'https://github.com/example-org/alpha/pull/16', state: 'merged', checks: 'passing', additions: 3, deletions: 0 },
+      }),
+      claim({
+        issue: 'N-1',
+        status: 'working',
+        stage: 'dev',
+        pr: { number: 17, url: 'https://github.com/example-org/alpha/pull/17', state: 'open', checks: null, additions: null, deletions: 7 },
+      }),
+      claim({
+        issue: 'N-2',
+        status: 'working',
+        stage: 'dev',
+        pr: { number: 18, url: 'https://github.com/example-org/alpha/pull/18', state: 'open', checks: null, additions: 5, deletions: null },
+      }),
+      claim({
+        issue: 'P-1',
+        status: 'working',
+        stage: 'dev',
+        pr: { number: null, url: null, state: null, checks: null, additions: 5, deletions: 5 },
+      }),
+    ],
+    mergeLine: [
+      { place: 1, status: 'merging', issue: 'M-1', repository: 'alpha', pr: 13, waitingSince: null },
+      { place: 2, status: 'waiting', issue: 'M-2', repository: 'alpha', pr: 15, waitingSince: null },
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), surface: 'panel' })
+  function countsFor(key) {
+    const card = cardByKey(panel.dom.content, key)
+    assert.ok(card, `card for ${key}`)
+    const node = lineCountsNode(card)
+    return node ? node.textContent.replace(/\s+/g, ' ').trim() : null
+  }
+  assert.match(countsFor('W-1'), /\+42.*\u22127/)
+  assert.match(countsFor('R-1'), /\+0.*\u22125/)
+  assert.match(countsFor('M-1'), /\+1.*\u22121/)
+  assert.match(countsFor('D-1'), /\+3.*\u22120/)
+  assert.equal(countsFor('M-2'), null, 'a differing merge line pull request has no counts')
+  assert.equal(countsFor('N-1'), null, 'one-sided null counts show nothing')
+  assert.equal(countsFor('N-2'), null, 'one-sided null counts show nothing')
+  assert.equal(countsFor('P-1'), null, 'no pull request shows nothing')
+  const singular = elements(
+    cardByKey(panel.dom.content, 'M-1'),
+  ).find((node) => hasClass(node, 'visually-hidden') && /added/.test(node.textContent))
+  assert.equal(singular.textContent, '1 line added, 1 line removed')
+
+  const noFeature = baseSnapshot({
+    claims: [
+      claim({
+        issue: 'W-1',
+        pr: { number: 11, url: null, state: 'open', checks: null, additions: 10, deletions: 2 },
+      }),
+    ],
+  })
+  const noFeaturePanel = await startPanel({ payload: okPayload(noFeature), surface: 'panel' })
+  assert.equal(
+    elements(noFeaturePanel.dom.content).some((node) => hasClass(node, 'line-counts')),
+    false,
+  )
+})
+
+test('shipped merge times use local same-day and earlier-day words and never print the ISO text', async () => {
+  const now = new Date(2026, 1, 1, 18, 0, 0).getTime()
+  const same = new Date(2026, 1, 1, 15, 5, 0)
+  const earlier = new Date(2026, 0, 30, 15, 5, 0)
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  function clockText(date) {
+    const hours = date.getHours()
+    const minutes = date.getMinutes()
+    const suffix = hours >= 12 ? 'PM' : 'AM'
+    const hour12 = hours % 12 === 0 ? 12 : hours % 12
+    return hour12 + ':' + (minutes < 10 ? '0' : '') + minutes + ' ' + suffix
+  }
+  const snapshot = baseSnapshot({
+    generatedAt: new Date(now).toISOString(),
+    features: ['shipped'],
+    shipped: [
+      shippedRow({ issue: 'T-1', mergedAt: same.toISOString() }),
+      shippedRow({ issue: 'T-2', mergedAt: earlier.toISOString() }),
+    ],
+  })
+  const panel = await startPanel({ payload: okPayload(snapshot), now, surface: 'panel' })
+  for (const [key, date, expected] of [
+    ['T-1', same, 'Merged at ' + clockText(same)],
+    ['T-2', earlier, 'Merged ' + months[earlier.getMonth()] + ' ' + earlier.getDate() + ', ' + clockText(earlier)],
+  ]) {
+    const card = shippedCardByKey(panel.dom.content, key)
+    assert.ok(card)
+    const time = elements(card).find((node) => node.tagName === 'TIME')
+    assert.ok(time)
+    assert.equal(time.getAttribute('datetime'), date.toISOString())
+    assert.equal(time.textContent, expected)
+    assert.equal(time.textContent.includes(date.toISOString()), false)
+  }
+})
+
+test('the project filter limits Shipped and says how many rows it hides, the PR link keeps focus across a refresh, and Shipped stays out of columns and groups', async () => {
+  const snapshot = baseSnapshot({
+    features: ['shipped', 'line-counts'],
+    claims: [
+      claim({
+        issue: 'SAME-1',
+        status: 'needs-you-decision',
+        stage: 'awaiting-approval',
+        needsOwner: true,
+        repository: 'alpha',
+        pr: { number: 20, url: 'https://github.com/example-org/alpha/pull/20', state: 'open', checks: null, additions: 10, deletions: 2 },
+      }),
+      claim({
+        issue: 'M-1',
+        status: 'merging',
+        stage: 'merging',
+        repository: 'alpha',
+        pr: { number: 21, url: 'https://github.com/example-org/alpha/pull/21', state: 'open', checks: null, additions: 4, deletions: 1 },
+      }),
+    ],
+    shipped: [
+      shippedRow({ issue: 'SAME-1', title: 'Same ticket shipped', repository: 'alpha', pr: 20 }),
+      shippedRow({ issue: 'B-1', title: 'Beta shipped', repository: 'beta', pr: 22, url: 'https://github.com/example-org/beta/pull/22' }),
+      shippedRow({ issue: 'N-1', title: 'No repository shipped', repository: null, pr: 23, url: null }),
+    ],
+  })
+  const view = viewModel.buildViewModel(snapshot, '')
+  assert.equal(view.columns.some((column) => column.key === 'shipped'), false)
+  assert.equal(view.groups.some((group) => group.key === 'shipped'), false)
+  assert.equal(view.shipped.supported, true)
+  assert.equal(view.shipped.count, 3)
+  assert.equal(view.shipped.hiddenByFilter, 0)
+  assert.equal(view.columns.find((column) => column.key === 'needs-you').count, 1)
+  assert.equal(view.columns.find((column) => column.key === 'merging').count, 1)
+  const filtered = viewModel.buildViewModel(snapshot, 'alpha')
+  assert.equal(filtered.shipped.count, 1)
+  assert.equal(filtered.shipped.tickets[0].key, 'SAME-1')
+  assert.equal(filtered.shipped.hiddenByFilter, 2)
+
+  const panel = await startPanel({
+    payloads: [okPayload(snapshot), okPayload(snapshot)],
+    surface: 'panel',
+  })
+  const needsSection = elements(panel.dom.content).find(
+    (node) => node.tagName === 'SECTION' && hasClass(node, 'group-needs-you'),
+  )
+  assert.equal(
+    elements(needsSection).find((node) => hasClass(node, 'count-badge')).textContent,
+    '1',
+  )
+  const focusId = 'shipped-pr|SAME-1|alpha|20'
+  focusById(panel.dom.content, focusId).focus()
+  panel.dom.refresh.click()
+  await flush()
+  assert.equal(activeFocusId(panel), focusId)
+
+  panel.dom.select.value = 'alpha'
+  panel.dom.select.dispatchEvent('change')
+  const shippedDetails = elements(panel.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(shippedDetails)
+  assert.equal(shippedCardsIn(shippedDetails).length, 1)
+  assert.match(
+    shippedDetails.textContent,
+    /2 shipped tickets are hidden by the project filter\./,
+  )
+
+  const singular = baseSnapshot({
+    features: ['shipped'],
+    claims: [claim({ issue: 'W-1' })],
+    shipped: [
+      shippedRow({ issue: 'A-1', repository: 'alpha' }),
+      shippedRow({ issue: 'N-1', title: 'No repository', repository: null }),
+    ],
+  })
+  const singularPanel = await startPanel({ payload: okPayload(singular), surface: 'panel' })
+  singularPanel.dom.select.value = 'alpha'
+  singularPanel.dom.select.dispatchEvent('change')
+  assert.match(
+    singularPanel.dom.content.textContent,
+    /1 shipped ticket is hidden by the project filter\./,
+  )
+
+  const board = await startPanel({ payload: okPayload(snapshot), surface: 'editor' })
+  const mergingCard = cardByKey(board.dom.content, 'M-1')
+  assert.ok(mergingCard)
+  assert.equal(mergingCard.getAttribute('data-ticket-key'), 'M-1')
+  const sameShipped = shippedCardByKey(board.dom.content, 'SAME-1')
+  assert.ok(sameShipped)
+  assert.equal(sameShipped.getAttribute('data-ticket-key'), null)
+  assert.equal(
+    elements(board.dom.content).filter((node) => node.getAttribute('data-ticket-key') === 'SAME-1').length,
+    1,
+    'the same ticket in Shipped does not duplicate the ticket-key lookup',
+  )
+})
+
+test('both shipped demo states show the reviewed column, counts, open section and unreadable state', async () => {
+  const board = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&surface=editor&state=shipped' },
+  })
+  const column = elements(board.dom.content).find(
+    (node) => node.tagName === 'SECTION' && node.getAttribute('data-column') === 'shipped',
+  )
+  assert.ok(column)
+  const cards = shippedCardsIn(column)
+  assert.deepEqual(
+    cards.map((card) => card.getAttribute('data-shipped-key')),
+    ['ZZ-131', 'ZZ-132', 'ZZ-133', 'ZZ-134', 'ZZ-135'],
+  )
+  assert.match(lineCountsNode(cards[0]).textContent, /\+42.*\u22127/)
+  assert.equal(lineCountsNode(cards[2]), undefined)
+  assert.match(lineCountsNode(cards[3]).textContent, /\+0.*\u22120/)
+  assert.match(cards[4].textContent, /example-site/)
+  const workingCard = cardByKey(board.dom.content, 'ZZ-101')
+  assert.ok(workingCard)
+  assert.match(lineCountsNode(workingCard).textContent, /\+42.*\u22127/)
+  const unknownSizeClaim = cardByKey(board.dom.content, 'ZZ-105')
+  assert.ok(unknownSizeClaim)
+  assert.equal(lineCountsNode(unknownSizeClaim), undefined)
+
+  const narrow = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=shipped' },
+  })
+  const details = elements(narrow.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(details)
+  assert.equal(details.open, true)
+  assert.equal(shippedCardsIn(details).length, 5)
+
+  const unreadable = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1&state=shipped-unreadable' },
+  })
+  const unreadableDetails = elements(unreadable.dom.content).find(
+    (node) => node.tagName === 'DETAILS' && node.getAttribute('data-group') === 'shipped',
+  )
+  assert.ok(unreadableDetails)
+  assert.equal(unreadableDetails.open, true)
+  assert.match(unreadableDetails.textContent, /The shipped tickets could not be read/)
+  assert.equal(elements(unreadableDetails).some((node) => hasClass(node, 'count-badge')), false)
+
+  const older = await startPanel({
+    noOrca: true,
+    location: { protocol: 'https:', search: '?demo=1' },
+  })
+  assert.equal(older.dom.content.textContent.includes('Shipped'), false)
+  assert.equal(
+    elements(older.dom.content).some((node) => hasClass(node, 'line-counts')),
+    false,
+  )
 })

@@ -6,8 +6,14 @@
     "merge-line",
     "ticket-detail-remote",
     "owner-approve",
-    "questions"
+    "actions",
+    "questions",
+    "owner-release",
+    "reports",
+    "shipped",
+    "line-counts"
   ],
+  "actions": {"approve": false},
   "factory": {
     "enabled": true,
     "intakePause": null,
@@ -21,7 +27,8 @@
     "maxHeld": 10,
     "stageTimeoutMinutes": 45,
     "ciWaitMaxMinutes": 60,
-    "maxAttempts": 3
+    "maxAttempts": 3,
+    "maxClashRounds": 10
   },
   "repositories": [
     {
@@ -72,7 +79,9 @@
         "number": 211,
         "url": "https://github.com/acme/storefront/pull/211",
         "state": "open",
-        "checks": "failing"
+        "checks": "failing",
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": null,
@@ -82,7 +91,8 @@
       "workspace": {
         "name": "ENG-160",
         "branch": "factory/ENG-160"
-      }
+      },
+      "clashRounds": 0
     }
   ],
   "ownerQueue": [
@@ -142,6 +152,7 @@
       "stage": "fix"
     }
   ],
+  "shipped": [],
   "sources": [
     {
       "name": "factory-files",

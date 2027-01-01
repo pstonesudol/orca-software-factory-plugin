@@ -6,8 +6,14 @@
     "merge-line",
     "ticket-detail-remote",
     "owner-approve",
-    "questions"
+    "actions",
+    "questions",
+    "owner-release",
+    "reports",
+    "shipped",
+    "line-counts"
   ],
+  "actions": {"approve": false},
   "factory": {
     "enabled": true,
     "intakePause": null,
@@ -21,7 +27,8 @@
     "maxHeld": 10,
     "stageTimeoutMinutes": 45,
     "ciWaitMaxMinutes": 60,
-    "maxAttempts": 3
+    "maxAttempts": 3,
+    "maxClashRounds": 10
   },
   "repositories": [
     {
@@ -72,7 +79,9 @@
         "number": null,
         "url": null,
         "state": null,
-        "checks": null
+        "checks": null,
+        "additions": null,
+        "deletions": null
       },
       "worker": {
         "role": "developer",
@@ -82,7 +91,8 @@
       "workspace": {
         "name": "ENG-101",
         "branch": "factory/ENG-101"
-      }
+      },
+      "clashRounds": 0
     },
     {
       "issue": "ENG-104",
@@ -116,7 +126,9 @@
         "number": 203,
         "url": "https://github.com/acme/storefront/pull/203",
         "state": "open",
-        "checks": "passing"
+        "checks": "passing",
+        "additions": 15,
+        "deletions": 3
       },
       "worker": {
         "role": null,
@@ -126,7 +138,8 @@
       "workspace": {
         "name": "ENG-104",
         "branch": "factory/ENG-104"
-      }
+      },
+      "clashRounds": 0
     },
     {
       "issue": "ENG-105",
@@ -160,7 +173,9 @@
         "number": 204,
         "url": "https://github.com/acme/storefront/pull/204",
         "state": "open",
-        "checks": "pending"
+        "checks": "pending",
+        "additions": 24,
+        "deletions": 9
       },
       "worker": {
         "role": "code-reviewer",
@@ -170,7 +185,8 @@
       "workspace": {
         "name": "ENG-105",
         "branch": "factory/ENG-105"
-      }
+      },
+      "clashRounds": 0
     },
     {
       "issue": "ENG-106",
@@ -204,7 +220,9 @@
         "number": 205,
         "url": "https://github.com/acme/storefront/pull/205",
         "state": "open",
-        "checks": "pending"
+        "checks": "pending",
+        "additions": 8,
+        "deletions": 2
       },
       "worker": {
         "role": null,
@@ -214,7 +232,8 @@
       "workspace": {
         "name": "ENG-106",
         "branch": "factory/ENG-106"
-      }
+      },
+      "clashRounds": 0
     }
   ],
   "ownerQueue": [],
@@ -293,6 +312,28 @@
       "issue": "ENG-101",
       "type": "worker_start",
       "stage": "dev"
+    }
+  ],
+  "shipped": [
+    {
+      "issue": "ENG-102",
+      "title": "Speed up the cart totals query",
+      "repository": "storefront",
+      "pr": 201,
+      "url": "https://github.com/acme/storefront/pull/201",
+      "mergedAt": "2026-12-21T08:00:00Z",
+      "additions": 42,
+      "deletions": 7
+    },
+    {
+      "issue": "ENG-103",
+      "title": null,
+      "repository": "billing",
+      "pr": 202,
+      "url": "https://github.com/acme/billing/pull/202",
+      "mergedAt": "2026-12-20T12:00:00Z",
+      "additions": null,
+      "deletions": null
     }
   ],
   "sources": [

@@ -763,6 +763,40 @@
       .card .link {
         color: var(--sf-card-text);
       }
+      .line-counts-wrap {
+        position: relative;
+      }
+      .line-counts {
+        white-space: nowrap;
+      }
+      .line-counts-added {
+        color: var(--sf-ok);
+      }
+      .line-counts-removed {
+        color: var(--sf-danger);
+      }
+      .card:hover .line-counts-added,
+      .card.selected .line-counts-added,
+      .card:hover .line-counts-removed,
+      .card.selected .line-counts-removed {
+        color: var(--sf-hover-text);
+      }
+      body.stale-data .tickets .card .line-counts-added,
+      body.stale-data .tickets .card .line-counts-removed {
+        color: var(--sf-card-muted);
+      }
+      body.stale-data .tickets .card:hover .line-counts-added,
+      body.stale-data .tickets .card:hover .line-counts-removed,
+      body.stale-data .tickets .card.selected .line-counts-added,
+      body.stale-data .tickets .card.selected .line-counts-removed {
+        color: var(--sf-hover-text);
+      }
+      .card.card-dragging .line-counts-added,
+      .card.card-dragging .line-counts-removed,
+      body.stale-data .tickets .card.card-dragging .line-counts-added,
+      body.stale-data .tickets .card.card-dragging .line-counts-removed {
+        color: var(--sf-hover-text);
+      }
       button.title {
         display: block;
         width: 100%;
@@ -1052,6 +1086,9 @@
       }
       .column-dot-merging {
         background: var(--sf-green);
+      }
+      .column-dot-shipped {
+        background: var(--sf-ok);
       }
       .column-dot-unreleased,
       .column-dot-other {
@@ -3332,6 +3369,19 @@
           }
         }
 
+        function vmLineCount(value) {
+          return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+            ? value
+            : null
+        }
+
+        function vmLineCountsPair(additions, deletions) {
+          var added = vmLineCount(additions)
+          var removed = vmLineCount(deletions)
+          if (added === null || removed === null) return { additions: null, deletions: null }
+          return { additions: added, deletions: removed }
+        }
+
         function buildViewModel(snapshot, repoFilter) {
           var snap = snapshot && typeof snapshot === 'object' ? snapshot : {}
           var repositories = Array.isArray(snap.repositories) ? snap.repositories : []
@@ -3347,6 +3397,9 @@
           GROUP_DEFS.forEach(function (def) {
             buckets[def.key] = []
           })
+
+          var vmFeatures = Array.isArray(snap.features) ? snap.features : []
+          var lineCountsSupported = vmFeatures.indexOf('line-counts') !== -1
 
           var claimsReadable = Array.isArray(snap.claims)
           var ownerQueueReadable = Array.isArray(snap.ownerQueue)
@@ -3489,6 +3542,12 @@
             var step = stepForClaim(claim)
             var key = vmTextOr(claim.issue, 'Unknown')
             var pr = claim.pr && typeof claim.pr === 'object' ? claim.pr : {}
+            var claimPrNumber =
+              pr.number !== null && pr.number !== undefined ? pr.number : null
+            var claimCounts =
+              lineCountsSupported && claimPrNumber !== null
+                ? vmLineCountsPair(pr.additions, pr.deletions)
+                : { additions: null, deletions: null }
             var ticket = {
               key: key,
               title: vmIsText(claim.title) ? claim.title : null,
@@ -3517,10 +3576,11 @@
               ownerReasonWord: null,
               kinds: [],
               issueUrl: vmIsText(claim.issueUrl) ? claim.issueUrl : null,
-              prNumber:
-                pr.number !== null && pr.number !== undefined ? pr.number : null,
+              prNumber: claimPrNumber,
               prUrl: vmIsText(pr.url) ? pr.url : null,
               prState: vmIsText(pr.state) ? pr.state : null,
+              additions: claimCounts.additions,
+              deletions: claimCounts.deletions,
               fromOwnerQueue: false,
               selectable: vmIsText(claim.issue),
               kind: vmIsText(claim.kind) ? claim.kind : null,
@@ -3546,7 +3606,7 @@
             if (vmIsText(claim.issue)) claimTickets[claim.issue] = ticket
           })
 
-          var mergeLineFeatures = Array.isArray(snap.features) ? snap.features : []
+          var mergeLineFeatures = vmFeatures
           var mergeLineSupported =
             mergeLineFeatures.indexOf('merge-line') !== -1 || Array.isArray(snap.mergeLine)
           var mergeLineReadable = mergeLineSupported && Array.isArray(snap.mergeLine)
@@ -3750,6 +3810,8 @@
               issueUrl: vmIsText(item.url) ? item.url : null,
               prNumber: null,
               prUrl: null,
+              additions: null,
+              deletions: null,
               fromOwnerQueue: true,
               selectable: vmIsText(item.issue),
               kind: null,
@@ -3827,6 +3889,8 @@
               issueUrl: null,
               prNumber: null,
               prUrl: null,
+              additions: null,
+              deletions: null,
               fromOwnerQueue: false,
               selectable: !finished,
               kind: null,
@@ -3876,6 +3940,8 @@
               issueUrl: null,
               prNumber: null,
               prUrl: null,
+              additions: null,
+              deletions: null,
               fromOwnerQueue: false,
               selectable: false,
               kind: null,
@@ -4015,12 +4081,18 @@
               if (matchedClaim) {
                 card = cloneBoardTicket(matchedClaim)
                 if (entry.prNumber !== null && entry.prNumber !== undefined) {
+                  if (entry.prNumber !== matchedClaim.prNumber) {
+                    card.additions = null
+                    card.deletions = null
+                  }
                   card.prNumber = entry.prNumber
                 }
                 card.prUrl = entry.prUrl
               } else if (matchedQueue) {
                 card = cloneBoardTicket(matchedQueue)
                 card.repository = entry.repository === null ? '' : entry.repository
+                card.additions = null
+                card.deletions = null
                 if (entry.prNumber !== null && entry.prNumber !== undefined) {
                   card.prNumber = entry.prNumber
                 }
@@ -4047,6 +4119,8 @@
                   issueUrl: null,
                   prNumber: entry.prNumber,
                   prUrl: entry.prUrl,
+                  additions: null,
+                  deletions: null,
                   fromOwnerQueue: false,
                   selectable: false,
                   kind: null,
@@ -4093,6 +4167,45 @@
             if (ticket && ticket.ownerCounted === true) readyNeedsCount += 1
           })
 
+          var shippedSupported = vmFeatures.indexOf('shipped') !== -1
+          var shippedReadable = Array.isArray(snap.shipped)
+          var shippedTickets = []
+          var shippedHiddenByFilter = 0
+          if (shippedReadable) {
+            snap.shipped.forEach(function (row) {
+              if (!row || typeof row !== 'object') return
+              var rowKey = vmIsText(row.issue) ? row.issue : 'Unknown'
+              var rowTitle = vmIsText(row.title) ? row.title : null
+              var rowRepository = vmIsText(row.repository) ? row.repository : ''
+              if (filter && rowRepository !== filter) {
+                shippedHiddenByFilter += 1
+                return
+              }
+              var rowPrNumber =
+                row.pr !== null && row.pr !== undefined ? row.pr : null
+              var rowCounts = vmLineCountsPair(row.additions, row.deletions)
+              shippedTickets.push({
+                key: rowKey,
+                title: rowTitle,
+                titleLabel: rowTitle !== null ? rowTitle : rowKey,
+                titleMuted: rowTitle === null,
+                repository: rowRepository,
+                prNumber: rowPrNumber,
+                prUrl: vmIsText(row.url) ? row.url : null,
+                mergedAt: vmIsText(row.mergedAt) ? row.mergedAt : null,
+                additions: rowCounts.additions,
+                deletions: rowCounts.deletions,
+              })
+            })
+          }
+          var shipped = {
+            supported: shippedSupported,
+            readable: shippedReadable,
+            tickets: shippedTickets,
+            count: shippedTickets.length,
+            hiddenByFilter: shippedHiddenByFilter,
+          }
+
           var ownerQueueUnshown = 0
           if (ticketsUnavailable) {
             GROUP_DEFS.forEach(function (def) {
@@ -4110,6 +4223,7 @@
             groups: groups,
             columns: columns,
             mergeLine: mergeLine,
+            shipped: shipped,
             ticketsUnavailable: ticketsUnavailable,
             ownerQueueHidden: ownerQueueHidden,
             ownerQueueUnshown: ownerQueueUnshown,
@@ -11120,6 +11234,212 @@
           return details
         }
 
+        function shippedMergedText(mergedAt, nowValue) {
+          var ms = frTimeMs(mergedAt)
+          if (ms === null) return null
+          var moment = updateMomentText(mergedAt, nowValue)
+          if (moment === null) return null
+          var nowMsValue = typeof nowValue === 'number' && isFinite(nowValue) ? nowValue : ms
+          var date = new Date(ms)
+          var nowDate = new Date(nowMsValue)
+          var sameDay =
+            date.getFullYear() === nowDate.getFullYear() &&
+            date.getMonth() === nowDate.getMonth() &&
+            date.getDate() === nowDate.getDate()
+          return sameDay ? 'Merged at ' + moment : 'Merged ' + moment
+        }
+
+        function shippedHiddenText(count) {
+          return count === 1
+            ? '1 shipped ticket is hidden by the project filter.'
+            : String(count) + ' shipped tickets are hidden by the project filter.'
+        }
+
+        function renderLineCounts(additions, deletions) {
+          var counts = vmLineCountsPair(additions, deletions)
+          if (counts.additions === null) return null
+          var wrap = el('span', 'line-counts-wrap')
+          var visible = el('span', 'line-counts')
+          visible.setAttribute('aria-hidden', 'true')
+          visible.appendChild(el('span', 'line-counts-added', '+' + counts.additions))
+          visible.appendChild(document.createTextNode(' '))
+          visible.appendChild(
+            el('span', 'line-counts-removed', '\u2212' + counts.deletions),
+          )
+          wrap.appendChild(visible)
+          var words =
+            counts.additions +
+            (counts.additions === 1 ? ' line added, ' : ' lines added, ') +
+            counts.deletions +
+            (counts.deletions === 1 ? ' line removed' : ' lines removed')
+          wrap.appendChild(el('span', 'visually-hidden', words))
+          return wrap
+        }
+
+        function renderShippedCard(row) {
+          var card = el('li', 'card shipped-card')
+          var key = row && isText(row.key) ? row.key : 'Unknown'
+          card.setAttribute('data-shipped-key', key)
+          var hasTitle = !!(row && isText(row.title))
+          var titleText = hasTitle ? row.title : key
+          card.appendChild(el('p', 'title' + (hasTitle ? '' : ' muted'), titleText))
+
+          var quiet = el('div', 'card-top')
+          var quietAdded = false
+          if (hasTitle) {
+            quiet.appendChild(el('span', 'meta', key))
+            quietAdded = true
+          }
+          if (row && row.prNumber !== null && row.prNumber !== undefined) {
+            var repository = isText(row.repository) ? row.repository : ''
+            quiet.appendChild(
+              markFocusControl(
+                linkButton(
+                  'PR #' + row.prNumber,
+                  row.prUrl,
+                  configuredForgeHosts(currentSnapshot),
+                  'shipped-pr|' + key + '|' + repository + '|' + String(row.prNumber),
+                ),
+                'pr',
+              ),
+            )
+            quietAdded = true
+          }
+          var counts = row ? renderLineCounts(row.additions, row.deletions) : null
+          if (counts) {
+            quiet.appendChild(counts)
+            quietAdded = true
+          }
+          if (quietAdded) card.appendChild(quiet)
+
+          var meta = el('div', 'card-meta-row')
+          if (row && isText(row.repository)) {
+            meta.appendChild(el('p', 'meta muted', row.repository))
+          }
+          if (row && isText(row.mergedAt)) {
+            var momentText = shippedMergedText(row.mergedAt, nowMs())
+            if (momentText !== null) {
+              var time = document.createElement('time')
+              time.className = 'meta muted'
+              time.setAttribute('datetime', row.mergedAt)
+              time.textContent = momentText
+              meta.appendChild(time)
+            }
+          }
+          if (meta.childNodes.length > 0) card.appendChild(meta)
+          return card
+        }
+
+        function renderShippedBody(container, stale) {
+          var model = currentModel
+          var shipped = model && model.shipped ? model.shipped : null
+          if (!shipped || shipped.supported !== true) return
+          if (shipped.readable !== true) {
+            container.appendChild(
+              el('p', 'column-note merge-line-unknown', 'The shipped tickets could not be read'),
+            )
+            return
+          }
+          var tickets = Array.isArray(shipped.tickets) ? shipped.tickets : []
+          if (tickets.length > 0) {
+            var list = el('ul', 'tickets' + (stale ? ' muted' : ''))
+            tickets.forEach(function (row) {
+              list.appendChild(renderShippedCard(row))
+            })
+            container.appendChild(list)
+          } else if (!(shipped.hiddenByFilter > 0)) {
+            container.appendChild(
+              el('p', 'column-empty muted small', 'Nothing merged in the last few days'),
+            )
+          }
+          if (shipped.hiddenByFilter > 0) {
+            container.appendChild(
+              el(
+                'p',
+                'muted small filter-note',
+                shippedHiddenText(shipped.hiddenByFilter),
+              ),
+            )
+          }
+        }
+
+        function renderShippedBoardColumn(stale) {
+          var model = currentModel
+          var shipped = model && model.shipped ? model.shipped : null
+          if (!shipped || shipped.supported !== true) return null
+          var section = el(
+            'section',
+            'board-column board-column-shipped' + (stale ? ' muted' : ''),
+          )
+          section.setAttribute('data-column', 'shipped')
+          var folded = foldedColumns.shipped === true
+          var headingRow = el('div', 'column-heading-row')
+          var columnHeading = el('h2', 'column-heading')
+          columnHeading.setAttribute('tabindex', '-1')
+          columnHeading.setAttribute('data-focus-id', 'column-heading|shipped')
+          columnHeading.setAttribute('data-focus-heading', '')
+          var listId = 'board-column-list-shipped'
+          var foldButton = el('button', 'column-fold', 'Shipped')
+          foldButton.type = 'button'
+          foldButton.setAttribute('aria-expanded', folded ? 'false' : 'true')
+          foldButton.setAttribute('aria-controls', listId)
+          foldButton.setAttribute('data-focus-id', 'column-fold|shipped')
+          markFocusControl(foldButton, 'button')
+          var foldAction = function () {
+            boardToggleColumnFold('shipped')
+          }
+          foldButton.addEventListener('click', function (event) {
+            if (event && event.repeat === true) return
+            foldAction()
+          })
+          foldButton.addEventListener('keydown', function (event) {
+            approveButtonKeydown(event, foldAction)
+          })
+          columnHeading.appendChild(foldButton)
+          var shippedDot = el('span', 'column-dot column-dot-shipped')
+          shippedDot.setAttribute('aria-hidden', 'true')
+          headingRow.appendChild(shippedDot)
+          headingRow.appendChild(columnHeading)
+          if (shipped.readable === true) {
+            headingRow.appendChild(el('span', 'count-badge', String(shipped.count)))
+          }
+          section.appendChild(headingRow)
+          var dropWords = el('p', 'column-drop-words', '')
+          dropWords.hidden = true
+          section.appendChild(dropWords)
+          var columnBody = el('div', 'column-body')
+          columnBody.id = listId
+          section.appendChild(columnBody)
+          if (!folded) renderShippedBody(columnBody, stale)
+          return section
+        }
+
+        function renderShippedListSection(openGroups) {
+          var model = currentModel
+          var shipped = model && model.shipped ? model.shipped : null
+          if (!shipped || shipped.supported !== true) return null
+          var details = document.createElement('details')
+          details.className = 'group group-shipped'
+          details.setAttribute('data-group', 'shipped')
+          if (openGroups && openGroups.shipped === true) details.open = true
+          var summary = document.createElement('summary')
+          var shippedListDot = el('span', 'column-dot column-dot-shipped')
+          shippedListDot.setAttribute('aria-hidden', 'true')
+          summary.appendChild(shippedListDot)
+          summary.appendChild(el('span', 'group-title', 'Shipped'))
+          if (shipped.readable === true) {
+            summary.appendChild(el('span', 'summary-space', ' '))
+            summary.appendChild(el('span', 'count-badge', String(shipped.count)))
+          }
+          summary.setAttribute('data-focus-id', 'summary|shipped')
+          details.appendChild(summary)
+          var body = el('div', 'release-list-body')
+          var stale = !!(currentFreshness && currentFreshness.stale === true)
+          renderShippedBody(body, stale)
+          details.appendChild(body)
+          return details
+        }
+
         function boardMoveCanRelease(ticket, columnKey) {
           if (!isText(columnKey) || columnKey !== 'unreleased') return false
           if (!approveIsObject(ticket)) return false
@@ -12420,6 +12740,11 @@
             )
             quietAdded = true
           }
+          var lineCounts = renderLineCounts(ticket.additions, ticket.deletions)
+          if (lineCounts) {
+            quiet.appendChild(lineCounts)
+            quietAdded = true
+          }
           var generatedAt =
             currentSnapshot && isText(currentSnapshot.generatedAt) ? currentSnapshot.generatedAt : null
           if (boardMergeLine) {
@@ -12507,6 +12832,7 @@
 
         function boardColumnTitle(key) {
           if (key === 'unreleased') return 'Unreleased'
+          if (key === 'shipped') return 'Shipped'
           for (var index = 0; index < COLUMN_DEFS.length; index += 1) {
             if (COLUMN_DEFS[index].key === key) return COLUMN_DEFS[index].title
           }
@@ -13605,6 +13931,7 @@
             ) {
               return
             }
+            if (!isText(element.getAttribute('data-ticket-key'))) return
             var columnKey = boardColumnAncestor(element)
             if (!isText(columnKey) || columnKey === 'unreleased') return
             var identity = boardCardIdentity(element)
@@ -13629,6 +13956,7 @@
             ) {
               return
             }
+            if (!isText(element.getAttribute('data-ticket-key'))) return
             var columnKey = boardColumnAncestor(element)
             if (!isText(columnKey)) return
             var identity = boardCardIdentity(element)
@@ -13904,6 +14232,8 @@
 
           if (model.claimsReadable !== false && model.ticketsUnavailable !== true) {
             target.appendChild(renderReleaseListSection(openGroups))
+            var shippedSection = renderShippedListSection(openGroups)
+            if (shippedSection) target.appendChild(shippedSection)
           }
 
           var doneGroup = null
@@ -14222,6 +14552,16 @@
               }
             }
             board.appendChild(section)
+            if (
+              column.key === 'merging' &&
+              model.claimsReadable !== false &&
+              model.ticketsUnavailable !== true &&
+              model.shipped &&
+              model.shipped.supported === true
+            ) {
+              var shippedColumn = renderShippedBoardColumn(stale)
+              if (shippedColumn) board.appendChild(shippedColumn)
+            }
           })
           target.appendChild(board)
           renderOwnerQueueUnshownNote(target, model)
@@ -16939,6 +17279,85 @@
             }
             return longText
           }
+          if (state === 'shipped' || state === 'shipped-unreadable') {
+            var shippedDemo = demoSnapshotClone()
+            shippedDemo.features = (shippedDemo.features || []).concat(['shipped', 'line-counts'])
+            if (state === 'shipped-unreadable') {
+              shippedDemo.shipped = null
+              return shippedDemo
+            }
+            var demoSizes = {
+              'ZZ-101': { additions: 42, deletions: 7 },
+              'ZZ-102': { additions: 0, deletions: 0 },
+              'ZZ-105': { additions: null, deletions: null },
+              'ZZ-106': { additions: 12, deletions: 3 },
+              'ZZ-107': { additions: 100, deletions: 25 },
+              'ZZ-108': { additions: 8, deletions: 1 },
+              'ZZ-109': { additions: 64, deletions: 0 },
+              'ZZ-110': { additions: 33, deletions: 5 },
+            }
+            shippedDemo.claims.forEach(function (claim) {
+              if (!claim || !claim.pr || claim.pr.number === null || claim.pr.number === undefined) {
+                return
+              }
+              var size = demoSizes[claim.issue]
+              claim.pr.additions = size ? size.additions : null
+              claim.pr.deletions = size ? size.deletions : null
+            })
+            shippedDemo.shipped = [
+              {
+                issue: 'ZZ-131',
+                title: 'Show the saved basket badge',
+                repository: 'example-app',
+                pr: 51,
+                url: 'https://github.com/example-org/example-app/pull/51',
+                mergedAt: '2026-01-15T09:30:00Z',
+                additions: 42,
+                deletions: 7,
+              },
+              {
+                issue: 'ZZ-132',
+                title: null,
+                repository: 'example-app',
+                pr: 52,
+                url: 'https://github.com/example-org/example-app/pull/52',
+                mergedAt: '2026-01-15T08:10:00Z',
+                additions: 15,
+                deletions: 2,
+              },
+              {
+                issue: 'ZZ-133',
+                title: 'Tidy the checkout note',
+                repository: 'example-app',
+                pr: 53,
+                url: 'https://github.com/example-org/example-app/pull/53',
+                mergedAt: '2026-01-14T17:45:00Z',
+                additions: null,
+                deletions: null,
+              },
+              {
+                issue: 'ZZ-134',
+                title: 'Update the footer wording',
+                repository: 'example-app',
+                pr: 54,
+                url: 'https://github.com/example-org/example-app/pull/54',
+                mergedAt: '2026-01-14T12:00:00Z',
+                additions: 0,
+                deletions: 0,
+              },
+              {
+                issue: 'ZZ-135',
+                title: 'Polish the site banner',
+                repository: 'example-site',
+                pr: 55,
+                url: 'https://gitlab.com/example-org/example-site/-/merge_requests/55',
+                mergedAt: '2026-01-14T09:05:00Z',
+                additions: 18,
+                deletions: 4,
+              },
+            ]
+            return shippedDemo
+          }
           if (state === 'board-ready') {
             var boardReady = demoSnapshotClone()
             var readySpec = null
@@ -17860,6 +18279,9 @@
         }
 
         function demoPrepareReleaseState(stateName) {
+          if (stateName === 'shipped' || stateName === 'shipped-unreadable') {
+            savedOpenGroups['shipped'] = true
+          }
           if (stateName === 'unreleased') {
             releaseFilters.project = releaseOptionValue('Example App')
             savedOpenGroups['unreleased'] = true
