@@ -2450,6 +2450,13 @@ test('narrow layout rules prevent sideways scrolling at 320 pixels and only the 
   )
 })
 
+test('line count hidden text is positioned inside the board scroll area', () => {
+  const wrapBlock = tokenBlock(styleSource, '.line-counts-wrap {')
+  assert.match(wrapBlock, /position:\s*relative/)
+  const hiddenBlock = tokenBlock(styleSource, '.visually-hidden {')
+  assert.match(hiddenBlock, /position:\s*absolute/)
+})
+
 test('html and body keep visible overflow so the sticky header stays pinned while the page scrolls', () => {
   const rootRule = styleSource.match(/html,\s*body\s*\{([^}]*)\}/s)
   assert.ok(rootRule, 'html and body rule is present')
