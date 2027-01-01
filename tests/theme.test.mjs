@@ -1525,3 +1525,105 @@ test('the release column text and background pairs reach 4.5 to 1 in all four th
     }
   }
 })
+
+test('line count colours and the Shipped dot use existing tokens and reach their contrast rules in all four themes', () => {
+  const rules = parseRules(styleSource)
+  function bodyFor(selector) {
+    const match = rules.find((rule) => rule.selector === selector)
+    assert.ok(match, `${selector} rule exists`)
+    return match.body
+  }
+  function bodiesIncluding(selectorPart) {
+    return rules
+      .filter((rule) => rule.selector.split(',').some((part) => part.trim() === selectorPart))
+      .map((rule) => rule.body)
+      .join(';')
+  }
+  assert.match(bodyFor('.line-counts'), /white-space:\s*nowrap/)
+  assert.match(bodyFor('.line-counts-added'), /color:\s*var\(--sf-ok\)/)
+  assert.match(bodyFor('.line-counts-removed'), /color:\s*var\(--sf-danger\)/)
+  assert.match(bodiesIncluding('.card:hover .line-counts-added'), /color:\s*var\(--sf-hover-text\)/)
+  assert.match(bodiesIncluding('.card.selected .line-counts-added'), /color:\s*var\(--sf-hover-text\)/)
+  assert.match(bodiesIncluding('.card:hover .line-counts-removed'), /color:\s*var\(--sf-hover-text\)/)
+  assert.match(bodiesIncluding('.card.selected .line-counts-removed'), /color:\s*var\(--sf-hover-text\)/)
+  assert.match(
+    bodiesIncluding('body.stale-data .tickets .card .line-counts-added'),
+    /color:\s*var\(--sf-card-muted\)/,
+  )
+  assert.match(
+    bodiesIncluding('body.stale-data .tickets .card .line-counts-removed'),
+    /color:\s*var\(--sf-card-muted\)/,
+  )
+  assert.match(
+    bodiesIncluding('body.stale-data .tickets .card:hover .line-counts-added'),
+    /color:\s*var\(--sf-hover-text\)/,
+  )
+  assert.match(
+    bodiesIncluding('body.stale-data .tickets .card.selected .line-counts-removed'),
+    /color:\s*var\(--sf-hover-text\)/,
+  )
+  assert.match(
+    bodiesIncluding('.card.card-dragging .line-counts-added'),
+    /color:\s*var\(--sf-hover-text\)/,
+  )
+  assert.match(
+    bodiesIncluding('.card.card-dragging .line-counts-removed'),
+    /color:\s*var\(--sf-hover-text\)/,
+  )
+  assert.match(bodyFor('.column-dot-shipped'), /background:\s*var\(--sf-ok\)/)
+
+  for (const theme of fixture.themes) {
+    const dark = theme.name.endsWith('dark')
+    const style = dark ? 'html.dark' : ':root'
+    const sf = declarations(tokenBlock(styleSource, style))
+    function hexFor(name) {
+      const value = sf[name]
+      if (value.startsWith('#')) return value
+      const match = value.match(/^var\((--orca-[a-z0-9-]+),\s*(#[0-9a-fA-F]{6})\)$/)
+      assert.ok(match, `${theme.name} resolves ${name}`)
+      return theme.tokens[match[1]] || match[2]
+    }
+    const ok = hexFor('--sf-ok')
+    const danger = hexFor('--sf-danger')
+    const card = hexFor('--sf-card')
+    const hover = hexFor('--sf-hover')
+    const hoverText = hexFor('--sf-hover-text')
+    const cardMuted = hexFor('--sf-card-muted')
+    const bg = hexFor('--sf-bg')
+    const pairs = [
+      ['additions on a card', ok, card],
+      ['deletions on a card', danger, card],
+      ['additions on a hover or selected card', hoverText, hover],
+      ['deletions on a hover or selected card', hoverText, hover],
+      ['additions on an out of date card', cardMuted, card],
+      ['deletions on an out of date card', cardMuted, card],
+      ['additions on an out of date hover or selected card', hoverText, hover],
+      ['deletions on an out of date hover or selected card', hoverText, hover],
+    ]
+    for (const [label, foreground, background] of pairs) {
+      const ratio = contrastRatio(foreground, background)
+      assert.ok(
+        ratio >= 4.5,
+        `${theme.name} ${label} (${foreground} on ${background}) is ${ratio.toFixed(2)} to 1`,
+      )
+    }
+    for (const name of ['--sf-chart-a', '--sf-chart-b', '--sf-chart-c', '--sf-chart-d']) {
+      const tint = mixHex(hexFor(name), bg, 0.08)
+      for (const [label, foreground] of [
+        ['additions on a running card', ok],
+        ['deletions on a running card', danger],
+      ]) {
+        const ratio = contrastRatio(foreground, tint)
+        assert.ok(
+          ratio >= 4.5,
+          `${theme.name} ${name} ${label} (${foreground} on ${tint}) is ${ratio.toFixed(2)} to 1`,
+        )
+      }
+    }
+    const dotRatio = contrastRatio(ok, bg)
+    assert.ok(
+      dotRatio >= 3,
+      `${theme.name} Shipped dot (${ok} on ${bg}) is ${dotRatio.toFixed(2)} to 1`,
+    )
+  }
+})
